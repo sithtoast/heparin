@@ -1,0 +1,14 @@
+/// `relay`: keeps a TV channel running, and turns it into what a player needs.
+Package {
+    name: "relay"
+    version: "0.4.0"
+    entry: "relay.main"
+    deps: [Dep { name: "angiogram", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: [
+            "AudioConverterNew", "AudioConverterDispose", "AudioConverterFillComplexBuffer", "AudioConverterSetProperty", "malloc", "free", "memcpy",
+            "relay_wants_sound",
+        ]
+        macos: Link { frameworks: ["AudioToolbox"] }
+    }
+}

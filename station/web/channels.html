@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Channels</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="manage">
+<header class="top">
+  <nav aria-label="Pages"><a href="/">Watch</a><a href="/channels" aria-current="page">Channels</a><a href="/settings" id="settings" hidden>Settings</a><a href="/log" id="log" hidden>Log</a></nav>
+</header>
+<main>
+  <p class="locked" id="locked" hidden>Channels can only be changed on the computer that this program runs on. To allow it from here as well, turn on “Let them change channels” in the settings on that computer.</p>
+  <div id="work" hidden>
+    <div class="head">
+      <div>
+        <h1>Channels</h1>
+        <p class="counts" id="counts"></p>
+      </div>
+      <button id="refresh">Read playlist again</button>
+    </div>
+    <ul class="notes" id="notes" hidden></ul>
+    <dl class="addresses">
+      <div><dt>Playlist for players</dt><dd><code id="playlist"></code><button data-copy="playlist">Copy</button></dd></div>
+      <div><dt>Guide for players</dt><dd><code id="guide"></code><button data-copy="guide">Copy</button></dd></div>
+    </dl>
+    <details class="groups" id="groups">
+      <summary>Groups <span id="groupcount"></span></summary>
+      <p>A hidden group also hides channels that are added to it later.</p>
+      <div class="row"><button id="allgroups">Show all groups</button><button id="nogroups">Hide all groups</button></div>
+      <ul id="grouplist"></ul>
+    </details>
+    <div class="bar">
+      <input id="search" type="search" placeholder="Search channels" aria-label="Search channels" autocomplete="off">
+      <select id="group" aria-label="Group"></select>
+      <select id="which" aria-label="Which channels">
+        <option value="all">Shown and hidden</option>
+        <option value="shown">Shown</option>
+        <option value="hidden">Hidden</option>
+        <option value="noguide">Shown, without a guide</option>
+      </select>
+    </div>
+    <div class="bar chosen">
+      <label><input type="checkbox" id="every"> <span id="chosen">Select all</span></label>
+      <span class="row" id="actions" hidden>
+        <button id="hide">Hide</button>
+        <button id="show">Show</button>
+        <label>Number from <input id="from" type="number" min="1" value="1"></label>
+        <button id="count">Number them</button>
+      </span>
+    </div>
+    <div class="list" id="list"></div>
+  </div>
+</main>
+<dialog id="edit" aria-labelledby="edittitle">
+  <form method="dialog" id="form">
+    <h2 id="edittitle"></h2>
+    <label>Name <input id="ename" maxlength="200" autocomplete="off"></label>
+    <label>Group <input id="egroup" maxlength="200" list="allgroupnames" autocomplete="off"></label>
+    <datalist id="allgroupnames"></datalist>
+    <label>Address of its picture <input id="elogo" maxlength="2000" autocomplete="off" inputmode="url"></label>
+    <fieldset>
+      <legend>Guide</legend>
+      <p id="gnow"></p>
+      <input id="gsearch" type="search" placeholder="Search the guide's channels" aria-label="Search the guide's channels" autocomplete="off">
+      <ul class="found" id="gfound"></ul>
+      <div class="row"><button type="button" id="gfind">Match by name</button><button type="button" id="gnone">No guide</button></div>
+    </fieldset>
+    <fieldset>
+      <legend>Backups</legend>
+      <p>When this channel fails, these take over, in this order.</p>
+      <ol class="found" id="blist"></ol>
+      <input id="bsearch" type="search" placeholder="Search for a backup" aria-label="Search for a backup" autocomplete="off">
+      <ul class="found" id="bfound"></ul>
+    </fieldset>
+    <p class="wrong" id="ewrong" role="alert"></p>
+    <div class="row end"><button value="cancel" formnovalidate>Cancel</button><button type="button" class="main" id="esave">Save</button></div>
+  </form>
+</dialog>
+<p class="toast" id="toast" role="status"></p>
+<script src="/common.js"></script>
+<script src="/channels.js"></script>
+</body>
+</html>

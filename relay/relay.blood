@@ -1,0 +1,1078 @@
+/// One channel: keeps a connection to a source, repairs its stream, and shares it with any number
+/// of viewers. One thread, one readiness queue, every socket non-blocking.
+namespace relay
+
+pub const LISTENER: u64 = 9223372036854775808
+pub const MS: u64 = 1000000
+/// How much stream is kept for new and slow viewers.
+pub const KEEP: u64 = 33554432
+/// How long converting goes on before viewers and the source get a turn.
+pub const CONVERT_MS: u64 = 15
+/// With this much left to convert, the computer is too slow for this source.
+pub const TOO_MUCH: u64 = 67108864
+/// The most that's kept for viewers who are far behind on purpose.
+pub const KEEP_MOST: u64 = 268435456
+/// As long as a channel's rhythm isn't known, this much of what it sent ahead is kept. It's also the longest silence that's
+/// waited out. In milliseconds.
+pub const AHEAD_MS: u64 = 20000
+/// The most one viewer is sent before the others get a turn.
+pub const TURN: u64 = 1048576
+
+@derive(Copy)
+pub struct Options {
+    /// Silence from a source that counts as a failure.
+    pub stall_ms: u64 = 2000,
+    /// How far behind the newest data a viewer starts. This is the cushion that hides an outage.
+    pub cushion_ms: u64 = 4000,
+    /// How much this channel is known to need, as some send several seconds at once and then nothing for as long.
+    /// 1 if it's known to come evenly, 0 if nothing is known.
+    pub need_ms: u64 = 0,
+    /// Send viewers no more than this ahead of what they're playing, so that they get it evenly. 0 sends all there is.
+    pub pace_ms: u64 = 0,
+    /// Turn the video into H.264 with whole pictures.
+    pub convert: bool = false,
+    /// Give it as MP4 for browsers, and convert whatever they don't play.
+    pub web: bool = false,
+    /// Bits for each second then, or 0 to go by the size.
+    pub bitrate: u64 = 0,
+    /// Let the first viewer wait until there is a whole cushion. Without it they start at once, with less to hide an outage.
+    pub fill: bool = false,
+    /// How long a viewer waits for a stream before being told that there is none, or 0 for as long as it takes.
+    pub give_up_ms: u64 = 0,
+    /// Say on standard output which port it is, and each second how it's going. It stops when nobody reads that any more.
+    pub report: bool = false,
+}
+
+pub struct Url {
+    host: str,
+    port: u16,
+    path: str,
+    secure: bool = false,
+    /// Fetch it with curl. Always so for https, and for http when a reply needs more than `ask` does.
+    curl: bool = false,
+}
+
+pub struct Malformed { why: str }
+
+/// Splits `http://host[:port]/path`, or the same with `https`.
+pub fn Url.parse(s: str) -> Url fails { Malformed } {
+    for i in 0..s.len() {
+        if s.byte(i) <= 32 || s.byte(i) > 126 { fail Malformed { why: "an address can't have spaces or special characters" } }
+    }
+    let secure = s.starts_with("https://")
+    if !secure && !s.starts_with("http://") { fail Malformed { why: "a source must start with http:// or https://" } }
+    let rest = if secure { s[8..].clone() } else { s[7..].clone() }
+    let slash = rest.find("/") ?? rest.len()
+    let path = if slash < rest.len() { rest[slash..].clone() } else { "/" }
+    let place = rest[..slash].clone()
+    let colon = place.find(":") ?? place.len()
+    let port: u64 = if colon < place.len() { std.num.parse_u64(place[colon + 1..].clone()) ?? 0 } else if secure { 443 } else { 80 }
+    if colon == 0 || port == 0 || port > 65535 { fail Malformed { why: "bad host or port" } }
+    Url { host: place[..colon].clone(), port: port.to_u16(), path, secure, curl: secure }
+}
+
+/// The address as one line of a curl config file.
+pub fn Url.curl_line(u: Url) -> str {
+    let scheme = if u.secure { "https" } else { "http" }
+    let path = u.path.replace("\\", "\\\\").replace("\"", "\\\"")
+    "url = \"$scheme://${u.host}:${u.port}$path\"\n"
+}
+
+@derive(Copy, Eq)
+pub enum Phase { Waiting, Dialing, Head, Fetching, Body }
+
+pub struct Source {
+    urls: Vec<Url>,
+    pick: u64 = 0,
+    phase: Phase = .Waiting,
+    fd: i32 = 0,
+    /// When the current phase has taken too long, or when to dial if waiting.
+    due: u64 = 0,
+    head: std.bytes.Bytes,
+    moved: Option<Url> = .None,
+    hops: u64 = 0,
+    failures: u64 = 0,
+    /// The running curl, for sources that are fetched with it: one or none.
+    child: Vec<std.sys.IoChild>,
+    /// curl had something the last time it was asked, so ask again soon.
+    busy: bool = false,
+    /// When this connection began to stream, and when it last gave usable video.
+    began: u64 = 0,
+    fed: u64 = 0,
+    /// This connection has given usable video.
+    given: bool = false,
+    /// Connections in a row that didn't last and were given up for silence. Then it may just be how this source is.
+    silences: u64 = 0,
+    /// When a connection that had gone well was lost.
+    lost: u64 = 0,
+    /// When it was asked for the stream.
+    asked: u64 = 0,
+    /// Nothing came yet on this connection.
+    first: bool = true,
+    /// What came was a list of addresses (HLS) instead of a stream.
+    list: bool = false,
+}
+
+/// The running curl, which the caller then has to keep or stop.
+fn Source.take_child(mut s: Source) -> Option<std.sys.IoChild> {
+    try { .Some(s.child.pop_linear()?) } catch { std.NotFound {} => .None }
+}
+
+pub struct Viewer {
+    request: std.bytes.Bytes,
+    /// Bytes to send before the stream: the reply head and the programme tables.
+    lead: std.bytes.Bytes,
+    lead_at: u64 = 0,
+    streaming: bool = false,
+    /// Asked for the stream before there was a place to start, and when.
+    queued: bool = false,
+    since: u64 = 0,
+    closing: bool = false,
+    blocked: bool = false,
+    /// The next byte to send, counted from the start of the stream.
+    at: u64 = 0,
+    /// What it's playing, as far as can be told: the stream's time `time` at `began`.
+    time: u64 = 0,
+    began: u64 = 0,
+    /// How far behind the newest data it was to start, in milliseconds.
+    behind: u64 = 0,
+    /// It wants all there is at once.
+    all: bool = false,
+    /// For how long it has had nothing left to play, and how long that was when it's over, in milliseconds.
+    dry: u64 = 0,
+    dried: u64 = 0,
+}
+
+/// What happened in the last minute, for the log.
+@derive(Copy)
+priv struct Tally { since: u64 = 0, received: u64 = 0, lost: u64 = 0, pauses: u64 = 0, longest: u64 = 0, least: u64 = 0, watched: bool = false }
+
+/// A place to start, and the time of the stream there, in ticks of 1/90000 second.
+@derive(Copy)
+pub struct Mark { at: u64, time: u64 }
+
+pub linear struct Relay {
+    options: Options,
+    source: Source,
+    fix: relay.ts.Repair,
+    /// What converts the video: one or none.
+    convert: Vec<relay.convert.Convert>,
+    /// What makes MP4 of it, if that's wanted, and what it hasn't had yet.
+    mux: Vec<relay.mp4.Mux>,
+    unpacked: std.bytes.Bytes,
+    ring: std.bytes.Bytes,
+    /// Stream position of `ring`'s first byte.
+    ring_at: u64 = 0,
+    marks: Vec<Mark>,
+    /// Which time of the stream its bytes are up to, a few times a second.
+    times: Vec<Mark>,
+    /// When the first stream began, and the longest three pauses between usable video within a connection.
+    begun: u64 = 0,
+    pauses: [u64; 3] = [0; 3],
+    viewers: Map<i32, Viewer>,
+    addresses: Map<str, std.sys.SocketAddr>,
+    received: u64 = 0,
+    outages: u64 = 0,
+    skips: u64 = 0,
+    last_data: u64 = 0,
+    longest_gap: u64 = 0,
+    /// Why the source failed the last time, until it streams again.
+    trouble: str = "",
+    reported: u64 = 0,
+    /// When the last connection broke that had given video, until there's video again.
+    broke: u64 = 0,
+    /// What's still to be said, each with `!` first if it's trouble, else with `-`.
+    news: Vec<str>,
+    tally: Tally = Tally {},
+}
+
+pub fn Relay.new(options: Options, move urls: Vec<Url>) -> Relay {
+    let convert = Vec.new_linear<relay.convert.Convert>()
+    if options.convert || options.web { convert.push_linear(relay.convert.Convert.new(options.bitrate)) }
+    let mux = Vec.new_linear<relay.mp4.Mux>()
+    if options.web { convert[0].sparing = true; mux.push_linear(relay.mp4.Mux.new()) }
+    Relay {
+        options,
+        source: Source { urls, head: std.bytes.Bytes.new(), child: Vec.new_linear<std.sys.IoChild>() },
+        fix: relay.ts.Repair.new(),
+        convert: move convert,
+        mux: move mux,
+        unpacked: std.bytes.Bytes.new(),
+        ring: std.bytes.Bytes.new(),
+        marks: [],
+        times: [],
+        news: [],
+        viewers: Map.new<i32, Viewer>(),
+        addresses: Map.new<str, std.sys.SocketAddr>(),
+    }
+}
+
+/// Stops curl if it's running, and converting.
+pub fn Relay.close(move r: Relay) needs { angiogram.Mac, relay.sound.Mac, std.sys.Process } {
+    let Relay { source, convert, mux, .. } = move r
+    Vec.drain_with(move mux) { move m => relay.mp4.Mux.close(move m) }
+    Vec.drain_with(move convert) { move c => relay.convert.Convert.close(move c) }
+    let Source { child, .. } = move source
+    Vec.drain_with(move child) { move c => std.sys.IoChild.abort(move c) }
+}
+
+pub enum Step { Moved { n: u64 }, Blocked, Ended }
+
+fn step_of(err: std.sys.IoError) -> Step {
+    match err.kind {
+        .WouldBlock => .Blocked,
+        .Other(code) => if code == std.os.EINTR { .Blocked } else { .Ended },
+        _ => .Ended,
+    }
+}
+
+pub fn read_some(fd: i32, mut into: std.bytes.Bytes) -> Step needs { std.sys.Net } {
+    let f = std.os.from_raw(fd)
+    let got: Step = try {
+        let n = std.sys.Net.recv_upto(f, mut into, 262144)?
+        if n == 0 { .Ended } else { .Moved(n) }
+    } catch { err => step_of(err) }
+    let _ = std.os.into_raw(move f)
+    got
+}
+
+pub fn write_some(fd: i32, tx: std.bytes.Bytes, at: u64) -> Step needs { std.sys.Net } {
+    let f = std.os.from_raw(fd)
+    let put: Step = try { .Moved(std.sys.Net.send_from(f, tx, at)?) } catch { err => step_of(err) }
+    let _ = std.os.into_raw(move f)
+    put
+}
+
+/// The same for only what comes before `end`.
+fn write_up_to(fd: i32, tx: std.bytes.Bytes, at: u64, end: u64) -> Step needs { std.sys.Net } {
+    if end >= tx.len() { return write_some(fd, tx, at) }
+    let part = std.bytes.Bytes.new()
+    part.push_bytes(tx.view_range(at, std.num.min(end, at + 262144)))
+    write_some(fd, part, 0)
+}
+
+pub fn close_fd(mut poll: std.sys.Poller, fd: i32) needs { std.sys.Net, std.sys.Poll } {
+    std.sys.Poll.deregister(mut poll, fd) ?? ()
+    let f = std.os.from_raw(fd)
+    std.sys.Net.close_quiet(move f)
+}
+
+/// Watches `fd`, replacing what was watched before.
+pub fn watch(mut poll: std.sys.Poller, fd: i32, raw: u64, flag: std.sys.InterestFlag) -> bool needs { std.sys.Poll } {
+    let token = std.sys.Token { raw }
+    let interest = std.sys.Interest.of(flag)
+    let changed = try { std.sys.Poll.modify(mut poll, fd, token, interest)?; true } catch { std.sys.IoError { .. } => false }
+    if changed { return true }
+    try { std.sys.Poll.register(mut poll, fd, token, interest)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+/// What `fd`'s events are tagged with. Descriptors start at 0, tokens at 1.
+pub fn token_of(fd: i32) -> u64 { fd.to_u64() + 1 }
+
+fn Relay.url(r: Relay) -> view Url {
+    if r.source.moved is .Some(u) { return u }
+    r.source.urls[r.source.pick]
+}
+
+const SILENT: str = "went silent"
+
+/// How long the longest pauses of this source usually are, in milliseconds. A single long one was more likely a failure.
+fn Relay.usual_pause(r: Relay) -> u64 { std.num.min(r.pauses[2] / MS, AHEAD_MS) }
+
+/// How long the pauses of a source can get now and then, when its long ones usually take `usual` milliseconds.
+/// One that mostly paused for 6 to 9 seconds sometimes did so for 16.
+pub fn rare(usual: u64) -> u64 { usual * 2 + 2000 }
+
+fn secs(ms: u64) -> str { "${ms / 1000}.${ms % 1000 / 100} s" }
+
+/// Keeps something for the log. It never has addresses in it, as those often have a password.
+fn Relay.tell(mut r: Relay, bad: bool, what: str) { if r.options.report { r.news.push("${if bad { "!" } else { "-" }} $what") } }
+
+/// How far behind the newest data a viewer starts who comes now, in milliseconds.
+fn Relay.behind(r: Relay, now: u64) -> u64 {
+    let usual = r.usual_pause()
+    let need = if usual > 0 { std.num.max(rare(usual), r.options.need_ms) }
+        else if r.options.need_ms > 0 { r.options.need_ms }
+        else if now < r.begun + 30000 * MS { AHEAD_MS }
+        else { 0 }
+    std.num.max(r.options.cushion_ms, std.num.min(need, AHEAD_MS))
+}
+
+/// How many milliseconds the viewer with the least has left, if nothing more came.
+fn Relay.reserve(r: Relay, now: u64) -> u64 {
+    let newest = r.newest()
+    let least: u64 = AHEAD_MS + 2500
+    let any = false
+    r.viewers.for_each() { _, v =>
+        if v.streaming {
+            any = true
+            let have = ahead(newest, v.time) / 90
+            let gone = (now - v.began) / MS
+            least = std.num.min(least, if have > gone { have - gone } else { 0 })
+        }
+    }
+    if any { least } else { 0 }
+}
+
+/// How long a silence is waited out, in milliseconds. Connecting again too soon loses more than it helps: the source may
+/// have sent a lot ahead, and then the viewers have it, and starting again leaves a gap.
+fn Relay.patience(r: Relay, now: u64) -> u64 {
+    let left = r.reserve(now)
+    let calm = std.num.max(if left > 2500 { left - 2500 } else { 0 }, if r.usual_pause() > 0 { rare(r.usual_pause()) } else { 0 })
+    let again = r.options.stall_ms << std.num.min(if r.source.silences > 1 { r.source.silences - 1 } else { 0 }, 3)
+    std.num.max(r.options.stall_ms, std.num.min(std.num.max(calm, again), AHEAD_MS))
+}
+
+/// How much later `a` is than `b`, in ticks. 0 if it's earlier.
+fn ahead(a: u64, b: u64) -> u64 { if relay.ts.later(a, b) { relay.ts.minus(a, b) } else { 0 } }
+
+/// The source is unusable: drop it, move to the next one, and dial again. The first retry is
+/// immediate; after every source has failed the wait doubles, up to 0.4 s at first and 2 s later.
+fn Relay.source_failed(mut r: Relay, mut poll: std.sys.Poller, now: u64, why: str) needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Stdio } {
+    let was = r.source.phase
+    let left = r.reserve(now)
+    if r.source.take_child() is .Some(c) {
+        std.sys.IoChild.abort(move c)
+    } else if was != .Waiting {
+        close_fd(mut poll, r.source.fd)
+    }
+    if was == .Body {
+        r.outages = r.outages + 1
+        r.fix.reconnected()
+        if r.convert.len() > 0 { r.convert[0].reconnected() }
+    }
+    if was == .Body && now > r.source.began + 5000 * MS { r.source.lost = now }
+    if was == .Body { r.source.silences = if why != SILENT { 0 } else if now > r.source.began + 60000 * MS { 1 } else { r.source.silences + 1 } }
+    r.source.failures = r.source.failures + 1
+    r.source.phase = .Waiting
+    r.source.moved = .None
+    r.source.hops = 0
+    r.source.head.clear()
+    r.trouble = why.clone()
+    let rounds = (r.source.failures - 1) / r.source.urls.len()
+    // Viewers have a cushion of a few seconds, so for as long as that helps it has to go quickly.
+    let most: u64 = if r.source.lost > 0 && now < r.source.lost + 8000 * MS { 400 } else { 2000 }
+    let wait = if rounds == 0 { 0 } else { std.num.min(125 << std.num.min(rounds, 4), most) }
+    r.source.due = now + wait * MS
+    std.sys.Stdio.eprintln("source ${r.source.pick + 1}: $why; next try in $wait ms")
+    if was == .Body {
+        if r.source.given { r.broke = now }
+        let video = if r.source.given { "The last video came ${secs((now - r.source.fed) / MS)} ago" } else { "It gave no video" }
+        r.tell(true, "source ${r.source.pick + 1} broke off after ${secs((now - r.source.began) / MS)}: $why. $video, the last data ${secs((now - std.num.max(r.last_data, r.source.began)) / MS)} ago, and viewers had ${secs(left)} left. Next try in $wait ms")
+    } else {
+        r.tell(true, "source ${r.source.pick + 1}: $why. Next try in $wait ms")
+    }
+    r.source.pick = (r.source.pick + 1) % r.source.urls.len()
+}
+
+/// Looks a host up once and remembers the answer, because a lookup holds up every viewer.
+fn Relay.address(mut r: Relay, host: str, port: u16) -> Option<std.sys.SocketAddr> needs { std.sys.Dns } {
+    let key = "$host:$port"
+    if r.addresses.lookup(key) is .Some(a) { return .Some(a) }
+    let found: Option<std.sys.SocketAddr> = try {
+        let all = std.sys.SocketAddr.from_dns(std.sys.Dns.resolve(host)?, port)?
+        let v4 = all.filter { a => a.is_v4() }
+        if v4.len() > 0 { .Some(v4[0]) } else if all.len() > 0 { .Some(all[0]) } else { .None }
+    } catch { _ => .None }
+    if found is .Some(a) { r.addresses.insert(key, a) }
+    found
+}
+
+/// Starts curl on the current address, which goes in through a pipe: in the arguments, every
+/// program on the computer could read it, and it often has a password in it.
+fn Relay.fetch(mut r: Relay, mut poll: std.sys.Poller, now: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Stdio } {
+    let cmd = std.sys.command("/usr/bin/curl")
+    cmd.args = [
+        "-q", "--silent", "--globoff", "--no-buffer", "--fail", "--location", "--max-redirs", "5",
+        "--proto", "=http,https", "--proto-redir", "=http,https", "--connect-timeout", "5",
+        "--speed-limit", "1", "--speed-time", "30", "--user-agent", "relay", "--config", "-",
+    ]
+    let line = r.url().curl_line()
+    let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: false, reset_sigpipe: true }
+    let started: Option<std.sys.IoChild> = try { .Some(std.sys.spawn_io(cmd, options)?) } catch { std.sys.IoError { .. } => .None }
+    let .Some(c) = started else {
+        r.source_failed(mut poll, now, "can't start curl")
+        return
+    }
+    let told = try { std.sys.IoChild.write_all(mut c, line)?; true } catch { std.sys.IoError { .. } => false }
+    std.sys.IoChild.close_stdin(mut c)
+    r.source.child.push_linear(move c)
+    r.source.fd = -1
+    r.source.phase = .Fetching
+    r.source.due = now + 10000 * MS
+    if !told { r.source_failed(mut poll, now, "can't talk to curl") }
+}
+
+/// What curl means by the code it ends with.
+pub fn curl_says(code: u8) -> str {
+    match code {
+        0 => "connection closed",
+        6 => "can't find the host",
+        7 => "can't connect",
+        22 => "the server refused",
+        18 | 52 | 56 => "the connection broke off",
+        28 => "took too long",
+        35 => "couldn't agree on a secure connection",
+        47 => "too many redirects",
+        60 => "its certificate can't be trusted",
+        _ => "curl failed with $code",
+    }
+}
+
+/// Takes what curl has, without waiting for more.
+fn Relay.pull(mut r: Relay, mut poll: std.sys.Poller, now: u64, mut buffer: std.bytes.Bytes) needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Stdio } {
+    r.source.busy = false
+    let taken: u64 = 0
+    while taken < 4194304 {
+        let .Some(c) = r.source.take_child() else { return }
+        buffer.clear()
+        let got: Step = try {
+            let n = std.sys.IoChild.read_stdout_within(mut c, mut buffer, 0)?
+            if n == 0 { .Ended } else { .Moved(n) }
+        } catch { std.sys.IoError { kind, .. } => if kind == .TimedOut || kind == .WouldBlock { .Blocked } else { .Ended } }
+        match got {
+            .Blocked => { r.source.child.push_linear(move c); return },
+            .Ended => {
+                let why = try {
+                    match std.sys.IoChild.close_exit(move c)? { .Code(code) => curl_says(code), _ => "curl was stopped" }
+                } catch { std.sys.IoError { .. } => "curl was lost" }
+                r.source_failed(mut poll, now, why)
+                return
+            },
+            .Moved(n) => {
+                r.source.child.push_linear(move c)
+                r.source.busy = true
+                taken = taken + n
+                if r.source.phase == .Fetching { r.streaming(now) }
+                r.arrived(buffer, now)
+            },
+        }
+    }
+}
+
+/// The source has begun to send.
+fn Relay.streaming(mut r: Relay, now: u64) needs { std.sys.Stdio } {
+    r.source.phase = .Body
+    r.source.due = now + r.options.stall_ms * MS
+    r.source.began = now
+    r.source.fed = now
+    r.source.given = false
+    r.source.first = true
+    if r.begun == 0 { r.begun = now }
+    std.sys.Stdio.eprintln("source ${r.source.pick + 1}: streaming")
+    r.tell(false, "source ${r.source.pick + 1} answered after ${secs((now - r.source.asked) / MS)}")
+}
+
+fn Relay.dial(mut r: Relay, mut poll: std.sys.Poller, now: u64) needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.Stdio } {
+    if r.source.hops == 0 { r.source.asked = now }
+    if r.url().curl { r.fetch(mut poll, now); return }
+    let host = r.url().host.clone()
+    let port = r.url().port
+    let .Some(addr) = r.address(host, port) else {
+        r.source_failed(mut poll, now, "can't find its address")
+        return
+    }
+    let started: Option<i32> = try {
+        match std.sys.Net.connect_start(addr)? {
+            .Connected { fd } => .Some(std.os.into_raw(move fd)),
+            .InProgress { fd } => .Some(std.os.into_raw(move fd)),
+        }
+    } catch { std.sys.IoError { .. } => .None }
+    let .Some(fd) = started else {
+        r.source_failed(mut poll, now, "can't connect")
+        return
+    }
+    r.source.fd = fd
+    r.source.phase = .Dialing
+    r.source.due = now + 3000 * MS
+    if !watch(mut poll, fd, token_of(fd), .Writable) { r.source_failed(mut poll, now, "can't watch the socket") }
+}
+
+/// The connection finished: ask for the stream.
+fn Relay.ask(mut r: Relay, mut poll: std.sys.Poller, now: u64) needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Stdio } {
+    let u = r.url()
+    let text = "GET ${u.path} HTTP/1.0\r\nHost: ${u.host}:${u.port}\r\nUser-Agent: relay\r\nAccept: */*\r\n\r\n"
+    let f = std.os.from_raw(r.source.fd)
+    let sent = try {
+        std.sys.Net.connect_finish(f)?
+        std.sys.Net.send(f, text)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    let _ = std.os.into_raw(move f)
+    let fd = r.source.fd
+    if !sent || !watch(mut poll, fd, token_of(fd), .Readable) {
+        r.source_failed(mut poll, now, "connection refused")
+        return
+    }
+    r.source.phase = .Head
+    // This computer's own channels may first gather some stream before they answer.
+    r.source.due = now + std.num.max(5000, r.options.stall_ms) * MS
+}
+
+/// Whether `a` is `b`, treating upper and lower case ASCII letters as the same.
+pub fn same_word(a: str, b: str) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        let x = a.byte(i)
+        let y = b.byte(i)
+        let low = if x >= 65 && x <= 90 { x + 32 } else { x }
+        let other = if y >= 65 && y <= 90 { y + 32 } else { y }
+        if low != other { return false }
+    }
+    true
+}
+
+/// The value of header `name` (any case) in an HTTP head.
+pub fn header(head: str, name: str) -> Option<str> {
+    for line in head.lines() {
+        let colon = line.find(":") ?? 0
+        if colon > 0 && same_word(line[..colon].clone(), name) { return .Some(line[colon + 1..].clone().trim()) }
+    }
+    .None
+}
+
+/// Where a request head ends, just past its blank line, or `None` while it is incomplete.
+pub fn head_end(b: std.bytes.Bytes) -> Option<u64> {
+    let at = std.bytes.find(b, 0, b.len(), "\r\n\r\n")
+    if at == b.len() { .None } else { .Some(at + 4) }
+}
+
+fn Relay.read_head(mut r: Relay, mut poll: std.sys.Poller, now: u64) needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Stdio } {
+    match read_some(r.source.fd, mut r.source.head) {
+        .Blocked => return,
+        .Ended => { r.source_failed(mut poll, now, "closed before replying"); return },
+        .Moved(_) => (),
+    }
+    let .Some(end) = head_end(r.source.head) else {
+        if r.source.head.len() > 65536 { r.source_failed(mut poll, now, "reply head too long") }
+        return
+    }
+    let head = r.source.head.to_str_range(0, end) ?? ""
+    let code = if head.len() >= 12 { std.num.parse_u64(head[9..12].clone()) ?? 0 } else { 0 }
+    if code >= 301 && code <= 308 {
+        let place = header(head, "location") ?? ""
+        let whole = if place.starts_with("/") { "http://${r.url().host}:${r.url().port}$place" } else { place }
+        let next: Option<Url> = try { .Some(Url.parse(whole)?) } catch { Malformed { .. } => .None }
+        if next is .None || r.source.hops >= 5 {
+            r.source_failed(mut poll, now, "can't follow its redirect")
+            return
+        }
+        close_fd(mut poll, r.source.fd)
+        r.source.moved = move next
+        r.source.hops = r.source.hops + 1
+        r.source.head.clear()
+        r.source.phase = .Waiting
+        r.source.due = now
+        return
+    }
+    if code != 200 { r.source_failed(mut poll, now, "replied $code"); return }
+    if same_word(header(head, "transfer-encoding") ?? "", "chunked") {
+        // curl knows how to read those.
+        let same: Url = r.url().to_owned()
+        same.curl = true
+        close_fd(mut poll, r.source.fd)
+        r.source.moved = .Some(move same)
+        r.source.head.clear()
+        r.source.phase = .Waiting
+        r.source.due = now
+        return
+    }
+    r.streaming(now)
+    let extra = std.bytes.Bytes.new()
+    extra.push_bytes(r.source.head.view_range(end, r.source.head.len()))
+    r.source.head.clear()
+    if extra.len() > 0 { r.arrived(extra, now) }
+}
+
+/// Repairs new source data into the ring and notes where viewers can start.
+fn Relay.arrived(mut r: Relay, data: std.bytes.Bytes, now: u64) {
+    if r.last_data > 0 { r.longest_gap = std.num.max(r.longest_gap, now - r.last_data) }
+    r.last_data = now
+    r.received = r.received + data.len()
+    if r.source.first {
+        r.source.first = false
+        r.source.list = data.view_of().starts_with("#EXTM3U")
+    }
+    let converting = r.convert.len() > 0
+    let had = (r.fix.has_out, r.fix.newest_out)
+    let left = if now >= r.source.fed + 1000 * MS { r.reserve(now) } else { 0 }
+    if converting { r.fix.feed(data, mut r.convert[0].todo) } else {
+        // In small steps, to know the time of each place well enough.
+        let i: u64 = 0
+        while i < data.len() {
+            let end = std.num.min(i + 32768, data.len())
+            r.fix.feed(data.view_range(i, end), mut r.ring)
+            r.grown(std.mem.take(mut r.fix.marks))
+            i = end
+        }
+    }
+    // Tables alone, as signs of life, don't count.
+    if (r.fix.has_out, r.fix.newest_out) != had {
+        let pause = now - r.source.fed
+        if r.source.given && pause >= 1000 * MS {
+            r.tally.pauses += 1
+            r.tally.longest = std.num.max(r.tally.longest, pause / MS)
+            if pause >= 10000 * MS { r.tell(false, "no video came for ${secs(pause / MS)}, then the source went on. Viewers had ${secs(left)} left") }
+            for i in 0..3 { if pause > r.pauses[i] { let old = r.pauses[i]; r.pauses[i] = pause; pause = old } }
+        }
+        if r.broke > 0 { r.tell(true, "video again, ${secs((now - r.broke) / MS)} after the break"); r.broke = 0 }
+        r.source.given = true
+        r.source.fed = now
+        if r.trouble != "" { r.trouble = "" }
+        // Only a source that keeps going is forgiven, or one that always ends early would be
+        // dialled again and again without a pause.
+        if now - r.source.began > 5000 * MS { r.source.failures = 0 }
+    }
+    let marks = std.mem.take(mut r.fix.marks)
+    // Converted video has keyframes of its own.
+    for m in marks { r.convert[0].keys.push(m) }
+    r.source.due = now + r.patience(now) * MS
+}
+
+/// Converts for a little while.
+fn Relay.convert_some(mut r: Relay, now: u64) needs { angiogram.Mac, relay.sound.Mac, std.sys.Clock, std.sys.Stdio } {
+    if r.convert.len() == 0 { return }
+    let until = std.sys.Clock.now() + CONVERT_MS * MS
+    if r.mux.len() > 0 { r.convert[0].work(until, mut r.unpacked) } else { r.convert[0].work(until, mut r.ring) }
+    for line in std.mem.take(mut r.convert[0].news) { std.sys.Stdio.eprintln("source ${r.source.pick + 1}: $line"); r.tell(false, line) }
+    if r.convert[0].todo.len() > TOO_MUCH {
+        std.sys.Stdio.eprintln("converting can't keep up, so some was left out")
+        r.tell(true, "converting can't keep up, so some was left out")
+        r.convert[0].todo.clear()
+        r.convert[0].breaks.clear()
+        r.convert[0].keys.clear()
+        r.convert[0].reconnected()
+    }
+    let marks = std.mem.take(mut r.convert[0].marks)
+    if r.mux.len() == 0 { r.grown(move marks); return }
+    r.mux[0].feed(r.unpacked, mut r.ring)
+    r.unpacked.clear()
+    for line in std.mem.take(mut r.mux[0].news) { std.sys.Stdio.eprintln("source ${r.source.pick + 1}: $line"); r.tell(false, line) }
+    if r.mux[0].renewed {
+        // What's older needs another beginning than new viewers get.
+        r.mux[0].renewed = false
+        r.marks.clear()
+    }
+    for m in std.mem.take(mut r.mux[0].marks) { r.marks.push(Mark { at: r.ring_at + m.at, time: m.time }) }
+    r.grown([])
+}
+
+/// The newest time in the stream that viewers get.
+fn Relay.newest(r: Relay) -> u64 {
+    if r.mux.len() > 0 { return r.mux[0].newest() }
+    if r.convert.len() == 0 || r.convert[0].plain { return r.fix.newest_out }
+    (std.num.max(r.convert[0].last, 0) % relay.ts.WRAP.to_i64()).to_u64()
+}
+
+/// Notes where viewers can start, and drops what's too old.
+fn Relay.grown(mut r: Relay, move marks: Vec<u64>) {
+    let time = r.newest()
+    for m in marks { r.marks.push(Mark { at: r.ring_at + m, time }) }
+    let end = r.ring_at + r.ring.len()
+    let last = r.times.len()
+    if last == 0 || (end > r.times[last - 1].at && !(relay.ts.minus(time, r.times[last - 1].time) < 9000)) { r.times.push(Mark { at: end, time }) }
+    if r.ring.len() > KEEP * 2 {
+        // Those who are behind on purpose still need what they haven't had, however much that is.
+        let keep = KEEP
+        for t in r.times { if ahead(time, t.time) <= AHEAD_MS * 2 * 90 { keep = std.num.max(keep, end - t.at); break } }
+        keep = std.num.min(keep, KEEP_MOST)
+        if r.ring.len() < keep + KEEP { return }
+        let extra = r.ring.len() - keep
+        r.ring.consume(extra)
+        r.ring_at = r.ring_at + extra
+        let floor = r.ring_at
+        r.marks.retain { m => m.at >= floor }
+        r.times.retain { m => m.at >= floor }
+    }
+}
+
+/// Whether there's a whole cushion of stream after `m`, up to `newest`. It goes by the stream's own time: some sources
+/// send their first seconds at once, and after an outage there's less than the time that went by.
+fn has_cushion(m: Mark, cushion_ms: u64, newest: u64) -> bool {
+    !relay.ts.later(m.time, newest) && relay.ts.minus(newest, m.time) >= cushion_ms * 90
+}
+
+/// Where a viewer who joins now begins: the newest keyframe with a whole cushion after it, else the
+/// oldest there is.
+pub fn start(marks: [Mark], cushion_ms: u64, newest: u64) -> Option<u64> {
+    if marks.len() == 0 { return .None }
+    let best = marks[0].at
+    for m in marks {
+        if has_cushion(m, cushion_ms, newest) { best = m.at }
+    }
+    .Some(best)
+}
+
+/// Puts `v` at `at`, where it starts to play now.
+fn Relay.place(r: Relay, mut v: Viewer, at: u64, now: u64) {
+    v.at = at
+    v.began = now
+    v.behind = r.behind(now)
+    v.time = r.newest()
+    for m in r.marks { if m.at == at { v.time = m.time } }
+}
+
+/// Goes along with what `v` plays. Without anything left, a player stands still until there's more.
+fn Relay.follow(r: Relay, mut v: Viewer, now: u64) {
+    let have = ahead(r.newest(), v.time) / 90
+    let gone = (now - v.began) / MS
+    if gone > have {
+        v.dry += gone - have
+        v.began += (gone - have) * MS
+        gone = have
+    } else if v.dry > 0 && gone + 200 < have {
+        v.dried = v.dry
+        v.dry = 0
+    }
+    // The stream's clock begins again now and then, so this can't go on forever.
+    if gone > 60000 { v.began += 60000 * MS; v.time = (v.time + 60000 * 90) % relay.ts.WRAP }
+}
+
+/// How far `v` may be sent now, as a place in the stream.
+fn Relay.up_to(r: Relay, v: Viewer, now: u64) -> u64 {
+    let end = r.ring_at + r.ring.len()
+    if r.options.pace_ms == 0 || v.all || r.times.len() == 0 { return end }
+    let newest = r.newest()
+    let have = ahead(newest, v.time)
+    // A source that's a little fast mustn't leave it further and further behind.
+    let most = (v.behind + 6000) * 90
+    let may = std.num.max((now - v.began) / MS * 90 + r.options.pace_ms * 90, if have > most { have - most } else { 0 })
+    if have <= may { return end }
+    let at = v.at
+    let i = r.times.len()
+    while i > 0 {
+        i -= 1
+        if ahead(r.times[i].time, v.time) <= may { at = std.num.max(at, r.times[i].at); break }
+    }
+    std.num.min(at, end)
+}
+
+fn Relay.begin(mut r: Relay, mut v: Viewer, now: u64) {
+    if !v.queued { v.queued = true; v.since = now }
+    let patience = (r.options.cushion_ms + 2000) * MS
+    // They start with the oldest there is, so what else a source sends ahead still comes on top of this.
+    let enough = std.num.max(r.options.cushion_ms, std.num.min(r.options.need_ms, 10000))
+    if r.options.fill && r.marks.len() > 0 && !has_cushion(r.marks[0], enough, r.newest()) && now < v.since + patience { return }
+    let behind = r.behind(now)
+    let .Some(at) = start(r.marks, behind, r.newest()) else { return }
+    v.queued = false
+    let kind = if r.mux.len() > 0 { "video/mp4" } else { "video/mp2t" }
+    v.lead.push_str("HTTP/1.1 200 OK\r\nContent-Type: $kind\r\nCache-Control: no-store\r\nX-Cushion: $behind\r\nConnection: close\r\n\r\n")
+    v.streaming = true
+    r.place(mut v, at, now)
+    let who = if r.mux.len() > 0 { "a browser" } else if v.all { "what serves browsers" } else { "a player" }
+    r.tell(false, "$who starts ${secs(ahead(r.newest(), v.time) / 90)} behind the newest video, after waiting ${secs((now - v.since) / MS)}")
+    if r.mux.len() > 0 { v.lead.push_bytes(r.mux[0].start); return }
+    v.lead.push_bytes(r.fix.pat)
+    if r.convert.len() > 0 { v.lead.push_bytes(r.convert[0].pmt) } else { v.lead.push_bytes(r.fix.pmt) }
+}
+
+pub fn Relay.status(r: Relay, now: u64) -> str {
+    let state = match r.source.phase { .Body => "streaming", .Waiting => "waiting", _ => "connecting" }
+    let quiet = if r.last_data == 0 { 0 } else { (now - r.last_data) / MS }
+    let watching: u64 = 0
+    r.viewers.for_each() { _, v => if v.streaming { watching = watching + 1 } }
+    let a = "{\"source\":${r.source.pick + 1},\"state\":\"$state\",\"viewers\":$watching,\"received\":${r.received},"
+    let b = "\"outages\":${r.outages},\"splices\":${r.fix.splices},\"lost_packets\":${r.fix.lost},"
+    let c = "\"dropped_frames\":${r.fix.dropped_frames},\"viewer_skips\":${r.skips},\"quiet_ms\":$quiet,\"longest_gap_ms\":${r.longest_gap / MS}"
+    let d = if r.convert.len() == 0 { "" } else { ",\"converted\":${r.convert[0].pictures},\"damaged\":${r.convert[0].damaged},\"to_convert\":${r.convert[0].todo.len()}" }
+    let p = ",\"pause_ms\":${r.usual_pause()},\"up_ms\":${if r.begun == 0 { 0 } else { (now - r.begun) / MS }}"
+    let e = if r.trouble == "" { "" } else { ",\"trouble\":${std.json.encode(r.trouble)}" }
+    "$a$b$c$d$p$e}\n"
+}
+
+fn Relay.reply(mut r: Relay, mut v: Viewer, now: u64) {
+    let .Some(end) = head_end(v.request) else {
+        if v.request.len() > 16384 { v.closing = true }
+        return
+    }
+    let text = v.request.to_str_range(0, end) ?? ""
+    v.request.clear()
+    let name = if r.mux.len() > 0 { "GET /stream.mp4" } else { "GET /stream.ts" }
+    if text.starts_with("$name ") || text.starts_with("$name?") {
+        v.all = text.starts_with("$name?all ")
+        r.begin(mut v, now)
+        return
+    }
+    let body = if text.starts_with("GET /status ") { r.status(now) } else { "" }
+    let first = if body.len() > 0 { "200 OK" } else { "404 Not Found" }
+    v.lead.push_str("HTTP/1.1 $first\r\nContent-Type: application/json\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n$body")
+    v.closing = true
+}
+
+/// Sends viewer `v` what it is due, until it is caught up or its socket is full. Returns whether
+/// it is still open.
+fn Relay.send(mut r: Relay, fd: i32, mut v: Viewer, now: u64) -> bool needs { std.sys.Net } {
+    v.blocked = false
+    while v.lead_at < v.lead.len() {
+        match write_some(fd, v.lead, v.lead_at) {
+            .Moved(n) => { v.lead_at = v.lead_at + n },
+            .Blocked => { v.blocked = true; return true },
+            .Ended => return false,
+        }
+    }
+    v.lead.clear()
+    v.lead_at = 0
+    if !v.streaming { return !v.closing }
+    if v.at < r.ring_at {
+        r.skips = r.skips + 1
+        r.tell(true, "a viewer took it too slowly, so some was left out")
+        // Something can't begin in the middle of MP4. The player asks again.
+        if r.mux.len() > 0 { return false }
+        r.place(mut v, start(r.marks, r.behind(now), r.newest()) ?? r.ring_at + r.ring.len(), now)
+    }
+    r.follow(mut v, now)
+    if v.dried > 0 {
+        // Browsers say this themselves, and better.
+        if v.dried >= 200 && r.options.pace_ms > 0 && !v.all { r.tell(true, "a player had nothing left to play for ${secs(v.dried)}") }
+        v.dried = 0
+    }
+    let end = r.up_to(v, now)
+    let sent: u64 = 0
+    while v.at < end && sent < TURN {
+        match write_up_to(fd, r.ring, v.at - r.ring_at, end - r.ring_at) {
+            .Moved(n) => { v.at = v.at + n; sent = sent + n },
+            .Blocked => { v.blocked = true; return true },
+            .Ended => return false,
+        }
+    }
+    // More to send: ask to be woken when the socket has room, not when the source next speaks.
+    v.blocked = v.at < end
+    true
+}
+
+/// Sends to viewer `fd` and then watches for whatever it needs next.
+fn Relay.serve(mut r: Relay, mut poll: std.sys.Poller, fd: i32, now: u64) needs { std.sys.Net, std.sys.Poll } {
+    let .Some(v) = r.viewers.remove(fd) else { return }
+    let was = v.blocked
+    if v.queued { r.begin(mut v, now) }
+    let open = r.send(fd, mut v, now)
+    if open && was != v.blocked {
+        open = watch(mut poll, fd, token_of(fd), if v.blocked { .Writable } else { .Readable })
+    }
+    if open { r.viewers.insert(fd, move v) } else { close_fd(mut poll, fd) }
+}
+
+fn Relay.accept(mut r: Relay, mut poll: std.sys.Poller, listener: i32) needs { std.sys.Net, std.sys.Poll } {
+    loop {
+        let l = std.os.from_raw(listener)
+        let next: Option<i32> = try {
+            let c = std.sys.Net.accept_nonblocking(l)?
+            .Some(std.os.into_raw(move c))
+        } catch { std.sys.IoError { .. } => .None }
+        let _ = std.os.into_raw(move l)
+        let .Some(fd) = next else { break }
+        if watch(mut poll, fd, token_of(fd), .Readable) {
+            r.viewers.insert(fd, Viewer { request: std.bytes.Bytes.new(), lead: std.bytes.Bytes.new() })
+        } else {
+            close_fd(mut poll, fd)
+        }
+        continue
+    }
+}
+
+/// A viewer sent something, or hung up.
+fn Relay.heard(mut r: Relay, mut poll: std.sys.Poller, fd: i32, now: u64) needs { std.sys.Net, std.sys.Poll } {
+    let .Some(v) = r.viewers.remove(fd) else { return }
+    let open = match read_some(fd, mut v.request) { .Ended => false, _ => true }
+    if !open { close_fd(mut poll, fd); return }
+    if v.streaming || v.queued { v.request.clear() } else { r.reply(mut v, now) }
+    r.viewers.insert(fd, move v)
+    r.serve(mut poll, fd, now)
+}
+
+fn Relay.turn(mut r: Relay, mut poll: std.sys.Poller, listener: i32, mut ready: Vec<std.sys.PollEvent>, mut buffer: std.bytes.Bytes) needs { angiogram.Mac, relay.sound.Mac, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let before = std.sys.Clock.now()
+    let left = if r.source.due > before { r.source.due - before } else { 0 }
+    // The queue can't tell when curl has something, so it's asked every few milliseconds.
+    let most: u64 = if r.source.child.len() == 0 { 1000 } else if r.source.busy { 2 } else { 10 }
+    // Those who get it evenly need a little of it often.
+    let paced = r.options.pace_ms > 0 && r.viewers.len() > 0
+    if paced { most = std.num.min(most, 40) }
+    if r.convert.len() > 0 && r.convert[0].busy() { most = 0 }
+    let _ = std.sys.Poll.wait(mut poll, mut ready, .Some(std.num.min(left, most * MS)))?
+    let now = std.sys.Clock.now()
+    let had = r.ring_at + r.ring.len()
+    for i in 0..ready.len() {
+        let ev = ready[i]
+        if ev.token.raw == LISTENER { r.accept(mut poll, listener); continue }
+        let fd = (ev.token.raw - 1).to_i32()
+        if r.source.phase != .Waiting && fd == r.source.fd {
+            match r.source.phase {
+                .Dialing => r.ask(mut poll, now),
+                .Head => r.read_head(mut poll, now),
+                .Body => {
+                    buffer.clear()
+                    match read_some(fd, mut buffer) {
+                        .Moved(_) => r.arrived(buffer, now),
+                        .Blocked => (),
+                        .Ended => r.source_failed(mut poll, now, "connection closed"),
+                    }
+                },
+                .Waiting | .Fetching => (),
+            }
+        } else if ev.writable && !ev.readable {
+            r.serve(mut poll, fd, now)
+        } else {
+            r.heard(mut poll, fd, now)
+        }
+    }
+    if r.source.child.len() > 0 { r.pull(mut poll, now, mut buffer) }
+    r.convert_some(now)
+    if r.source.phase == .Body && r.source.list {
+        r.source.list = false
+        r.source_failed(mut poll, now, "it's an HLS stream, which can't be read yet")
+    }
+    // Between what they send at once, some sources only send signs of life. That can take a while, and a new connection
+    // costs a second or two of the stream. So it's only given up when viewers are about to run out.
+    let dull = std.num.max(if r.source.given { 12000 } else { 8000 }, r.patience(now))
+    if r.source.phase == .Body && now - r.source.fed > dull * MS && r.reserve(now) < 2500 {
+        r.source_failed(mut poll, now, "sent no video that can be played")
+    }
+    if now >= r.source.due {
+        match r.source.phase {
+            .Waiting => r.dial(mut poll, now),
+            .Dialing => r.source_failed(mut poll, now, "connecting took too long"),
+            .Head | .Fetching => r.source_failed(mut poll, now, "no reply"),
+            .Body => r.source_failed(mut poll, now, SILENT),
+        }
+    }
+    if paced || r.ring_at + r.ring.len() > had {
+        for fd in r.viewers.keys_view().to_vec() {
+            let idle = if r.viewers.get_view(fd) is .Some(v) { !v.blocked && (v.streaming || v.queued) } else { false }
+            if idle { r.serve(mut poll, fd, now) }
+        }
+    }
+    r.give_up(mut poll, now)
+    if r.options.report { r.sum_up(now) }
+    for line in std.mem.take(mut r.news) { std.sys.Stdio.write_out("log $line\n")? }
+    if r.options.report && now >= r.reported + 1000 * MS {
+        r.reported = now
+        std.sys.Stdio.write_out(r.status(now))?
+    }
+}
+
+/// Keeps count for the log, and says how the last minute went. What serves browsers would only repeat it.
+fn Relay.sum_up(mut r: Relay, now: u64) {
+    if r.options.web || r.begun == 0 { return }
+    let watching = false
+    r.viewers.for_each() { _, v => if v.streaming { watching = true } }
+    if watching {
+        let left = r.reserve(now)
+        r.tally.least = if r.tally.watched { std.num.min(r.tally.least, left) } else { left }
+        r.tally.watched = true
+    }
+    if r.tally.since == 0 { r.tally.since = now }
+    if now < r.tally.since + 60000 * MS { return }
+    let t = r.tally
+    let mb = (r.received - t.received) / 100000
+    let pauses = if t.pauses == 0 { "no pauses" } else { "${t.pauses} pauses, the longest ${secs(t.longest)}" }
+    let least = if t.watched { ", viewers always had ${secs(t.least)} or more left" } else { "" }
+    r.tell(false, "the last minute: ${mb / 10}.${mb % 10} MB, $pauses, ${r.fix.lost - t.lost} packets missing$least")
+    r.tally = Tally { since: now, received: r.received, lost: r.fix.lost }
+}
+
+/// Tells viewers who waited too long that there's nothing to see.
+fn Relay.give_up(mut r: Relay, mut poll: std.sys.Poller, now: u64) needs { std.sys.Net, std.sys.Poll } {
+    if r.options.give_up_ms == 0 || r.viewers.len() == 0 { return }
+    for fd in r.viewers.keys_view().to_vec() {
+        let late = if r.viewers.get_view(fd) is .Some(v) { v.queued && now >= v.since + r.options.give_up_ms * MS } else { false }
+        if !late { continue }
+        let .Some(v) = r.viewers.remove(fd) else { continue }
+        let why = if r.trouble == "" { "the channel sent nothing that can be played" } else { r.trouble.clone() }
+        v.queued = false
+        v.closing = true
+        r.tell(true, "a viewer waited in vain: $why")
+        v.lead.push_str("HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain\r\nContent-Length: ${why.len() + 1}\r\nConnection: close\r\n\r\n$why\n")
+        r.viewers.insert(fd, move v)
+        r.serve(mut poll, fd, now)
+    }
+}
+
+/// Serves viewers on `127.0.0.1:port`, or on any free port if it's 0, until waiting fails.
+pub fn run(port: u16, options: Options, move urls: Vec<Url>) needs { angiogram.Mac, relay.sound.Mac, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let l = std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions {})?
+    let bound = std.sys.Net.local_port(l) ?? port
+    let listener = std.os.into_raw(move l)
+    let poll = std.sys.Poll.open()?
+    let f = std.os.from_raw(listener)
+    let quiet = try { std.sys.Net.set_nonblocking(f, true)?; true } catch { std.sys.IoError { .. } => false }
+    let _ = std.os.into_raw(move f)
+    if !quiet || !watch(mut poll, listener, LISTENER, .Readable) { fail std.sys.io(.Invalid, "listener") }
+    let r = Relay.new(options, move urls)
+    defer Relay.close(move r)
+    let ready: Vec<std.sys.PollEvent> = Vec.with_capacity(std.sys.POLL_BATCH)
+    let buffer = std.bytes.Bytes.with_capacity(262144)
+    if options.report { std.sys.Stdio.write_out("port $bound\n")? } else { std.sys.Stdio.eprintln("watch at http://127.0.0.1:$bound/stream.ts") }
+    let open = true
+    while open { r.turn(mut poll, listener, mut ready, mut buffer)? }
+}
+
+test "urls" {
+    let u = Url.parse("http://tv.example:8080/live/1.ts?x=2")?
+    assert u.host == "tv.example"
+    assert u.port == 8080
+    assert u.path == "/live/1.ts?x=2"
+    let plain = Url.parse("http://tv.example")?
+    assert plain.port == 80
+    assert plain.path == "/"
+    let bad = try { Url.parse("http://tv.example:99999/")?; false } catch { Malformed { .. } => true }
+    assert bad
+    let safe = Url.parse("https://tv.example/a?pass=x\"y\\z")?
+    assert safe.secure && safe.curl && safe.port == 443
+    assert safe.curl_line() == "url = \"https://tv.example:443/a?pass=x\\\"y\\\\z\"\n"
+    let split = try { Url.parse("https://tv.example/a\nurl = file:///etc/passwd")?; false } catch { Malformed { .. } => true }
+    assert split
+}
+
+test "headers" {
+    let h = "HTTP/1.1 302 Found\r\nLocation: http://b/c\r\nX: y\r\n\r\n"
+    assert (header(h, "location") ?? "") == "http://b/c"
+    assert header(h, "missing") is .None
+}
+
+test "viewers start on a keyframe behind the cushion" {
+    let none: Vec<Mark> = []
+    assert start(none, 4000, 0) is .None
+    let marks: Vec<Mark> = [Mark { at: 0, time: 0 }, Mark { at: 188, time: 2000 * 90 }, Mark { at: 376, time: 5000 * 90 }]
+    assert (start(marks, 4000, 1000 * 90) ?? 9) == 0
+    assert (start(marks, 4000, 6500 * 90) ?? 9) == 188
+    assert (start(marks, 4000, 9000 * 90) ?? 9) == 376
+    // The clock begins again at 0 now and then.
+    let late: Vec<Mark> = [Mark { at: 0, time: relay.ts.WRAP - 4000 * 90 }, Mark { at: 188, time: relay.ts.WRAP - 900 }]
+    assert (start(late, 4000, 1000 * 90) ?? 9) == 0
+    assert (start(late, 4000, 4000 * 90) ?? 9) == 188
+}
+
+test "channels that come in lumps get more delay and patience, and go out evenly" {
+    let r = Relay.new(Options { need_ms: 1, pace_ms: 4000 }, [Url.parse("http://tv.example/1")?])
+    r.begun = 0
+    let now: u64 = 100000 * MS
+    // One that comes evenly keeps the short delay.
+    let steady = (r.behind(now), r.patience(now))
+    // Two long pauses can be bad luck, three are its way of sending.
+    r.pauses = [9000 * MS, 8000 * MS, 0]
+    let twice = r.behind(now)
+    r.pauses[2] = 7000 * MS
+    let lumpy = (r.behind(now), r.patience(now))
+    r.pauses = [90000 * MS, 90000 * MS, 90000 * MS]
+    let most = (r.behind(now), r.patience(now))
+    // 20 seconds are there at once, of which it gets 4, and then as many more as have gone by.
+    r.pauses = [0, 0, 0]
+    r.fix.newest_out = 20000 * 90
+    r.fix.has_out = true
+    for i in 0..21 { r.times.push(Mark { at: i * 1000, time: i * 1000 * 90 }) }
+    for _ in 0..20000 { r.ring.push_str("x") }
+    let v = Viewer { request: std.bytes.Bytes.new(), lead: std.bytes.Bytes.new(), began: now, behind: 20000 }
+    let first = r.up_to(v, now)
+    let later = r.up_to(v, now + 3000 * MS)
+    let all = r.up_to(v, now + 30000 * MS)
+    v.all = true
+    let own = r.up_to(v, now)
+    provide { std.sys.SystemProcess, angiogram.Mac, relay.sound.Mac } { Relay.close(move r) }
+    assert steady == (4000, 2000)
+    assert twice == 4000
+    assert lumpy == (16000, 16000)
+    assert most == (20000, 20000)
+    assert first == 4000 && later == 7000 && all == 20000 && own == 20000
+}

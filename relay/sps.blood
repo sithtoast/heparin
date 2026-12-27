@@ -1,0 +1,146 @@
+/// The header of H.264 video (SPS), for as much as is needed to tell what kind of video it is.
+namespace relay.sps
+
+@derive(Copy)
+pub struct Shape {
+    width: u64,
+    height: u64,
+    /// Each picture is whole, not made of two moments.
+    whole: bool,
+    /// How much colour there is (1 is a quarter of the dots, as usual), and the bits beyond 8 for brightness and colour.
+    chroma: u64,
+    deeper: (u64, u64),
+    /// How wide and how high a dot is: they aren't square in older widescreen video.
+    dot: (u64, u64),
+}
+
+const DOTS: [(u64, u64); 17] = [(1, 1), (1, 1), (12, 11), (10, 11), (16, 11), (40, 33), (24, 11), (20, 11), (32, 11), (80, 33), (18, 11), (15, 11), (64, 33), (160, 99), (4, 3), (3, 2), (2, 1)]
+
+struct Bits { d: std.bytes.Bytes, at: u64 = 0 }
+
+fn Bits.one(mut b: Bits) -> u64 {
+    if b.at >= b.d.len() * 8 { b.at += 1; return 0 }
+    let v = (b.d.byte(b.at / 8).to_u64() >> (7 - b.at % 8)) & 1
+    b.at += 1
+    v
+}
+
+fn Bits.some(mut b: Bits, n: u64) -> u64 {
+    let v: u64 = 0
+    for _ in 0..n { v = v << 1 | b.one() }
+    v
+}
+
+/// A number that takes more bits the bigger it is.
+fn Bits.count(mut b: Bits) -> u64 {
+    let zeros: u64 = 0
+    while zeros < 32 && b.at < b.d.len() * 8 && b.one() == 0 { zeros += 1 }
+    (1 << zeros) - 1 + b.some(zeros)
+}
+
+fn skip_scaling(mut b: Bits, size: u64) {
+    let last: i64 = 8
+    let next: i64 = 8
+    for _ in 0..size {
+        if next != 0 {
+            let v = b.count().to_i64()
+            let delta = if v % 2 == 1 { (v + 1) / 2 } else { 0 - v / 2 }
+            next = (last + delta + 256) % 256
+        }
+        if next != 0 { last = next }
+    }
+}
+
+/// Reads an SPS, from its first byte, which says that it's one. Nothing if it can't be right.
+pub fn read(nal: [u8]) -> Option<Shape> {
+    if nal.len() < 5 || nal[0] & 31 != 7 { return .None }
+    let clean = std.bytes.Bytes.new()
+    for i in 1..nal.len() {
+        // A 3 after two zeros is only there so that it doesn't look like the start of something.
+        if i >= 3 && nal[i] == 3 && nal[i - 1] == 0 && nal[i - 2] == 0 { continue }
+        clean.push_byte(nal[i])
+    }
+    let b = Bits { d: move clean }
+    let profile = b.some(8)
+    let _ = b.some(16)
+    let _ = b.count()
+    let chroma: u64 = 1
+    let deeper = (0u64, 0u64)
+    let high: [u64; 13] = [100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135]
+    for p in high {
+        if p != profile { continue }
+        chroma = b.count()
+        if chroma == 3 { let _ = b.one() }
+        deeper.0 = b.count()
+        deeper.1 = b.count()
+        let _ = b.one()
+        if b.one() == 1 {
+            let lists: u64 = if chroma == 3 { 12 } else { 8 }
+            for i in 0..lists { if b.one() == 1 { skip_scaling(mut b, if i < 6 { 16 } else { 64 }) } }
+        }
+    }
+    let _ = b.count()
+    let order = b.count()
+    if order == 0 { let _ = b.count() } else if order == 1 {
+        let _ = b.one()
+        let _ = b.count()
+        let _ = b.count()
+        let n = b.count()
+        if n > 255 { return .None }
+        for _ in 0..n { let _ = b.count() }
+    }
+    let _ = b.count()
+    let _ = b.one()
+    let wide = b.count() + 1
+    let high_units = b.count() + 1
+    let whole = b.one() == 1
+    if !whole { let _ = b.one() }
+    let _ = b.one()
+    let width = wide * 16
+    let height = high_units * 16 * (if whole { 1 } else { 2 })
+    if b.one() == 1 {
+        let x: u64 = if chroma == 1 || chroma == 2 { 2 } else { 1 }
+        let y: u64 = (if chroma == 1 { 2 } else { 1 }) * (if whole { 1 } else { 2 })
+        let left = b.count()
+        let right = b.count()
+        let top = b.count()
+        let bottom = b.count()
+        if left + right > 4096 || top + bottom > 4096 || (left + right) * x >= width || (top + bottom) * y >= height { return .None }
+        width -= (left + right) * x
+        height -= (top + bottom) * y
+    }
+    let dot = (1u64, 1u64)
+    if b.one() == 1 && b.one() == 1 {
+        let kind = b.some(8)
+        if kind < 17 { dot = DOTS[kind] } else if kind == 255 { dot = (b.some(16), b.some(16)) }
+        if dot.0 == 0 || dot.1 == 0 { dot = (1, 1) }
+    }
+    if chroma > 3 || deeper.0 > 6 || deeper.1 > 6 || b.at > b.d.len() * 8 || width > 8192 || height > 8192 { return .None }
+    .Some(Shape { width, height, whole, chroma, deeper, dot })
+}
+
+/// Where the next start code (0 0 1) is, from `at`, or the end.
+pub fn start_code(d: [u8], at: u64) -> u64 { std.bytes.find(d, at, d.len(), [0, 0, 1]) }
+
+/// The first SPS in `d` that's all there, with another start code after it, or that `d` ends with if `last`.
+pub fn first(d: [u8], last: bool) -> Option<Shape> {
+    let at = start_code(d, 0)
+    while at + 3 < d.len() {
+        let next = start_code(d, at + 3)
+        if d[at + 3] & 31 == 7 && (next < d.len() || last) { return read(d[at + 3..next]) }
+        at = next
+    }
+    .None
+}
+
+test "headers of real video" {
+    // From x264: 1920x1080 made of halves with all its colour, where 8 rows are cut off, and 1280x718 with 10 bits.
+    let .Some(a) = read([103, 244, 0, 40, 145, 155, 40, 15, 0, 137, 249, 112, 17, 0, 0, 3, 0, 1, 0, 0, 3, 0, 50, 31, 22, 45, 150]) else { assert false; return }
+    assert a.width == 1920 && a.height == 1080 && !a.whole && a.chroma == 3 && a.deeper.0 == 0
+    let .Some(b) = read([103, 110, 0, 32, 166, 205, 148, 5, 0, 91, 250, 192, 68, 0, 0, 3, 0, 4, 0, 0, 3, 1, 144, 60, 96, 198, 88]) else { assert false; return }
+    assert b.width == 1280 && b.height == 718 && b.whole && b.chroma == 1 && b.deeper.0 == 2 && b.deeper.1 == 2 && b.dot.0 == 1
+    // 720x576 for a wide screen.
+    let .Some(c) = read([103, 100, 0, 30, 172, 217, 64, 180, 18, 111, 252, 1, 0, 0, 180, 64, 0, 0, 3, 0, 64, 0, 0, 12, 131, 197, 139, 101, 128]) else { assert false; return }
+    assert c.width == 720 && c.height == 576 && c.whole && c.dot.0 * 45 == c.dot.1 * 64
+    assert read([103, 110, 0, 32]) is .None && read([104, 110, 0, 32, 166, 205]) is .None
+}

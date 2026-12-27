@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Log</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="manage">
+<header class="top">
+  <nav aria-label="Pages"><a href="/">Watch</a><a href="/channels">Channels</a><a href="/settings">Settings</a><a href="/log" aria-current="page">Log</a></nav>
+</header>
+<main class="log">
+  <h1>Log</h1>
+  <div class="row">
+    <input type="search" id="search" placeholder="Search the log" aria-label="Search the log">
+    <label><input type="checkbox" id="bad"> Only problems</label>
+    <a class="save-all" href="/api/log?all" download="tv-log.txt">Save the log</a>
+  </div>
+  <p id="says" role="status">Loading…</p>
+  <ol class="lines" id="lines"></ol>
+</main>
+<script src="/common.js"></script>
+<script src="/log.js"></script>
+</body>
+</html>

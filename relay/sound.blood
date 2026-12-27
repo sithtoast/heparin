@@ -1,0 +1,323 @@
+/// Sound for browsers. They all play AAC, but most don't play what TV often has: AC-3, E-AC-3 and MP2. Those are decoded here,
+/// by the decoders from Bloodamp, and macOS makes AAC with two channels of them.
+namespace relay.sound
+
+/// Core Audio's `AudioStreamBasicDescription`.
+@repr(C) @derive(Copy)
+priv struct Format { rate: f64, id: u32, flags: u32, packet_bytes: u32, packet_frames: u32, frame_bytes: u32, channels: u32, bits: u32, zero: u32 }
+
+/// Marks an address that is only taken to hand it to macOS.
+@repr(C, nopad) @derive(Copy)
+priv struct Callback { tag: u8 }
+
+/// macOS's AAC encoder. A program that uses `relay` puts this in its `provide`.
+pub shareable extern service Mac {
+    @target(os: "macos")
+    priv fn new(from: Format, to: Format, mut out: u64) -> i32 = "AudioConverterNew"
+    @target(os: "macos")
+    priv fn end(c: u64) -> i32 = "AudioConverterDispose"
+    @target(os: "macos")
+    priv fn fill(c: u64, f: std.ffi.CFn<Callback>, about: u64, mut n: u32, list: u64, packets: u64) -> i32 = "AudioConverterFillComplexBuffer"
+    @target(os: "macos")
+    priv fn set(c: u64, what: u32, size: u32, mut v: u32) -> i32 = "AudioConverterSetProperty"
+    @target(os: "macos")
+    priv fn reserve(n: u64) -> u64 = "malloc"
+    @target(os: "macos")
+    priv fn give_back(p: u64) = "free"
+    @target(os: "macos")
+    priv fn get(@ptr mut out: [u8], from: u64, n: u64) -> u64 = "memcpy"
+    @target(os: "macos")
+    priv fn put(to: u64, @ptr bytes: [u8], n: u64) -> u64 = "memcpy"
+    @target(os: "macos") @c_symbol("relay_wants_sound")
+    priv fn wants_sound_address() -> std.ffi.CFn<Callback>
+}
+
+@derive(Copy, Eq)
+pub enum Kind { Aac, Ac3, Eac3, Mpeg }
+
+/// One frame of coded sound, as its own header describes it.
+@derive(Copy, Eq)
+pub struct Frame { size: u64, rate: u64, channels: u64, samples: u64, head: u64 = 0, layer: u64 = 2, profile: u64 = 1 }
+
+const AC3_BITS: [u64; 19] = [32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512, 576, 640]
+const AAC_RATES: [u64; 13] = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350]
+const CHANNELS: [u64; 8] = [2, 1, 2, 3, 3, 4, 4, 5]
+
+/// Reads the header of the frame at the start of `d`. Nothing if none begins there. It needs 9 bytes.
+pub fn head(kind: Kind, d: [u8]) -> Option<Frame> {
+    if d.len() < 9 { return .None }
+    match kind {
+        .Aac => {
+            if d[0] != 255 || d[1] & 246 != 240 { return .None }
+            let index = ((d[2] >> 2) & 15).to_u64()
+            let size = (d[3] & 3).to_u64() << 11 | d[4].to_u64() << 3 | (d[5] >> 5).to_u64()
+            let channels = ((d[2] & 1) << 2 | d[3] >> 6).to_u64()
+            if index > 12 || size < 9 { return .None }
+            .Some(Frame { size, rate: AAC_RATES[index], channels, samples: 1024 * ((d[6] & 3).to_u64() + 1), head: if d[1] & 1 == 0 { 9 } else { 7 }, profile: (d[2] >> 6).to_u64() })
+        },
+        .Ac3 | .Eac3 => {
+            if d[0] != 11 || d[1] != 119 { return .None }
+            let newer = d[5] >> 3 > 10
+            let code = (d[4] >> 6).to_u64()
+            let rates: [u64; 3] = [48000, 44100, 32000]
+            if !newer {
+                let bits = ((d[4] & 63) >> 1).to_u64()
+                if code > 2 || bits > 18 { return .None }
+                let size = AC3_BITS[bits] * (if code == 0 { 4 } else if code == 1 { 0 } else { 6 })
+                if code == 1 { size = (AC3_BITS[bits] * 1000 * 96 / 44100 + (d[4] & 1).to_u64()) * 2 }
+                let mode = (d[6] >> 5).to_u64()
+                // The bit for the bass channel comes after some that aren't always there.
+                let skip: u64 = (if mode & 1 != 0 && mode != 1 { 2 } else { 0 }) + (if mode & 4 != 0 { 2 } else { 0 }) + (if mode == 2 { 2 } else { 0 })
+                let bass = ((d[6].to_u64() << 8 | d[7].to_u64()) >> (12 - skip)) & 1
+                return .Some(Frame { size, rate: rates[code], channels: CHANNELS[mode] + bass, samples: 1536 })
+            }
+            let size = (((d[2] & 7).to_u64() << 8 | d[3].to_u64()) + 1) * 2
+            if code == 3 { return .None }
+            let blocks: [u64; 4] = [1, 2, 3, 6]
+            // `layer` says here if it only adds channels to the frame before.
+            .Some(Frame { size, rate: rates[code], channels: CHANNELS[((d[4] >> 1) & 7).to_u64()] + (d[4] & 1).to_u64(), samples: 256 * blocks[((d[4] >> 4) & 3).to_u64()], layer: (d[2] >> 6).to_u64() })
+        },
+        .Mpeg => {
+            if d[0] != 255 || d[1] & 224 != 224 { return .None }
+            let version = (d[1] >> 3) & 3
+            let layer: u64 = 4 - ((d[1] >> 1) & 3).to_u64()
+            let bits = (d[2] >> 4).to_u64()
+            let code = ((d[2] >> 2) & 3).to_u64()
+            if version == 1 || layer == 4 || layer == 1 || bits == 0 || bits == 15 || code == 3 { return .None }
+            let first = version == 3
+            let two: [u64; 15] = [0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384]
+            let three: [u64; 15] = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]
+            let low: [u64; 15] = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]
+            let rates: [u64; 3] = [44100, 48000, 32000]
+            let rate = rates[code] / (if first { 1 } else if version == 2 { 2 } else { 4 })
+            let kbit = if !first { low[bits] } else if layer == 2 { two[bits] } else { three[bits] }
+            let samples: u64 = if layer == 3 && !first { 576 } else { 1152 }
+            .Some(Frame { size: samples / 8 * kbit * 1000 / rate + ((d[2] >> 1) & 1).to_u64(), rate, channels: if d[3] >> 6 == 3 { 1 } else { 2 }, samples, layer })
+        },
+    }
+}
+
+/// Whether browsers can play this frame of AAC as the plain kind, Low Complexity. Some channels call theirs Main or LTP, which
+/// browsers refuse. Those are the same as the plain kind until they predict a block from earlier ones, and many never do.
+/// Only a frame's first channel is looked at.
+pub fn is_plain(f: Frame, d: [u8]) -> bool {
+    if f.profile == 1 { return true }
+    // SSR is coded in another way altogether.
+    if f.profile == 2 || f.head + 8 > d.len() { return false }
+    let v = std.bytes.load_u64_be(d, f.head)
+    let element = v >> 61
+    if element > 1 { return true }
+    // After the element and its number: for a pair, whether both are laid out alike. If not, or for one channel, its loudness.
+    let at: u64 = if element == 0 { 15 } else if (v >> 56) & 1 == 1 { 8 } else { 16 }
+    // Then a spare bit, the kind of block, its shape, how many bands, and whether it's predicted. Short blocks never are.
+    let short = (v >> (61 - at)) & 3 == 2
+    short || (v >> (53 - at)) & 1 == 0
+}
+
+/// How MP4 describes plain AAC: `AudioSpecificConfig`.
+pub fn describe(rate: u64, channels: u64) -> Vec<u8> {
+    let index: u64 = 4
+    for i in 0..13 { if AAC_RATES[i] == rate { index = i } }
+    let v = 2 << 11 | index << 7 | channels << 3
+    [(v >> 8).to_u8(), (v & 255).to_u8()]
+}
+
+/// What the converter's memory holds, and where: a description of the sound that's going in, one of macOS's lists of buffers,
+/// what it says about the packet that comes out, and the sound itself.
+const LIST: u64 = 32
+const PACKET: u64 = 56
+const IN: u64 = 128
+const IN_SIZE: u64 = 131072
+const OUT: u64 = 131200
+const OUT_SIZE: u64 = 8192
+/// The AAC encoder's first samples come this much before those that went in.
+const LEAD: i64 = 2112
+
+fn word(mut b: std.bytes.Bytes, v: u64) { b.push_u32_le(v.to_u32()) }
+
+/// macOS asks for sound to convert. It gets what's in `memory`, once, and hears that there's no more for now after that.
+@c_fn("relay_wants_sound")
+pub fn wants_sound(c: u64, count: u64, list: u64, packets: u64, memory: u64) -> i32 needs { Mac } {
+    let about: [u8; 24] = [0; 24]
+    let _ = Mac.get(mut about, memory, 24)
+    let none: [u8; 4] = [0; 4]
+    if std.bytes.load_u32_le(about, 16) == 0 {
+        let _ = Mac.put(count, none, 4)
+        return 1
+    }
+    let _ = Mac.put(memory + 16, none, 4)
+    let _ = Mac.put(count, about[16..20], 4)
+    // The list's one buffer: channels, bytes, address.
+    let _ = Mac.put(list + 8, about[12..16], 4)
+    let _ = Mac.put(list + 12, about[8..12], 4)
+    let _ = Mac.put(list + 16, about[0..8], 8)
+    0
+}
+
+/// Reads one kind of sound: one of these is there. All of it is Blood, and gives two channels.
+struct Reader { ac3: Vec<relay.ac3.Decoder>, mp2: Vec<relay.mp3.Layer2>, mp3: Vec<relay.mp3.Packets> }
+
+/// Turns one kind of sound into AAC with two channels.
+pub linear struct Maker {
+    reader: Reader,
+    samples: u64,
+    to: u64,
+    memory: u64,
+    pcm: Vec<f32>,
+    /// Packets of AAC so far, and samples that went in.
+    made: u64 = 0,
+    taken: i64 = 0,
+}
+
+/// A packet of AAC, and which sample it begins with, counted from the first that went in.
+pub struct Packet { data: std.bytes.Bytes, at: i64 }
+
+fn reader(kind: Kind, f: Frame, first: [u8]) -> Option<Reader> {
+    try {
+        match kind {
+            .Ac3 | .Eac3 => {
+                let d = relay.ac3.decoder(first)?
+                // It mixes five channels into two by itself. A programme with five and an advert with two then follow
+                // each other without a new start.
+                d.info.format.channels = 2
+                .Some(Reader { ac3: [move d], mp2: [], mp3: [] })
+            },
+            .Mpeg => if f.layer == 2 { .Some(Reader { ac3: [], mp2: [relay.mp3.layer2()], mp3: [] }) } else { .Some(Reader { ac3: [], mp2: [], mp3: [relay.mp3.packets(first)?] }) },
+            .Aac => .None,
+        }
+    } catch { relay.pcm.Error { .. } => .None }
+}
+
+/// Decodes one frame into `out`, two channels, as much as the frame has.
+fn Reader.read(mut r: Reader, data: [u8], mut out: Vec<f32>) {
+    if r.ac3.len() > 0 {
+        let from = out.len()
+        let _ = r.ac3[0].feed(data, mut out)
+        // With five channels in two, it leaves room for all of them being loud at once. They rarely are, and without this
+        // it's far quieter than other channels.
+        if data.len() < 7 { return }
+        let mode = if data[5] >> 3 > 10 { (data[4] >> 1) & 7 } else { data[6] >> 5 }
+        if mode < 3 { return }
+        for i in from..out.len() { out[i] = std.num.clamp(out[i] * 1.4142135, -1.0, 1.0) }
+    } else if r.mp2.len() > 0 {
+        r.mp2[0].feed(data, mut out)
+    } else if r.mp3.len() > 0 && r.mp3[0].info.format.channels == 2 {
+        let _ = r.mp3[0].feed(data, mut out)
+    } else if r.mp3.len() > 0 {
+        let one: Vec<f32> = []
+        let _ = r.mp3[0].feed(data, mut one)
+        for v in one { out.push(v); out.push(v) }
+    }
+}
+
+/// Decodes frames that follow each other. For tests.
+pub fn listen(kind: Kind, d: [u8], mut out: Vec<f32>) {
+    let .Some(f) = head(kind, d) else { return }
+    let .Some(r) = reader(kind, f, d[..std.num.min(f.size, d.len())]) else { return }
+    let i: u64 = 0
+    while i + 9 <= d.len() {
+        let .Some(f) = head(kind, d[i..]) else { return }
+        if i + f.size > d.len() { return }
+        r.read(d[i..i + f.size], mut out)
+        i += f.size
+    }
+}
+
+/// Opens a converter for frames like `f`, with the first of them. Nothing if it can't be read, or macOS makes no AAC of it.
+pub fn open(kind: Kind, f: Frame, first: [u8]) -> Option<Maker> needs { Mac } {
+    if !(std.os.target() is .MacOs) { return .None }
+    let .Some(read) = reader(kind, f, first) else { return .None }
+    let plain = Format { rate: f.rate.to_f64(), id: 1819304813, flags: 9, packet_bytes: 8, packet_frames: 1, frame_bytes: 8, channels: 2, bits: 32, zero: 0 }
+    let aac = Format { rate: f.rate.to_f64(), id: 1633772320, flags: 0, packet_bytes: 0, packet_frames: 1024, frame_bytes: 0, channels: 2, bits: 0, zero: 0 }
+    let to: u64 = 0
+    if Mac.new(plain, aac, mut to) != 0 { return .None }
+    let bits: u32 = if f.rate >= 44100 { 160000 } else if f.rate >= 32000 { 128000 } else { 64000 }
+    // 'brat'
+    let _ = Mac.set(to, 1651663220, 4, mut bits)
+    let memory = Mac.reserve(OUT + OUT_SIZE)
+    if memory == 0 { let _ = Mac.end(to); return .None }
+    .Some(Maker { reader: move read, samples: f.samples, to, memory, pcm: [] })
+}
+
+pub fn Maker.close(move m: Maker) needs { Mac } {
+    let Maker { to, memory, .. } = move m
+    if !(std.os.target() is .MacOs) { return }
+    let _ = Mac.end(to)
+    Mac.give_back(memory)
+}
+
+/// Asks for one packet of AAC. Nothing if it needs more sound first.
+fn Maker.packet(m: Maker) -> Option<std.bytes.Bytes> needs { Mac } {
+    let b = std.bytes.Bytes.new()
+    word(mut b, 1)
+    word(mut b, 0)
+    word(mut b, 2)
+    word(mut b, OUT_SIZE)
+    b.push_u64_le(m.memory + OUT)
+    let _ = Mac.put(m.memory + LIST, b, b.len())
+    let n: u32 = 1
+    let _ = Mac.fill(m.to, Mac.wants_sound_address(), m.memory, mut n, m.memory + LIST, m.memory + PACKET)
+    let said: [u8; 4] = [0; 4]
+    let _ = Mac.get(mut said, m.memory + LIST + 12, 4)
+    let size = std.num.min(std.bytes.load_u32_le(said, 0).to_u64(), OUT_SIZE)
+    if n == 0 || size == 0 { return .None }
+    let got: Vec<u8> = std.Vec.filled(size, 0u8)
+    let _ = Mac.get(mut got, m.memory + OUT, size)
+    let data = std.bytes.Bytes.with_capacity(size)
+    data.push_bytes(got)
+    .Some(move data)
+}
+
+/// Converts one frame.
+pub fn Maker.feed(mut m: Maker, data: [u8], mut out: Vec<Packet>) needs { Mac } {
+    if !(std.os.target() is .MacOs) { return }
+    m.pcm.clear()
+    m.reader.read(data, mut m.pcm)
+    // What comes after a damaged frame still has to be on time.
+    while m.pcm.len() < m.samples * 2 { m.pcm.push(0.0) }
+    m.pcm.truncate(std.num.min(m.samples * 2, IN_SIZE / 4))
+    m.taken += m.samples.to_i64()
+    let sound = std.bytes.Bytes.with_capacity(m.pcm.len() * 4)
+    for v in m.pcm { sound.push_u32_le(v.to_bits()) }
+    let b = std.bytes.Bytes.new()
+    b.push_u64_le(m.memory + IN)
+    word(mut b, sound.len())
+    word(mut b, 2)
+    word(mut b, sound.len() / 8)
+    word(mut b, 0)
+    let _ = Mac.put(m.memory, b, b.len())
+    let _ = Mac.put(m.memory + IN, sound, sound.len())
+    loop {
+        let .Some(packet) = m.packet() else { break }
+        out.push(Packet { data: move packet, at: (m.made * 1024).to_i64() - LEAD })
+        m.made += 1
+        continue
+    }
+}
+
+test "headers of frames" {
+    // Made with FFmpeg: AC-3 at 384 kbit/s with 5.1, MP2 at 192 kbit/s, AAC.
+    let ac3 = head(.Ac3, [11, 119, 230, 114, 28, 64, 235, 248, 64]) ?? Frame { size: 0, rate: 0, channels: 0, samples: 0 }
+    assert ac3.size == 1536 && ac3.rate == 48000 && ac3.samples == 1536 && ac3.channels == 6
+    let mp2 = head(.Mpeg, [255, 253, 164, 0, 0, 0, 0, 0, 0]) ?? ac3
+    assert mp2.size == 576 && mp2.rate == 48000 && mp2.channels == 2 && mp2.samples == 1152 && mp2.layer == 2
+    let aac = head(.Aac, [255, 241, 76, 64, 27, 63, 252, 220, 0]) ?? ac3
+    assert aac.size == 217 && aac.rate == 48000 && aac.channels == 1 && aac.head == 7
+    assert head(.Aac, [255, 253, 164, 0, 0, 0, 0, 0, 0]) is .None
+    let about = describe(48000, 2)
+    assert about[0] == 17 && about[1] == 144
+}
+
+test "AAC that's called Main" {
+    // A pair laid out alike, a pair that isn't, and one channel: with a long block and 40 bands, without and with prediction.
+    let main = Frame { size: 20, rate: 48000, channels: 2, samples: 1024, head: 7, profile: 0 }
+    let cases: [([u8; 4], bool); 7] = [([33, 20, 0, 0], true), ([33, 20, 32, 0], false), ([32, 90, 20, 0], true), ([32, 90, 20, 32], false), ([0, 180, 40, 0], true), ([0, 180, 40, 64], false), ([33, 64, 32, 0], true)]
+    for (bits, plain) in cases {
+        let d: Vec<u8> = [255, 241, 12, 128, 2, 159, 252]
+        d.append_copy(bits.to_vec())
+        for _ in 0..9 { d.push(0) }
+        assert is_plain(main, d) == plain
+        assert is_plain(Frame { profile: 1, ..main }, d)
+        assert !is_plain(Frame { profile: 2, ..main }, d)
+    }
+}

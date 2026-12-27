@@ -1,0 +1,331 @@
+/// What the person changed about the channels. It's kept apart from what the provider says, so it outlasts every new playlist.
+namespace station.edits
+
+/// Changes to one channel. What isn't changed is empty.
+@derive(std.Json)
+pub struct Edit {
+    id: str,
+    /// Nothing means that its group decides.
+    hidden: Option<bool> = .None,
+    name: str = "",
+    number: str = "",
+    group: str = "",
+    logo: str = "",
+    /// What the guide calls it. Empty means that it has no guide, and nothing that it's found by its name.
+    guide: Option<str> = .None,
+    /// Other channels to go on with when this one fails, in this order.
+    backups: Vec<str> = [],
+}
+
+@derive(std.Json)
+pub struct Edits {
+    channels: Vec<Edit> = [],
+    /// Groups that are hidden, with whatever comes into them later.
+    hidden_groups: Vec<str> = [],
+}
+
+/// A channel as it is now, with the changes.
+pub struct Row {
+    now: station.lineup.Channel,
+    hidden: bool = false,
+    backups: Vec<str> = [],
+    /// Where it is in the provider's list.
+    from: u64,
+}
+
+/// What to change about some channels. Nothing means to leave it, and an empty text to go back to what the provider says.
+@derive(std.Json)
+pub struct Change {
+    ids: Vec<str>,
+    hidden: Option<bool> = .None,
+    name: Option<str> = .None,
+    group: Option<str> = .None,
+    logo: Option<str> = .None,
+    guide: Option<str> = .None,
+    /// Find it in the guide by its name again.
+    find_guide: bool = false,
+    backups: Option<Vec<str>> = .None,
+}
+
+const MOST_BACKUPS: u64 = 5
+
+/// For putting numbers in order: `5.1` comes after `5`.
+fn place(number: str) -> u64 {
+    let dot = number.find(".") ?? number.len()
+    let first = std.num.parse_u64(number[..dot].clone()) ?? 999999999
+    let second = if dot < number.len() { std.num.parse_u64(number[dot + 1..].clone()) ?? 0 } else { 0 }
+    first * 100000000 + second
+}
+
+/// Puts the changes on the provider's channels, in the order of their numbers. Two channels never share a number, except
+/// hidden ones, which don't take one from anybody.
+pub fn view(base: station.lineup.Lineup, e: Edits) -> Vec<Row> {
+    let at = Map.new<str, u64>()
+    for i in 0..e.channels.len() { at.insert(e.channels[i].id.clone(), i) }
+    let groups = Set.new<str>()
+    for g in e.hidden_groups { groups.insert(g.clone()) }
+    let rows: Vec<Row> = Vec.with_capacity(base.channels.len())
+    let chosen: Vec<str> = []
+    for i in 0..base.channels.len() {
+        let r = Row { now: base.channels[i].clone(), from: i }
+        let number = ""
+        let hidden: Option<bool> = .None
+        if at.lookup(r.now.id) is .Some(k) {
+            let c = e.channels[k].clone()
+            if c.name != "" { r.now.name = c.name.clone() }
+            if c.group != "" { r.now.group = c.group.clone() }
+            if c.logo != "" { r.now.logo = c.logo.clone() }
+            if c.guide is .Some(g) { r.now.guide = g.clone() }
+            number = c.number.clone()
+            r.backups = c.backups.clone()
+            hidden = c.hidden
+        }
+        r.hidden = hidden ?? groups.contains(r.now.group)
+        chosen.push(number)
+        rows.push(move r)
+    }
+    let used = Set.new<str>()
+    let last: u64 = 0
+    for i in 0..rows.len() {
+        if chosen[i] == "" { continue }
+        if rows[i].hidden || used.insert(chosen[i].clone()) { rows[i].now.number = chosen[i].clone() } else { chosen[i] = "" }
+    }
+    let without: Vec<u64> = []
+    for i in 0..rows.len() {
+        if rows[i].hidden { continue }
+        if chosen[i] == "" && !used.insert(rows[i].now.number.clone()) { without.push(i) } else { last = std.num.max(last, place(rows[i].now.number) / 100000000) }
+    }
+    for i in without {
+        last += 1
+        rows[i].now.number = "$last"
+    }
+    rows.sort_by { a, b => place(a.now.number).cmp(place(b.now.number)) }
+    rows
+}
+
+/// The changes to a channel, which are made if there were none.
+fn Edits.of(mut e: Edits, mut at: Map<str, u64>, id: str) -> u64 {
+    if at.lookup(id) is .Some(i) { return i }
+    e.channels.push(Edit { id: id.clone() })
+    at.insert(id.clone(), e.channels.len() - 1)
+    e.channels.len() - 1
+}
+
+fn Edits.index(e: Edits) -> Map<str, u64> {
+    let at = Map.new<str, u64>()
+    for i in 0..e.channels.len() { at.insert(e.channels[i].id.clone(), i) }
+    at
+}
+
+/// Without line breaks and the like, and not longer than anyone needs.
+fn tidy(s: str, most: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    for c in std.bytes.of_str(s) { out.push_byte(if c < 32 || c == 127 { 32 } else { c }) }
+    let n = std.num.min(out.len(), most)
+    // Not in the middle of a letter.
+    while n > 0 && n < out.len() && out.byte(n) & 192 == 128 { n -= 1 }
+    out.truncate(n)
+    (out.to_str() ?? "").trim()
+}
+
+/// Drops entries that change nothing.
+fn Edits.clean(mut e: Edits) {
+    e.channels.retain { c => c.hidden.is_some() || c.name != "" || c.number != "" || c.group != "" || c.logo != "" || c.guide.is_some() || c.backups.len() > 0 }
+}
+
+/// Keeps the numbers that channels got because theirs was taken, so that they don't change again.
+fn Edits.settle(mut e: Edits, base: station.lineup.Lineup) {
+    let rows = view(base, e)
+    let at = e.index()
+    for r in rows {
+        if r.hidden { continue }
+        let had = if at.lookup(r.now.id) is .Some(i) { e.channels[i].number.clone() } else { "" }
+        if r.now.number == (if had != "" { had.clone() } else { base.channels[r.from].number.clone() }) { continue }
+        let i = e.of(mut at, r.now.id)
+        e.channels[i].number = r.now.number.clone()
+    }
+    e.clean()
+}
+
+/// Changes channels. Says what's wrong with it, or nothing.
+pub fn Edits.change(mut e: Edits, base: station.lineup.Lineup, c: Change) -> str {
+    let known = Map.new<str, u64>()
+    for i in 0..base.channels.len() { known.insert(base.channels[i].id.clone(), i) }
+    if c.ids.len() == 0 { return "no channel is chosen" }
+    for id in c.ids { if !known.contains(id) { return "a channel is gone: load the page again" } }
+    if c.ids.len() > 1 && (c.name.is_some() || c.logo.is_some() || c.backups.is_some()) { return "that goes for one channel at a time" }
+    if c.logo is .Some(l) { if l != "" && !l.starts_with("http://") && !l.starts_with("https://") { return "the picture's address has to begin with http:// or https://" } }
+    let backups: Vec<str> = []
+    if c.backups is .Some(b) {
+        for id in b {
+            if !known.contains(id) { return "a backup is gone: load the page again" }
+            if id != c.ids[0] && !backups.contains(id) { backups.push(id.clone()) }
+        }
+        if backups.len() > MOST_BACKUPS { return "a channel can have $MOST_BACKUPS backups" }
+    }
+    let at = e.index()
+    for id in c.ids {
+        let was = base.channels[known.lookup(id) ?? 0].clone()
+        let i = e.of(mut at, id)
+        if c.name is .Some(v) { let t = tidy(v, 200); e.channels[i].name = if t == was.name { "" } else { t } }
+        if c.group is .Some(v) { let t = tidy(v, 200); e.channels[i].group = if t == was.group { "" } else { t } }
+        if c.logo is .Some(v) { let t = tidy(v, 2000); e.channels[i].logo = if t == was.logo { "" } else { t } }
+        if c.guide is .Some(v) { e.channels[i].guide = .Some(tidy(v, 500)) }
+        if c.find_guide { e.channels[i].guide = .None }
+        if c.backups.is_some() { e.channels[i].backups = backups.clone() }
+        if c.hidden is .Some(v) {
+            let group = if e.channels[i].group != "" { e.channels[i].group.clone() } else { was.group.clone() }
+            e.channels[i].hidden = if v == e.hidden_groups.contains(group) { .None } else { .Some(v) }
+        }
+    }
+    e.settle(base)
+    ""
+}
+
+/// Hides or shows whole groups. What was set for single channels in them doesn't count any more.
+pub fn Edits.groups(mut e: Edits, base: station.lineup.Lineup, groups: [str], hidden: bool) {
+    let these = Set.new<str>()
+    for g in groups { these.insert(g.clone()) }
+    e.hidden_groups.retain { g => !these.contains(g) }
+    if hidden { for g in groups { if !e.hidden_groups.contains(g) { e.hidden_groups.push(g.clone()) } } }
+    let at = e.index()
+    for c in base.channels {
+        if at.lookup(c.id) is .Some(i) {
+            let group = if e.channels[i].group != "" { e.channels[i].group.clone() } else { c.group.clone() }
+            if these.contains(group) { e.channels[i].hidden = .None }
+        }
+    }
+    e.settle(base)
+}
+
+/// Gives a channel a number. If another one has it, that and those right after it move over by one, up to the first gap or
+/// to where the channel was. Says what's wrong with it, or nothing.
+pub fn Edits.move_to(mut e: Edits, base: station.lineup.Lineup, id: str, number: str) -> str {
+    if !station.lineup.is_number(number) { return "a number is like 5 or 5.1, with 8 signs at most" }
+    let rows = view(base, e)
+    let holder = Map.new<str, u64>()
+    let own: Option<u64> = .None
+    for i in 0..rows.len() {
+        if rows[i].now.id == id { own = .Some(i) }
+        if !rows[i].hidden { holder.insert(rows[i].now.number.clone(), i) }
+    }
+    let .Some(me) = own else { return "the channel is gone: load the page again" }
+    if rows[me].hidden { return "it's hidden: show it first" }
+    let old = rows[me].now.number.clone()
+    let to = number.clone()
+    if old == to { return "" }
+    let at = e.index()
+    let i = e.of(mut at, id)
+    e.channels[i].number = to.clone()
+    let whole = !to.contains(".")
+    let up = place(to) < place(old)
+    let next = holder.lookup(to)
+    loop {
+        let .Some(k) = next else { break }
+        if k == me { break }
+        // Those with a point in their number trade places instead, as nobody could say what comes after them.
+        let n = std.num.parse_u64(to) ?? 0
+        to = if !whole { old.clone() } else if up { "${n + 1}" } else if n > 1 { "${n - 1}" } else { old.clone() }
+        let j = e.of(mut at, rows[k].now.id)
+        e.channels[j].number = to.clone()
+        if !whole { break }
+        next = holder.lookup(to)
+        continue
+    }
+    e.settle(base)
+    ""
+}
+
+/// Numbers channels one after the other, in the order given. Others that had one of these numbers get a free one at the end.
+pub fn Edits.count_from(mut e: Edits, base: station.lineup.Lineup, ids: [str], from: u64) -> str {
+    if from == 0 || from + ids.len() > 9999999 { return "the first number has to be 1 or more" }
+    let rows = view(base, e)
+    let these = Set.new<str>()
+    for id in ids { these.insert(id.clone()) }
+    let there = Set.new<str>()
+    let at = e.index()
+    for r in rows {
+        there.insert(r.now.id.clone())
+        if these.contains(r.now.id) { continue }
+        if at.lookup(r.now.id) is .Some(i) {
+            let n = e.channels[i].number.clone()
+            let v = if n.contains(".") { 0 } else { std.num.parse_u64(n) ?? 0 }
+            if v >= from && v < from + ids.len() { e.channels[i].number = "" }
+        }
+    }
+    for k in 0..ids.len() {
+        if !there.contains(ids[k]) { return "a channel is gone: load the page again" }
+        let i = e.of(mut at, ids[k])
+        e.channels[i].number = "${from + k}"
+    }
+    e.settle(base)
+    ""
+}
+
+fn some() -> station.lineup.Lineup {
+    let l = station.lineup.Lineup {}
+    for (id, number, group) in [("a", "1", "News"), ("b", "2", "News"), ("c", "3", "Sport"), ("d", "4", "Sport"), ("e", "7", "Sport")] {
+        l.channels.push(station.lineup.Channel { id: id.clone(), number: number.clone(), name: "Channel $id", group: group.clone(), url: "http://x/$id" })
+    }
+    l
+}
+
+fn order(l: station.lineup.Lineup, e: Edits) -> str {
+    let out: Vec<str> = []
+    for r in view(l, e) { if !r.hidden { out.push("${r.now.id}${r.now.number}") } }
+    std.text.join(out, " ")
+}
+
+test "moving channels" {
+    let l = some()
+    let e = Edits {}
+    assert order(l, e) == "a1 b2 c3 d4 e7"
+    assert e.move_to(l, "d", "2") == "" && order(l, e) == "a1 d2 b3 c4 e7"
+    assert e.move_to(l, "a", "3") == "" && order(l, e) == "d1 b2 a3 c4 e7"
+    // There's a gap before 7, so nothing else has to move.
+    assert e.move_to(l, "a", "5") == "" && order(l, e) == "d1 b2 c4 a5 e7"
+    assert e.move_to(l, "e", "5.1") == "" && order(l, e) == "d1 b2 c4 a5 e5.1"
+    assert e.move_to(l, "d", "5.1") == "" && order(l, e) == "e1 b2 c4 a5 d5.1"
+    assert e.move_to(l, "d", "x") != "" && e.move_to(l, "zz", "9") != ""
+}
+
+test "hiding, and numbers of hidden channels" {
+    let l = some()
+    let e = Edits {}
+    e.groups(l, ["Sport"], true)
+    assert order(l, e) == "a1 b2"
+    // Channels that come into the group later are hidden, too.
+    l.channels.push(station.lineup.Channel { id: "f", number: "8", name: "F", group: "Sport", url: "http://x/f" })
+    assert order(l, e) == "a1 b2"
+    assert e.change(l, Change { ids: ["d"], hidden: .Some(false) }) == "" && order(l, e) == "a1 b2 d4"
+    // Hidden channels don't take numbers from the others, and get another when they're back.
+    assert e.move_to(l, "b", "3") == "" && order(l, e) == "a1 b3 d4"
+    assert e.count_from(l, ["d", "a"], 1) == "" && order(l, e) == "d1 a2 b3"
+    e.groups(l, ["Sport"], false)
+    // Its number was taken while it was hidden.
+    assert order(l, e) == "d1 a2 b3 e7 f8 c9"
+    assert e.change(l, Change { ids: ["a", "b"], hidden: .Some(true) }) == "" && order(l, e) == "d1 e7 f8 c9"
+    assert e.change(l, Change { ids: ["a", "b"], hidden: .Some(false) }) == "" && order(l, e) == "d1 a2 b3 e7 f8 c9"
+}
+
+test "changing a channel, and going back" {
+    let l = some()
+    let e = Edits {}
+    assert e.change(l, Change { ids: ["a"], name: .Some("  One\nTwo "), guide: .Some("one.uk"), backups: .Some(["b", "a", "b", "c"]) }) == ""
+    let r = view(l, e)
+    assert r[0].now.name == "One Two" && r[0].now.guide == "one.uk" && r[0].backups.len() == 2 && r[0].now.url == "http://x/a"
+    let again = std.json.decode<Edits>(std.json.encode(e))?
+    assert view(l, again)[0].now.name == "One Two" && again.channels[0].hidden.is_none()
+    assert e.change(l, Change { ids: ["a"], name: .Some(""), find_guide: true, backups: .Some([]) }) == "" && e.channels.len() == 0
+    assert e.change(l, Change { ids: ["a", "b"], name: .Some("x") }) != "" && e.change(l, Change { ids: ["q"], hidden: .Some(true) }) != ""
+    assert e.change(l, Change { ids: ["a"], logo: .Some("javascript:x") }) != ""
+}
+
+test "numbers that others have" {
+    let l = some()
+    let e = Edits {}
+    // The provider gives a new channel a number that was given here to another.
+    assert e.move_to(l, "a", "9") == ""
+    l.channels.push(station.lineup.Channel { id: "g", number: "9", name: "G", url: "http://x/g" })
+    assert order(l, e) == "b2 c3 d4 e7 a9 g10"
+}

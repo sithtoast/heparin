@@ -1,0 +1,385 @@
+/// MPEG-TS repair: takes the raw bytes of one or more source connections and writes a single
+/// continuous stream. After a reconnect or a clock jump the timestamps carry on from where they
+/// stopped, so a player never sees time move backwards.
+namespace relay.ts
+
+pub const PACKET: u64 = 188
+/// Timestamps are 33-bit counts of a 90 kHz clock.
+pub const WRAP: u64 = 8589934592
+/// The step placed between the last frame before a splice and the first one after it.
+pub const GAP: u64 = 3003
+/// Two timestamps further apart than this (10 s) belong to different timelines.
+pub const JUMP: u64 = 900000
+/// Video packets to wait for a keyframe after a reconnect before accepting any frame.
+pub const KEY_WAIT: u64 = 8000
+
+/// What is remembered about one stream (PID).
+@derive(Copy)
+pub struct Track {
+    cc_in: u8 = 0,
+    cc_out: u8 = 15,
+    /// The next packet does not follow on from `cc_in`.
+    fresh: bool = true,
+    /// The frame being received is going to viewers.
+    pass: bool = false,
+    has_raw: bool = false,
+    raw: u64 = 0,
+    off: u64 = 0,
+    has_out: bool = false,
+    out: u64 = 0,
+}
+
+pub struct Repair {
+    tracks: Map<u64, Track>,
+    carry: std.bytes.Bytes,
+    section: std.bytes.Bytes,
+    /// The latest programme tables, sent first to each new viewer.
+    pat: std.bytes.Bytes,
+    pmt: std.bytes.Bytes,
+    pmt_pid: u64 = 0,
+    video_pid: u64 = 0,
+    video_type: u8 = 0,
+    main_pid: u64 = 0,
+    has_pmt: bool = false,
+    waiting: bool = true,
+    waited: u64 = 0,
+    synced: bool = false,
+    off: u64 = 0,
+    newest_raw: u64 = 0,
+    has_out: bool = false,
+    newest_out: u64 = 0,
+    has_pcr: bool = false,
+    pcr_out: u64 = 0,
+    /// Offsets in the output where a viewer can start. The caller drains it.
+    marks: Vec<u64>,
+    splices: u64 = 0,
+    lost: u64 = 0,
+    dropped_frames: u64 = 0,
+}
+
+pub fn Repair.new() -> Repair {
+    Repair {
+        tracks: Map.new<u64, Track>(),
+        carry: std.bytes.Bytes.new(),
+        section: std.bytes.Bytes.new(),
+        pat: std.bytes.Bytes.new(),
+        pmt: std.bytes.Bytes.new(),
+        marks: [],
+    }
+}
+
+/// `a - b` on the wrapping clock.
+pub fn minus(a: u64, b: u64) -> u64 { (a + WRAP - b) % WRAP }
+
+/// Whether `a` is later than `b` on the wrapping clock.
+pub fn later(a: u64, b: u64) -> bool {
+    let d = minus(a, b)
+    d > 0 && d < WRAP / 2
+}
+
+pub fn near(a: u64, b: u64) -> bool { minus(a, b) < JUMP || minus(b, a) < JUMP }
+
+/// Reads the 5-byte timestamp at `at`.
+pub fn read_stamp(d: [u8], at: u64) -> u64 {
+    ((d[at].to_u64() >> 1) & 7) << 30
+        | d[at + 1].to_u64() << 22
+        | (d[at + 2].to_u64() >> 1) << 15
+        | d[at + 3].to_u64() << 7
+        | d[at + 4].to_u64() >> 1
+}
+
+/// Writes the 5-byte timestamp at `at`, keeping the marker nibble that is there.
+pub fn write_stamp(mut b: std.bytes.Bytes, at: u64, v: u64) {
+    let top = b.byte(at) & 240
+    b.set(at, top | (((v >> 30) & 7) << 1).to_u8() | 1)
+    b.set(at + 1, ((v >> 22) & 255).to_u8())
+    b.set(at + 2, (((v >> 15) & 127) << 1).to_u8() | 1)
+    b.set(at + 3, ((v >> 7) & 255).to_u8())
+    b.set(at + 4, ((v & 127) << 1).to_u8() | 1)
+}
+
+/// Starts a new source connection: what comes next has its own clock and may begin mid-frame.
+pub fn Repair.reconnected(mut r: Repair) {
+    r.carry.clear()
+    r.section.clear()
+    r.has_pmt = false
+    r.pmt_pid = 0
+    r.video_pid = 0
+    r.main_pid = 0
+    r.waiting = true
+    r.waited = 0
+    r.synced = false
+    for pid in r.tracks.keys_view().to_vec() {
+        let t = r.tracks.lookup(pid) ?? Track {}
+        t.fresh = true
+        t.pass = false
+        t.has_raw = false
+        r.tracks.insert(pid, t)
+    }
+}
+
+/// Repairs `input` and appends the result to `out`.
+pub fn Repair.feed(mut r: Repair, input: [u8], mut out: std.bytes.Bytes) {
+    r.carry.push_bytes(input)
+    let whole = std.mem.take(mut r.carry)
+    let n = whole.len()
+    let at: u64 = 0
+    while at + PACKET <= n {
+        let aligned = whole.byte(at) == 71 && (at + PACKET >= n || whole.byte(at + PACKET) == 71)
+        if aligned {
+            r.packet(whole.view_range(at, at + PACKET), mut out)
+            at = at + PACKET
+        } else {
+            at = at + 1
+        }
+    }
+    r.carry.push_bytes(whole.view_range(at, n))
+}
+
+/// The offset that moves timestamp `ts` of track `t` onto the output's timeline.
+fn Repair.offset_for(mut r: Repair, t: Track, ts: u64) -> u64 {
+    if r.synced && near(ts, r.newest_raw) {
+        if later(ts, r.newest_raw) { r.newest_raw = ts }
+        return r.off
+    }
+    if t.has_raw && near(ts, t.raw) { return t.off }
+    if r.has_out {
+        r.off = minus((r.newest_out + GAP) % WRAP, ts)
+        r.splices = r.splices + 1
+    }
+    r.synced = true
+    r.newest_raw = ts
+    r.off
+}
+
+fn Repair.packet(mut r: Repair, p: [u8], mut out: std.bytes.Bytes) {
+    if p[1] & 128 != 0 { return }
+    let start = p[1] & 64 != 0
+    let pid = (p[1] & 31).to_u64() << 8 | p[2].to_u64()
+    if pid == 8191 { return }
+    let has_field = p[3] & 32 != 0
+    let has_payload = p[3] & 16 != 0
+    let field = if has_field { p[4].to_u64() } else { 0 }
+    let body = if has_field { 5 + field } else { 4 }
+    if body > PACKET { return }
+    let flags: u8 = if has_field && field > 0 { p[5] } else { 0 }
+
+    let t = r.tracks.lookup(pid) ?? Track {}
+    let step: u8 = if t.fresh || flags & 128 != 0 { 1 } else { ((p[3] & 15) + 16 - t.cc_in) & 15 }
+    if has_payload { t.cc_in = p[3] & 15 }
+
+    if pid == 0 || (r.pmt_pid != 0 && pid == r.pmt_pid) {
+        if !has_payload { return }
+        t.fresh = false
+        t.cc_out = (t.cc_out + 1) & 15
+        r.tracks.insert(pid, t)
+        let base = out.len()
+        out.push_bytes(p)
+        out.set(base + 3, p[3] & 240 | t.cc_out)
+        r.table(pid, start, p[body..PACKET], out.view_range(base, base + PACKET))
+        return
+    }
+    if !r.has_pmt { return }
+    if has_payload && step == 0 { return }
+    if has_payload && step > 1 { r.lost = r.lost + step.to_u64() - 1 }
+
+    let base = out.len()
+    let clear = p[3] & 192 == 0
+    let frame = clear && has_payload && start && body + 9 <= PACKET && p[body] == 0 && p[body + 1] == 0 && p[body + 2] == 1
+    let stamped = frame && p[body + 6] & 192 == 128 && p[body + 7] & 128 != 0 && body + 14 <= PACKET
+    let both = stamped && p[body + 7] & 64 != 0 && body + 19 <= PACKET
+    let key = false
+    if start && has_payload {
+        if pid == r.video_pid {
+            key = flags & 64 != 0 || starts_picture_group(p[body..PACKET], r.video_type)
+            if r.waiting && stamped && (key || r.waited > KEY_WAIT) { r.waiting = false }
+        } else if r.video_pid == 0 && stamped {
+            r.waiting = false
+            key = pid == r.main_pid
+        }
+        if !r.waiting && !t.pass { step = 1 }
+        t.pass = !r.waiting
+    }
+    if r.waiting {
+        if pid == r.video_pid { r.waited = r.waited + 1 }
+        t.fresh = true
+        r.tracks.insert(pid, t)
+        return
+    }
+
+    let shift: u64 = 0
+    if stamped {
+        let pts = read_stamp(p, body + 9)
+        let ts = if both { read_stamp(p, body + 14) } else { pts }
+        shift = r.offset_for(t, ts)
+        let placed = (ts + shift) % WRAP
+        t.has_raw = true
+        t.raw = ts
+        t.off = shift
+        if t.has_out && !later(placed, t.out) {
+            t.pass = false
+            r.dropped_frames = r.dropped_frames + 1
+        } else {
+            t.has_out = true
+            t.out = placed
+            if !r.has_out || later(placed, r.newest_out) { r.newest_out = placed }
+            r.has_out = true
+        }
+    }
+    if !t.pass && has_payload {
+        t.fresh = true
+        r.tracks.insert(pid, t)
+        return
+    }
+
+    if key { r.marks.push(base) }
+    out.push_bytes(p)
+    if has_payload {
+        t.cc_out = (t.cc_out + step) & 15
+        t.fresh = false
+    }
+    out.set(base + 3, p[3] & 240 | t.cc_out)
+    if stamped {
+        write_stamp(mut out, base + body + 9, (read_stamp(p, body + 9) + shift) % WRAP)
+        if both { write_stamp(mut out, base + body + 14, (read_stamp(p, body + 14) + shift) % WRAP) }
+    }
+    if flags & 16 != 0 && field >= 7 { r.clock(p, base, mut out) }
+    r.tracks.insert(pid, t)
+}
+
+/// Moves the programme clock (PCR) in the packet at `base` onto the output's timeline.
+fn Repair.clock(mut r: Repair, p: [u8], base: u64, mut out: std.bytes.Bytes) {
+    let raw = p[6].to_u64() << 25 | p[7].to_u64() << 17 | p[8].to_u64() << 9 | p[9].to_u64() << 1 | p[10].to_u64() >> 7
+    let v = (raw + r.off) % WRAP
+    let known = r.synced && near(raw, r.newest_raw)
+    if r.has_pcr && (!known || !later(v, r.pcr_out)) { v = (r.pcr_out + 1) % WRAP }
+    r.has_pcr = true
+    r.pcr_out = v
+    out.set(base + 6, ((v >> 25) & 255).to_u8())
+    out.set(base + 7, ((v >> 17) & 255).to_u8())
+    out.set(base + 8, ((v >> 9) & 255).to_u8())
+    out.set(base + 9, ((v >> 1) & 255).to_u8())
+    out.set(base + 10, ((v & 1) << 7).to_u8() | p[10] & 127)
+}
+
+/// Whether the first bytes of a video frame hold the header that comes before a keyframe:
+/// MPEG-2 (types 1 and 2), H.264 (27) or HEVC (36).
+pub fn starts_picture_group(d: [u8], kind: u8) -> bool {
+    let i: u64 = 0
+    while i + 4 <= d.len() {
+        if d[i] == 0 && d[i + 1] == 0 && d[i + 2] == 1 {
+            let b = d[i + 3]
+            if (kind == 1 || kind == 2) && b == 179 { return true }
+            if kind == 27 && b & 31 == 7 { return true }
+            if kind == 36 && (b >> 1) & 63 >= 32 && (b >> 1) & 63 <= 33 { return true }
+        }
+        i = i + 1
+    }
+    false
+}
+
+/// Collects a programme table, and reads it once it is whole.
+fn Repair.table(mut r: Repair, pid: u64, start: bool, body: [u8], sent: [u8]) {
+    if pid == 0 {
+        if start {
+            r.pat.clear()
+            r.pat.push_bytes(sent)
+            if body.len() > 0 && 1 + body[0].to_u64() < body.len() { r.read_pat(body[1 + body[0].to_u64()..]) }
+        }
+        return
+    }
+    if start {
+        r.pmt.clear()
+        r.section.clear()
+        if body.len() == 0 || 1 + body[0].to_u64() >= body.len() { return }
+        r.section.push_bytes(body[1 + body[0].to_u64()..])
+    } else {
+        if r.section.len() == 0 { return }
+        r.section.push_bytes(body)
+    }
+    r.pmt.push_bytes(sent)
+    if r.section.len() < 3 { return }
+    let size = 3 + ((r.section.byte(1) & 15).to_u64() << 8 | r.section.byte(2).to_u64())
+    if r.section.len() < size { return }
+    let whole = std.mem.take(mut r.section)
+    r.read_pmt(whole.view_range(0, size))
+}
+
+/// Finds the first programme in a PAT section.
+fn Repair.read_pat(mut r: Repair, s: [u8]) {
+    if s.len() < 12 || s[0] != 0 { return }
+    let end = 3 + ((s[1] & 15).to_u64() << 8 | s[2].to_u64())
+    if end > s.len() || end < 12 { return }
+    let i: u64 = 8
+    while i + 8 <= end {
+        if s[i] != 0 || s[i + 1] != 0 {
+            r.pmt_pid = (s[i + 2] & 31).to_u64() << 8 | s[i + 3].to_u64()
+            return
+        }
+        i = i + 4
+    }
+}
+
+/// Finds the video stream in a PMT section.
+fn Repair.read_pmt(mut r: Repair, s: [u8]) {
+    if s.len() < 16 || s[0] != 2 { return }
+    let end = s.len() - 4
+    let i = 12 + ((s[10] & 15).to_u64() << 8 | s[11].to_u64())
+    let video: u64 = 0
+    let first: u64 = 0
+    while i + 5 <= end {
+        let kind = s[i]
+        let pid = (s[i + 1] & 31).to_u64() << 8 | s[i + 2].to_u64()
+        if first == 0 { first = pid }
+        if video == 0 && (kind == 1 || kind == 2 || kind == 27 || kind == 36) {
+            video = pid
+            r.video_type = kind
+        }
+        i = i + 5 + ((s[i + 3] & 15).to_u64() << 8 | s[i + 4].to_u64())
+    }
+    r.video_pid = video
+    r.main_pid = first
+    r.has_pmt = true
+}
+
+test "timestamps survive a write and a read" {
+    for v in [0u64, 1, 90000, 4294967296, WRAP - 1] {
+        let b = std.bytes.Bytes.zeroed(5)
+        b.set(0, 48)
+        write_stamp(mut b, 0, v)
+        assert read_stamp(b, 0) == v
+        assert b.byte(0) & 240 == 48
+    }
+}
+
+test "the clock wraps" {
+    assert minus(5, WRAP - 5) == 10
+    assert later(5, WRAP - 5)
+    assert !later(WRAP - 5, 5)
+    assert near(5, WRAP - 5)
+    assert !near(0, JUMP * 2)
+}
+
+test "a jump carries on from the last frame, and stragglers keep the old clock" {
+    let r = Repair.new()
+    let v = Track {}
+    assert r.offset_for(v, 1000000) == 0
+    r.has_out = true
+    r.newest_out = 1000000
+    let off = r.offset_for(v, 50)
+    assert (50 + off) % WRAP == 1000000 + GAP
+    let old = Track { has_raw: true, raw: 999000, off: 0 }
+    assert r.offset_for(old, 1000500) == 0
+    assert r.offset_for(v, 4000) == off
+    assert r.splices == 1
+}
+
+test "garbage never reaches viewers" {
+    let r = Repair.new()
+    let out = std.bytes.Bytes.new()
+    let junk = std.bytes.Bytes.zeroed(1000)
+    junk.set(17, 71)
+    junk.set(205, 71)
+    r.feed(junk, mut out)
+    assert out.len() == 0
+}

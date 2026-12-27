@@ -1,0 +1,51 @@
+namespace station
+
+/// What a channel's program is told, through a pipe.
+@derive(std.Json)
+pub struct Job { urls: Vec<str>, cushion_ms: u64, convert: bool = false, web: bool = false, bitrate: u64 = 0, need_ms: u64 = 0 }
+
+/// Runs one channel, for the program that started this one.
+fn channel() -> u8 needs { angiogram.Mac, relay.sound.Mac, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.Clock, std.sys.Stdio } {
+    let told = std.bytes.Bytes.new()
+    while (std.sys.Stdio.read_in(mut told) ?? 0) > 0 {}
+    try {
+        let job = std.json.decode<Job>(told.to_str()?)?
+        let options = relay.Options { cushion_ms: job.cushion_ms, convert: job.convert, bitrate: job.bitrate, web: job.web, need_ms: job.need_ms, fill: true, give_up_ms: 15000 + job.cushion_ms, report: true }
+        // Players at home get it evenly. Some take a long silence for a failure.
+        if !job.web { options.pace_ms = std.num.max(job.cushion_ms, 3000) }
+        // It gets its channel from this computer. When that's silent, it hides an outage and goes on.
+        if job.web { options.stall_ms = 60000; options.give_up_ms = 60000 }
+        let urls: Vec<relay.Url> = []
+        for u in job.urls { urls.push(relay.Url.parse(u)?) }
+        relay.run(0, options, move urls)?
+        0
+    } catch { _ => 1 }
+}
+
+/// `station SETTINGS`
+pub fn main() -> u8 needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.Clock, std.sys.Stdio, std.sys.Env, std.sys.Fs } {
+    let args = std.os.args()
+    if args.len() == 1 && args[0] == "_channel" { provide { angiogram.Mac, relay.sound.Mac } { return channel() } }
+    // `_rebuild` does the same without fetching anything.
+    let refresh = args.len() == 2 && (args[0] == "_refresh" || args[0] == "_rebuild")
+    if args.len() != 1 && !refresh {
+        std.sys.Stdio.eprintln("usage: station SETTINGS.json")
+        return 2
+    }
+    let path = args[args.len() - 1].clone()
+    try {
+        let settings = read_settings(path)?
+        if refresh {
+            std.sys.Stdio.write_out(std.json.encode(station.refresh.run(settings, folder(path), args[0] == "_refresh")))?
+            return 0
+        }
+        // Only for this user: the addresses in it often have a password.
+        std.sys.Fs.create_dir_mode(folder(path), 448) ?? ()
+        if !(std.sys.Fs.exists(folder(path)) ?? false) { std.sys.Stdio.eprintln("station: can't make the folder ${folder(path)}"); return 1 }
+        station.front.run(path, settings)?
+        0
+    } catch {
+        Wrong { why } => { std.sys.Stdio.eprintln("station: $why"); 2 },
+        std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("station: stopped ($path)"); 1 },
+    }
+}

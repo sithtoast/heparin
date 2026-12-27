@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Live TV</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="watch">
+<header class="top">
+  <nav aria-label="Pages"><a href="/" aria-current="page">Watch</a><a href="/channels" id="manage" hidden>Channels</a><a href="/settings" id="settings" hidden>Settings</a><a href="/log" id="log" hidden>Log</a></nav>
+</header>
+<main>
+  <section class="stage" aria-label="Player">
+    <div class="screen" id="screen">
+      <video id="video" playsinline></video>
+      <p class="says" id="says" role="status">Choose a channel to start watching.</p>
+      <button class="start" id="start" hidden>Play</button>
+      <div class="controls" id="controls" hidden>
+        <button id="pause">Pause</button>
+        <button id="mute">Mute</button>
+        <input id="volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volume">
+        <span class="fill"></span>
+        <button id="small" hidden>Small window</button>
+        <button id="full">Full screen</button>
+      </div>
+    </div>
+    <div class="about" id="about" hidden>
+      <h1 id="name"></h1>
+      <ol class="shows" id="shows"></ol>
+    </div>
+  </section>
+  <section class="side" aria-label="Channels">
+    <div class="find">
+      <input id="search" type="search" placeholder="Search channels and shows" aria-label="Search channels and shows" autocomplete="off">
+      <select id="group" aria-label="Group"></select>
+    </div>
+    <div class="list" id="list"></div>
+  </section>
+</main>
+<script src="/common.js"></script>
+<script src="/watch.js"></script>
+</body>
+</html>

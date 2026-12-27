@@ -1,0 +1,563 @@
+/// Turns the video of a repaired stream into H.264 that any player takes, with whole pictures. Sound,
+/// subtitles and the rest go through as they are.
+///
+/// A picture takes a while to come out again. What followed it in the stream waits for it, so all
+/// keeps its place, and its times stay the same: sound and picture can't drift apart.
+namespace relay.convert
+
+const PACKET: u64 = 188
+/// How much earlier the programme clock runs than it did, for the pictures that converting takes to begin
+/// with. Without it, a picture could come after the moment it's due.
+const HEAD_START: u64 = 27000
+
+/// A picture under way, and the place in the stream where it belongs.
+@derive(Copy)
+struct Wait { at: i64, before: u64 }
+
+pub linear struct Convert {
+    /// Bits for each second, or 0 to go by the size.
+    bitrate: u64,
+    /// Repaired, and not converted yet.
+    todo: std.bytes.Bytes,
+    /// Places in `todo` where another connection begins.
+    breaks: Vec<u64>,
+    decoders: Vec<angiogram.Decoder>,
+    encoders: Vec<angiogram.Encoder>,
+    codec: Option<angiogram.Codec> = .None,
+    /// This source can't be converted, or doesn't need it, so it goes through as it is.
+    plain: bool = false,
+    /// Convert only what browsers don't play. Whether that's so is known once the first header of the video is there.
+    sparing: bool = false,
+    judged: bool = false,
+    looked_at: u64 = 0,
+    /// Places in `todo` where a viewer could start if it goes through as it is.
+    keys: Vec<u64>,
+    pmt_pid: u64 = 0,
+    video_pid: u64 = 0,
+    section: std.bytes.Bytes,
+    /// The programme table as it goes out, for each new viewer.
+    pmt: std.bytes.Bytes,
+    pmt_cc: u8 = 0,
+    video_cc: u8 = 0,
+    /// The coded picture that's being gathered, and its times.
+    coded: std.bytes.Bytes,
+    gathering: bool = false,
+    at: i64 = 0,
+    decode_at: i64 = 0,
+    /// The usual time between two of them.
+    step: i64 = 3003,
+    timed: bool = false,
+    /// The last picture that went out, and an interlaced one that needs the next to be made whole.
+    before: Option<angiogram.Picture> = .None,
+    now: Option<angiogram.Picture> = .None,
+    /// What the encoder was opened for: the size and the shape of a dot.
+    size: (u64, u64, u64, u64),
+    last: i64 = std.i64.MIN,
+    /// What waits for a picture, how much of the stream was let go before it, and what it waits for.
+    held: std.bytes.Bytes,
+    let_go: u64 = 0,
+    waits: Vec<Wait>,
+    whole: std.bytes.Bytes,
+    /// Offsets in the output where a viewer can start. The caller drains it.
+    marks: Vec<u64>,
+    /// Things worth telling. The caller drains it.
+    news: Vec<str>,
+    pictures: u64 = 0,
+    damaged: u64 = 0,
+}
+
+pub fn Convert.new(bitrate: u64) -> Convert {
+    Convert {
+        bitrate, todo: std.bytes.Bytes.new(), breaks: [], decoders: Vec.new_linear<angiogram.Decoder>(), encoders: Vec.new_linear<angiogram.Encoder>(),
+        section: std.bytes.Bytes.new(), pmt: std.bytes.Bytes.new(), coded: std.bytes.Bytes.new(), held: std.bytes.Bytes.new(),
+        size: (0, 0, 0, 0), waits: [], whole: std.bytes.Bytes.new(), marks: [], news: [], keys: [],
+    }
+}
+
+pub fn Convert.close(move c: Convert) needs { angiogram.Mac } {
+    let Convert { decoders, encoders, .. } = move c
+    Vec.drain_with(move decoders) { move d => angiogram.Decoder.close(move d) }
+    Vec.drain_with(move encoders) { move e => angiogram.Encoder.close(move e) }
+}
+
+/// What comes next is from another connection.
+pub fn Convert.reconnected(mut c: Convert) { c.breaks.push(c.todo.len()) }
+
+/// Whether there's anything left to convert.
+pub fn Convert.busy(c: Convert) -> bool { c.todo.len() >= PACKET || c.breaks.len() > 0 }
+
+/// Converts what's in `todo` until `until`, or all of it if that's sooner, and appends the result to `out`.
+pub fn Convert.work(mut c: Convert, until: u64, mut out: std.bytes.Bytes) needs { angiogram.Mac, std.sys.Clock } {
+    if c.sparing && !c.judged && c.breaks.len() == 0 && !c.judge() { return }
+    let todo = std.mem.take(mut c.todo)
+    let i: u64 = 0
+    let more = true
+    while more {
+        if c.breaks.len() > 0 && c.breaks[0] <= i {
+            c.breaks.remove_copy(0) ?? 0
+            c.end_source(mut out)
+            // The next one may be of another kind.
+            if c.sparing { more = false }
+        } else if i + PACKET <= todo.len() {
+            if c.keys.len() > 0 && c.keys[0] <= i {
+                c.keys.remove_copy(0) ?? 0
+                if c.plain { c.marks.push(out.len()) }
+            }
+            c.packet(todo.view_range(i, i + PACKET), mut out)
+            i += PACKET
+        } else {
+            more = false
+        }
+        if std.sys.Clock.now() >= until { more = false }
+    }
+    todo.consume(i)
+    for b in mut c.breaks { b -= i }
+    for k in mut c.keys { k -= std.num.min(k, i) }
+    c.looked_at = 0
+    c.todo = move todo
+    c.collect(mut out)
+}
+
+/// Finds out whether the video in `todo` has to be converted. False if there's too little to tell.
+fn Convert.judge(mut c: Convert) -> bool {
+    if c.todo.len() < c.looked_at + 65536 && c.looked_at > 0 { return false }
+    c.looked_at = c.todo.len()
+    let tables = (0u64, 0u64)
+    let kind: u8 = 0
+    let video = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i + PACKET <= c.todo.len() {
+        let p: [u8] = c.todo.view_range(i, i + PACKET)
+        i += PACKET
+        let pid = (p[1] & 31).to_u64() << 8 | p[2].to_u64()
+        let from = if p[3] & 32 != 0 { 5 + p[4].to_u64() } else { 4 }
+        if p[3] & 16 == 0 || from >= PACKET { continue }
+        if pid == 0 && p[1] & 64 != 0 {
+            let s = from + 1 + p[from].to_u64() + 8
+            // Number 0 isn't a programme, and comes first if it's there.
+            if s + 8 < PACKET && p[s] == 0 && p[s + 1] == 0 { s += 4 }
+            if s + 4 <= PACKET { tables.0 = (p[s + 2] & 31).to_u64() << 8 | p[s + 3].to_u64() }
+        } else if pid == tables.0 && pid != 0 && p[1] & 64 != 0 {
+            let s = from + 1 + p[from].to_u64()
+            if s + 12 > PACKET { continue }
+            let at = s + 12 + ((p[s + 10] & 15).to_u64() << 8 | p[s + 11].to_u64())
+            while at + 5 <= PACKET && kind == 0 {
+                if p[at] == 1 || p[at] == 2 || p[at] == 27 || p[at] == 36 { kind = p[at]; tables.1 = (p[at + 1] & 31).to_u64() << 8 | p[at + 2].to_u64() }
+                at += 5 + ((p[at + 3] & 15).to_u64() << 8 | p[at + 4].to_u64())
+            }
+            if kind != 0 && kind != 27 { c.judged = true; return true }
+        } else if pid == tables.1 && pid != 0 {
+            video.push_bytes(p[from..])
+        }
+    }
+    if relay.sps.first(video, false) is .Some(shape) {
+        c.judged = true
+        // More than 8 bits would be too much for some browsers, but macOS can't decode it either.
+        c.plain = shape.whole
+        return true
+    }
+    // Something is odd about it, which converting puts right if anything does.
+    if c.todo.len() > 4194304 { c.judged = true }
+    c.judged
+}
+
+/// The connection ended: finish all that's under way, and start afresh for the next.
+fn Convert.end_source(mut c: Convert, mut out: std.bytes.Bytes) needs { angiogram.Mac } {
+    c.end_coded(mut out)
+    if c.decoders.len() > 0 { c.decoders[0].finish() }
+    c.show_ready(mut out)
+    c.end_window(mut out)
+    if c.encoders.len() > 0 { c.encoders[0].finish() ?? () }
+    c.collect(mut out)
+    c.stop_waiting(mut out)
+    c.drop_decoder()
+    c.codec = .None
+    c.plain = false
+    c.judged = false
+    c.pmt_pid = 0
+    c.video_pid = 0
+    c.section.clear()
+    c.timed = false
+}
+
+fn Convert.drop_decoder(mut c: Convert) needs { angiogram.Mac } {
+    let old = std.mem.replace(mut c.decoders, Vec.new_linear<angiogram.Decoder>())
+    if old.len() > 0 { c.damaged += old[0].damaged() }
+    Vec.drain_with(move old) { move d => angiogram.Decoder.close(move d) }
+}
+
+fn Convert.drop_encoder(mut c: Convert) needs { angiogram.Mac } {
+    let old = std.mem.replace(mut c.encoders, Vec.new_linear<angiogram.Encoder>())
+    Vec.drain_with(move old) { move e => angiogram.Encoder.close(move e) }
+}
+
+/// Lets this source go through as it is, and says why.
+fn Convert.give_up(mut c: Convert, why: str, mut out: std.bytes.Bytes) needs { angiogram.Mac } {
+    c.news.push("can't convert this source: $why")
+    c.plain = true
+    c.stop_waiting(mut out)
+    c.drop_decoder()
+    c.drop_encoder()
+    c.before = .None
+    c.now = .None
+}
+
+fn Convert.packet(mut c: Convert, p: [u8], mut out: std.bytes.Bytes) needs { angiogram.Mac } {
+    let pid = (p[1] & 31).to_u64() << 8 | p[2].to_u64()
+    let start = p[1] & 64 != 0
+    let field = if p[3] & 32 != 0 { p[4].to_u64() } else { 0 }
+    let from = if p[3] & 32 != 0 { 5 + field } else { 4 }
+    let has_payload = p[3] & 16 != 0 && from < PACKET
+    if pid == 0 && start && has_payload { c.read_pat(p[from..]) }
+    if pid != 0 && pid == c.pmt_pid {
+        if has_payload { c.table(p, p[from..], start, mut out) }
+        return
+    }
+    let clock = p[3] & 32 != 0 && field >= 7 && field <= 183 && p[5] & 16 != 0
+    if c.plain || c.video_pid == 0 || pid != c.video_pid {
+        let at = c.held.len()
+        c.held.push_bytes(p)
+        if clock && !c.plain && c.video_pid != 0 { move_clock(mut c.held, at) }
+        if c.waits.len() == 0 { c.release(c.held.len(), mut out) }
+        return
+    }
+    if clock {
+        // The programme clock came with the old pictures, and has to go on without them.
+        let at = c.held.len()
+        c.held.push_bytes([71, p[1] & 31, p[2], 32, 183, 16])
+        c.held.push_bytes(p[6..12])
+        c.held.resize(at + PACKET, 255)
+        move_clock(mut c.held, at)
+        if c.waits.len() == 0 { c.release(c.held.len(), mut out) }
+    }
+    if !has_payload { return }
+    if start {
+        c.end_coded(mut out)
+        if !c.plain { c.begin_coded(p[from..]) }
+    } else if c.gathering {
+        c.coded.push_bytes(p[from..])
+    }
+}
+
+/// Has the programme clock in the packet at `at` run earlier.
+fn move_clock(mut b: std.bytes.Bytes, at: u64) {
+    let raw = b.byte(at + 6).to_u64() << 25 | b.byte(at + 7).to_u64() << 17 | b.byte(at + 8).to_u64() << 9 | b.byte(at + 9).to_u64() << 1 | (b.byte(at + 10) >> 7).to_u64()
+    let v = relay.ts.minus(raw, HEAD_START)
+    b.set(at + 6, ((v >> 25) & 255).to_u8())
+    b.set(at + 7, ((v >> 17) & 255).to_u8())
+    b.set(at + 8, ((v >> 9) & 255).to_u8())
+    b.set(at + 9, ((v >> 1) & 255).to_u8())
+    b.set(at + 10, ((v & 1) << 7).to_u8() | b.byte(at + 10) & 127)
+}
+
+/// Lets go of the first `n` bytes that waited.
+fn Convert.release(mut c: Convert, n: u64, mut out: std.bytes.Bytes) {
+    if n == 0 { return }
+    let base = out.len()
+    out.push_bytes(c.held.view_range(0, n))
+    c.held.consume(n)
+    c.let_go += n
+    let i = base
+    while i < base + n {
+        // Packets without a picture carry the number of the one before.
+        if (out.byte(i + 1) & 31).to_u64() << 8 | out.byte(i + 2).to_u64() == c.video_pid && c.video_pid != 0 && !c.plain {
+            out.set(i + 3, out.byte(i + 3) & 240 | c.video_cc)
+        }
+        i += PACKET
+    }
+}
+
+fn Convert.stop_waiting(mut c: Convert, mut out: std.bytes.Bytes) {
+    c.waits.clear()
+    c.release(c.held.len(), mut out)
+}
+
+fn Convert.read_pat(mut c: Convert, d: [u8]) {
+    let s = 1 + d[0].to_u64()
+    if s + 12 > d.len() || d[s] != 0 { return }
+    let end = s + 3 + ((d[s + 1] & 15).to_u64() << 8 | d[s + 2].to_u64())
+    if end > d.len() { return }
+    let i = s + 8
+    while i + 8 <= end {
+        // Number 0 isn't a programme.
+        if d[i] != 0 || d[i + 1] != 0 { c.pmt_pid = (d[i + 2] & 31).to_u64() << 8 | d[i + 3].to_u64(); return }
+        i += 4
+    }
+}
+
+/// Gathers the programme table, and sends it on with H.264 in it.
+fn Convert.table(mut c: Convert, p: [u8], d: [u8], start: bool, mut out: std.bytes.Bytes) needs { angiogram.Mac } {
+    if start {
+        c.section.clear()
+        let s = 1 + d[0].to_u64()
+        if s < d.len() { c.section.push_bytes(d[s..]) }
+    } else if c.section.len() > 0 {
+        c.section.push_bytes(d)
+    }
+    if c.section.len() < 3 { return }
+    let size = 3 + ((c.section.byte(1) & 15).to_u64() << 8 | c.section.byte(2).to_u64())
+    if c.section.len() < size { return }
+    let whole = std.mem.take(mut c.section)
+    let s = whole.view_range(0, size)
+    if size < 16 || s[0] != 2 { return }
+    let i = 12 + ((s[10] & 15).to_u64() << 8 | s[11].to_u64())
+    if i > size - 4 { return }
+    let next = std.bytes.Bytes.new()
+    next.push_bytes(s[..i])
+    let found: Option<angiogram.Codec> = .None
+    let pid: u64 = 0
+    while i + 5 <= size - 4 {
+        let length = 5 + ((s[i + 3] & 15).to_u64() << 8 | s[i + 4].to_u64())
+        if i + length > size - 4 { return }
+        let codec: Option<angiogram.Codec> = match s[i] { 1 | 2 => .Some(.Mpeg2), 27 => .Some(.H264), 36 => .Some(.Hevc), _ => .None }
+        if codec is .Some(_) && found is .None {
+            found = codec
+            pid = (s[i + 1] & 31).to_u64() << 8 | s[i + 2].to_u64()
+            // What was said about the old video isn't true for the new one.
+            next.push_bytes([27, s[i + 1], s[i + 2], 240, 0])
+        } else {
+            next.push_bytes(s[i..i + length])
+        }
+        i += length
+    }
+    if !c.plain && (found != c.codec || pid != c.video_pid) { c.new_video(found, pid, mut out) }
+    if c.plain || found is .None {
+        next.clear()
+        next.push_bytes(s)
+    } else {
+        let n = next.len() + 4 - 3
+        next.set(1, next.byte(1) & 240 | (n >> 8).to_u8())
+        next.set(2, (n & 255).to_u8())
+        next.push_u32_be(checksum(next))
+    }
+    c.pmt.clear()
+    let at: u64 = 0
+    while at < next.len() {
+        c.pmt_cc = (c.pmt_cc + 1) & 15
+        let room: u64 = if at == 0 { 183 } else { 184 }
+        let n = std.num.min(room, next.len() - at)
+        let base = c.pmt.len()
+        c.pmt.push_bytes([71, (if at == 0 { 64 } else { 0 }) | p[1] & 31, p[2], 16 | c.pmt_cc])
+        if at == 0 { c.pmt.push_byte(0) }
+        c.pmt.push_bytes(next.view_range(at, at + n))
+        c.pmt.resize(base + PACKET, 255)
+        at += n
+    }
+    c.held.push_bytes(c.pmt)
+    if c.waits.len() == 0 { c.release(c.held.len(), mut out) }
+}
+
+/// The checksum of a table.
+pub fn checksum(d: [u8]) -> u32 {
+    let v: u32 = 4294967295
+    for b in d {
+        v = v ^ b.to_u32() << 24
+        for _ in 0..8 { v = if v & 2147483648 != 0 { (v & 2147483647) << 1 ^ 79764919 } else { v << 1 } }
+    }
+    v
+}
+
+fn Convert.new_video(mut c: Convert, codec: Option<angiogram.Codec>, pid: u64, mut out: std.bytes.Bytes) needs { angiogram.Mac } {
+    c.end_coded(mut out)
+    if c.decoders.len() > 0 { c.decoders[0].finish() }
+    c.show_ready(mut out)
+    c.end_window(mut out)
+    c.drop_decoder()
+    c.codec = codec
+    c.video_pid = pid
+    let .Some(kind) = codec else { return }
+    // The chip leaves out all pictures from a damaged one to the next keyframe. The processor hides most of
+    // that, and is fast enough.
+    let opened: Option<str> = try { c.decoders.push_linear(angiogram.open_decoder(kind, false)?); .None } catch { angiogram.Error { what, .. } => .Some(what) }
+    if opened is .Some(why) { c.give_up(why, mut out) }
+}
+
+/// A new coded picture begins with `d`.
+fn Convert.begin_coded(mut c: Convert, d: [u8]) {
+    if d.len() < 9 || d[0] != 0 || d[1] != 0 || d[2] != 1 { return }
+    let body = 9 + d[8].to_u64()
+    if d[7] & 128 != 0 && d.len() >= 14 {
+        let shown = relay.ts.read_stamp(d, 9)
+        let turn = if d[7] & 64 != 0 && d.len() >= 19 { relay.ts.read_stamp(d, 14) } else { shown }
+        // The clock goes round after 26 hours, and these times don't.
+        let was = (c.decode_at % relay.ts.WRAP.to_i64()).to_u64()
+        let next = if !c.timed { turn.to_i64() } else if relay.ts.later(turn, was) { c.decode_at + relay.ts.minus(turn, was).to_i64() } else { c.decode_at - relay.ts.minus(was, turn).to_i64() }
+        if c.timed && next - c.decode_at >= 750 && next - c.decode_at <= 9009 { c.step = next - c.decode_at }
+        c.decode_at = next
+        c.at = next + (if relay.ts.later(shown, turn) { relay.ts.minus(shown, turn).to_i64() } else { 0 })
+        c.timed = true
+    } else {
+        // Without a time, it comes after the last one.
+        if !c.timed { return }
+        c.decode_at += c.step
+        c.at = c.decode_at
+    }
+    c.gathering = true
+    if body < d.len() { c.coded.push_bytes(d[body..]) }
+}
+
+/// The coded picture is whole, so decode it.
+fn Convert.end_coded(mut c: Convert, mut out: std.bytes.Bytes) needs { angiogram.Mac } {
+    if !c.gathering { return }
+    c.gathering = false
+    let data = std.mem.take(mut c.coded)
+    if c.decoders.len() == 0 { return }
+    let failed: Option<str> = try { c.decoders[0].push(data, c.at, c.decode_at)?; .None } catch { angiogram.Error { what, .. } => .Some(what) }
+    if failed is .Some(why) { c.give_up(why, mut out); return }
+    c.show_ready(mut out)
+}
+
+/// Takes what's decoded, and makes whole pictures of it.
+fn Convert.show_ready(mut c: Convert, mut out: std.bytes.Bytes) needs { angiogram.Mac } {
+    while c.decoders.len() > 0 {
+        let next: Option<angiogram.Picture> = try { c.decoders[0].take()? } catch { angiogram.Error { .. } => .None }
+        let .Some(p) = move next else { return }
+        if std.mem.replace(mut c.now, .None) is .Some(n) {
+            c.show_moments(n, p, mut out)
+            c.before = .Some(move n)
+        }
+        if p.interlaced {
+            c.now = .Some(move p)
+        } else {
+            c.encode(p.pixels, p, p.at, 0, mut out)
+            c.before = .Some(move p)
+        }
+    }
+}
+
+/// Nothing follows the last picture.
+fn Convert.end_window(mut c: Convert, mut out: std.bytes.Bytes) needs { angiogram.Mac } {
+    if std.mem.replace(mut c.now, .None) is .Some(n) { c.show_moments(n, n, mut out) }
+    c.before = .None
+}
+
+/// Both moments of the interlaced picture `n`. `after` is the next one, or `n` again if there's none.
+fn Convert.show_moments(mut c: Convert, n: angiogram.Picture, after: angiogram.Picture, mut out: std.bytes.Bytes) needs { angiogram.Mac } {
+    let size = n.pixels.len()
+    let half: i64 = 1501
+    if after.at - n.at >= 2 && after.at - n.at <= 9009 { half = (after.at - n.at) / 2 }
+    for first in [true, false] {
+        let whole = std.mem.take(mut c.whole)
+        whole.resize(size, 0)
+        let earlier: [u8] = if c.before is .Some(b) { if b.width == n.width && b.height == n.height { b.pixels } else { n.pixels } } else { n.pixels }
+        let later: [u8] = if after.width == n.width && after.height == n.height { after.pixels } else { n.pixels }
+        angiogram.deinterlace.picture(earlier, n.pixels, later, n.width, n.height, n.top_first, first, mut whole.slice_mut(0, size))
+        c.encode(whole, n, if first { n.at } else { n.at + half }, 1, mut out)
+        c.whole = move whole
+    }
+}
+
+fn Convert.encode(mut c: Convert, pixels: [u8], like: angiogram.Picture, at: i64, twice: u64, mut out: std.bytes.Bytes) needs { angiogram.Mac } {
+    if c.plain || at <= c.last { return }
+    let size = (like.width, like.height, like.dot_w, like.dot_h)
+    if c.encoders.len() > 0 && size != c.size {
+        c.encoders[0].finish() ?? ()
+        c.collect(mut out)
+        c.stop_waiting(mut out)
+        c.drop_encoder()
+    }
+    if c.encoders.len() == 0 {
+        let hd = like.height >= 720
+        let bitrate = if c.bitrate > 0 { c.bitrate } else if like.height > 1088 { 20000000 } else if hd { 8000000 } else { 3000000 }
+        let options = angiogram.Options {
+            width: like.width, height: like.height, dot_w: like.dot_w, dot_h: like.dot_h, bitrate,
+            colors: if hd { .Hd } else { .Sd }, rate: if twice == 1 || like.height == 720 { 60 } else { 30 },
+        }
+        let failed: Option<str> = try { c.encoders.push_linear(angiogram.open_encoder(options)?); .None } catch { angiogram.Error { what, .. } => .Some(what) }
+        if failed is .Some(why) { c.give_up(why, mut out); return }
+        c.size = size
+        let from = match c.codec { .Some(.Mpeg2) => "MPEG-2", .Some(.Hevc) => "HEVC", _ => "H.264" }
+        let scan = if twice == 1 { "interlaced " } else { "" }
+        c.news.push("converting $scan$from, ${like.width}x${like.height}, to H.264 with ${bitrate / 1000} kbit/s")
+    }
+    c.waits.push(Wait { at, before: c.let_go + c.held.len() })
+    c.last = at
+    let failed: Option<str> = try { c.encoders[0].push(pixels, at)?; .None } catch { angiogram.Error { what, .. } => .Some(what) }
+    if failed is .Some(why) {
+        // Such as after the Mac slept. The next picture gets a new encoder.
+        c.news.push("encoding begins again: $why")
+        c.stop_waiting(mut out)
+        c.drop_encoder()
+        return
+    }
+    c.collect(mut out)
+}
+
+/// Takes what's encoded, and puts it where it belongs.
+fn Convert.collect(mut c: Convert, mut out: std.bytes.Bytes) needs { angiogram.Mac } {
+    while c.encoders.len() > 0 {
+        let next: Option<angiogram.Packet> = try { c.encoders[0].take()? } catch { angiogram.Error { .. } => .None }
+        let .Some(p) = move next else { break }
+        // The encoder may have left some out.
+        let gone: u64 = 0
+        while gone < c.waits.len() && c.waits[gone].at <= p.at { gone += 1 }
+        if gone > 0 {
+            let before = c.waits[gone - 1].before - c.let_go
+            for _ in 0..gone { c.waits.remove_copy(0) ?? Wait { at: 0, before: 0 } }
+            c.release(before, mut out)
+        }
+        c.write_picture(p, mut out)
+        if c.waits.len() == 0 { c.release(c.held.len(), mut out) }
+    }
+}
+
+/// Puts an encoded picture into packets.
+fn Convert.write_picture(mut c: Convert, p: angiogram.Packet, mut out: std.bytes.Bytes) {
+    if p.key { c.marks.push(out.len()) }
+    c.pictures += 1
+    let b = std.bytes.Bytes.with_capacity(p.data.len() + 32)
+    b.push_bytes([0, 0, 1, 224, 0, 0, 132, 128, 5, 32, 0, 0, 0, 0])
+    relay.ts.write_stamp(mut b, 9, (p.at % relay.ts.WRAP.to_i64()).to_u64())
+    // Some players want the start of each picture marked.
+    b.push_bytes([0, 0, 0, 1, 9, 240])
+    b.push_bytes(p.data)
+    packets(b, c.video_pid, p.key, mut c.video_cc, mut out)
+}
+
+/// Splits `b` into packets. The first one says if a viewer can start there, and the last one is filled up.
+pub fn packets(b: std.bytes.Bytes, pid: u64, key: bool, mut cc: u8, mut out: std.bytes.Bytes) {
+    let at: u64 = 0
+    while at < b.len() {
+        cc = (cc + 1) & 15
+        let left = b.len() - at
+        let least: u64 = if at == 0 && key { 2 } else { 0 }
+        let n = std.num.min(184 - least, left)
+        let extra = 184 - n
+        out.push_bytes([71, (if at == 0 { 64 } else { 0 }) | (pid >> 8).to_u8(), (pid & 255).to_u8(), (if extra > 0 { 48 } else { 16 }) | cc])
+        if extra > 0 { out.push_byte((extra - 1).to_u8()) }
+        if extra > 1 { out.push_byte(if at == 0 && key { 64 } else { 0 }) }
+        if extra > 2 { out.resize(out.len() + extra - 2, 255) }
+        out.push_bytes(b.view_range(at, at + n))
+        at += n
+    }
+}
+
+test "the checksum of a table" {
+    // The smallest table there is, whose checksum is well known: 2AB104B2.
+    assert checksum([0, 176, 13, 0, 1, 193, 0, 0, 0, 1, 240, 0]) == 716244146
+}
+
+test "packets are whole, numbered and filled up" {
+    for size in [1u64, 100, 181, 182, 183, 184, 185, 366, 367, 368, 1000] {
+        for key in [true, false] {
+            let b = std.bytes.Bytes.new()
+            for i in 0..size { b.push_byte((i % 251).to_u8()) }
+            let out = std.bytes.Bytes.new()
+            let cc: u8 = 14
+            packets(b, 256, key, mut cc, mut out)
+            assert out.len() % PACKET == 0
+            let back = std.bytes.Bytes.new()
+            let i: u64 = 0
+            while i < out.len() {
+                assert out.byte(i) == 71
+                assert (out.byte(i + 3) & 15).to_u64() == (15 + i / PACKET) % 16
+                let from = if out.byte(i + 3) & 32 != 0 { 5 + out.byte(i + 4).to_u64() } else { 4 }
+                back.push_bytes(out.view_range(i + from, i + PACKET))
+                i += PACKET
+            }
+            assert back.len() == size
+            for n in 0..size { assert back.byte(n) == b.byte(n) }
+            if key { assert out.byte(5) == 64 }
+        }
+    }
+}

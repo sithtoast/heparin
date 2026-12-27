@@ -1,0 +1,562 @@
+/// Turns a repaired stream into fragmented MP4, which browsers can play. The video has to be H.264. Sound that isn't AAC is
+/// converted, and anything else is left out.
+namespace relay.mp4
+
+const PACKET: u64 = 188
+/// How long a fragment gets, in ticks of 1/90000 second, when no keyframe ends it.
+const LONG: i64 = 45000
+/// How long to wait for sound before going on without.
+const SOUND_WAIT: i64 = 180000
+/// Sound further off than this isn't in line with what came before it, so it gets its place from its own time again.
+const SOUND_JUMP: i64 = 4500
+
+struct Sample { data: std.bytes.Bytes, at: i64, shown: i64 = 0, lasts: i64 = 0, key: bool = false }
+
+/// The pieces of one stream (PID) that belong together, until all of them are there.
+struct Gather { data: std.bytes.Bytes, open: bool = false }
+
+pub linear struct Mux {
+    pmt_pid: u64 = 0,
+    video_pid: u64 = 0,
+    sound_pid: u64 = 0,
+    kind: relay.sound.Kind = .Aac,
+    video: Gather,
+    sound: Gather,
+    /// The newest decoding time, which doesn't go round as those in the stream do.
+    clock: i64 = -1,
+
+    /// The headers of the video as the players know them.
+    sps: Vec<u8>,
+    pps: Vec<u8>,
+    size: (u64, u64),
+    dot: (u64, u64),
+    /// What `avcC` says of its colours.
+    colours: [u8; 3] = [253, 248, 248],
+    /// The picture whose end isn't known yet, and those of this fragment before it.
+    last: Vec<Sample>,
+    pictures: Vec<Sample>,
+
+    /// What's left of the coded sound after its last whole frame.
+    rest: std.bytes.Bytes,
+    maker: Vec<relay.sound.Maker>,
+    made_of: Option<relay.sound.Frame> = .None,
+    /// AAC for this fragment, with times in samples.
+    packets: Vec<Sample>,
+    /// The time of the first sample that went into `maker`, or of the next frame of AAC. Below 0 if that has to be found.
+    sound_at: i64 = -1,
+    rate: u64 = 0,
+    about: Vec<u8>,
+    channels: u64 = 0,
+    no_sound: bool = false,
+    waited_from: i64 = -1,
+
+    count: u32 = 0,
+    /// The sound is of another kind, which has to wait for a keyframe.
+    changed: bool = false,
+    /// What a player needs first. The caller sends it to each new viewer.
+    pub start: std.bytes.Bytes,
+    /// Where in the output a viewer can start, and the time there. The caller drains it.
+    pub marks: Vec<relay.Mark>,
+    /// The time up to which there's output.
+    written: i64 = 0,
+    /// `start` has changed, so nobody can begin before this output any more. The caller resets it.
+    pub renewed: bool = false,
+    pub news: Vec<str>,
+}
+
+pub fn Mux.new() -> Mux {
+    Mux {
+        video: Gather { data: std.bytes.Bytes.new() }, sound: Gather { data: std.bytes.Bytes.new() }, sps: [], pps: [], size: (0, 0), dot: (1, 1), last: [], pictures: [],
+        rest: std.bytes.Bytes.new(), maker: Vec.new_linear<relay.sound.Maker>(), packets: [], about: [], start: std.bytes.Bytes.new(), marks: [], news: [],
+    }
+}
+
+pub fn Mux.close(move m: Mux) needs { relay.sound.Mac } {
+    let Mux { maker, .. } = move m
+    Vec.drain_with(move maker) { move k => relay.sound.Maker.close(move k) }
+}
+
+/// The time up to which there's output, as it is in the stream.
+pub fn Mux.newest(m: Mux) -> u64 { round(m.written) }
+
+fn round(t: i64) -> u64 { (std.num.max(t, 0) % relay.ts.WRAP.to_i64()).to_u64() }
+
+/// Takes whole packets of a repaired stream, and appends fragments to `out`.
+pub fn Mux.feed(mut m: Mux, stream: [u8], mut out: std.bytes.Bytes) needs { relay.sound.Mac } {
+    let at: u64 = 0
+    while at + PACKET <= stream.len() {
+        m.packet(stream[at..at + PACKET], mut out)
+        at += PACKET
+    }
+}
+
+fn Mux.packet(mut m: Mux, p: [u8], mut out: std.bytes.Bytes) needs { relay.sound.Mac } {
+    let pid = (p[1] & 31).to_u64() << 8 | p[2].to_u64()
+    let begins = p[1] & 64 != 0
+    let from = if p[3] & 32 != 0 { 5 + p[4].to_u64() } else { 4 }
+    if p[3] & 16 == 0 || from >= PACKET { return }
+    let d: [u8] = p[from..]
+    if pid == 0 && begins { m.read_pat(d); return }
+    if pid == m.pmt_pid && pid != 0 { if begins { m.read_pmt(d) }; return }
+    if pid == m.video_pid && pid != 0 {
+        if begins { m.end_video(mut out) }
+        if begins { m.video.open = true }
+        if m.video.open { m.video.data.push_bytes(d) }
+    } else if pid == m.sound_pid && pid != 0 {
+        if begins { m.end_sound() }
+        if begins { m.sound.open = true }
+        if m.sound.open { m.sound.data.push_bytes(d) }
+        // Sound says how long it is, so there's no need to wait for the next.
+        let b = m.sound.data
+        if m.sound.open && b.len() >= 6 {
+            let size = b.byte(4).to_u64() << 8 | b.byte(5).to_u64()
+            if size > 0 && b.len() >= 6 + size { m.end_sound() }
+        }
+    }
+}
+
+fn Mux.read_pat(mut m: Mux, d: [u8]) {
+    let s = 1 + d[0].to_u64()
+    if s + 12 > d.len() || d[s] != 0 { return }
+    let i = s + 8
+    let end = std.num.min(s + 3 + ((d[s + 1] & 15).to_u64() << 8 | d[s + 2].to_u64()), d.len())
+    while i + 8 <= end {
+        if d[i] != 0 || d[i + 1] != 0 { m.pmt_pid = (d[i + 2] & 31).to_u64() << 8 | d[i + 3].to_u64(); return }
+        i += 4
+    }
+}
+
+/// Finds the video, and the first sound that can be used. Tables longer than a packet are read as far as they're there.
+fn Mux.read_pmt(mut m: Mux, d: [u8]) {
+    let s = 1 + d[0].to_u64()
+    if s + 16 > d.len() || d[s] != 2 { return }
+    let end = std.num.min(s + 3 + ((d[s + 1] & 15).to_u64() << 8 | d[s + 2].to_u64()) - 4, d.len())
+    let i = s + 12 + ((d[s + 10] & 15).to_u64() << 8 | d[s + 11].to_u64())
+    let video: u64 = 0
+    let sound: u64 = 0
+    let kind: relay.sound.Kind = .Aac
+    while i + 5 <= end {
+        let pid = (d[i + 1] & 31).to_u64() << 8 | d[i + 2].to_u64()
+        let more = i + 5 + ((d[i + 3] & 15).to_u64() << 8 | d[i + 4].to_u64())
+        let what: Option<relay.sound.Kind> = match d[i] { 15 => .Some(.Aac), 3 | 4 => .Some(.Mpeg), 129 => .Some(.Ac3), 135 => .Some(.Eac3), 6 => private_sound(d[i + 5..std.num.min(more, end)]), _ => .None }
+        if d[i] == 27 && video == 0 { video = pid }
+        if what is .Some(k) { if sound == 0 { sound = pid; kind = k } }
+        i = more
+    }
+    if video != m.video_pid { m.video_pid = video; m.video.open = false; m.video.data.clear() }
+    if sound != m.sound_pid || kind != m.kind {
+        m.sound_pid = sound
+        m.kind = kind
+        m.sound.open = false
+        m.sound.data.clear()
+        m.rest.clear()
+        m.sound_at = -1
+    }
+}
+
+/// European channels only say in a description what kind of sound it is.
+fn private_sound(d: [u8]) -> Option<relay.sound.Kind> {
+    let i: u64 = 0
+    while i + 2 <= d.len() {
+        if d[i] == 106 { return .Some(.Ac3) }
+        if d[i] == 122 { return .Some(.Eac3) }
+        i += 2 + d[i + 1].to_u64()
+    }
+    .None
+}
+
+/// The times in the header of `b`: decoding, showing. Below 0 if there are none.
+fn Mux.times(m: Mux, b: std.bytes.Bytes) -> (i64, i64) {
+    if b.len() < 14 || b.byte(7) & 128 == 0 { return (-1, -1) }
+    let shown = relay.ts.read_stamp(b, 9)
+    let turn = if b.byte(7) & 64 != 0 && b.len() >= 19 { relay.ts.read_stamp(b, 14) } else { shown }
+    let a = m.unrolled(turn)
+    (a, a + (if relay.ts.later(shown, turn) { relay.ts.minus(shown, turn).to_i64() } else { 0 }))
+}
+
+/// A time that doesn't go round, near the newest one.
+fn Mux.unrolled(m: Mux, t: u64) -> i64 {
+    // Room for sound that's from before the first picture.
+    if m.clock < 0 { return t.to_i64() + relay.ts.WRAP.to_i64() }
+    let was = (m.clock % relay.ts.WRAP.to_i64()).to_u64()
+    if relay.ts.later(t, was) { m.clock + relay.ts.minus(t, was).to_i64() } else { m.clock - relay.ts.minus(was, t).to_i64() }
+}
+
+fn body(b: std.bytes.Bytes) -> u64 {
+    if b.len() < 9 || b.byte(0) != 0 || b.byte(1) != 0 || b.byte(2) != 1 { return b.len() }
+    std.num.min(9 + b.byte(8).to_u64(), b.len())
+}
+
+/// A coded picture, with its pieces as MP4 has them, and the headers that came with it.
+struct Coded { data: std.bytes.Bytes, sps: Vec<u8>, pps: Vec<u8>, key: bool = false }
+
+fn take_apart(d: [u8]) -> Coded {
+    let c = Coded { data: std.bytes.Bytes.with_capacity(d.len() + 16), sps: [], pps: [] }
+    let i = relay.sps.start_code(d, 0)
+    while i + 3 < d.len() {
+        let next = relay.sps.start_code(d, i + 3)
+        let end = next
+        // Zeros at the end belong to the next start code.
+        while end > i + 4 && d[end - 1] == 0 { end -= 1 }
+        let nal: [u8] = d[i + 3..end]
+        let kind = nal[0] & 31
+        if kind == 5 || kind == 7 { c.key = true }
+        if kind == 7 { c.sps.clear(); c.sps.append_copy(d[i + 3..end].to_vec()) }
+        else if kind == 8 {
+            c.pps.push((nal.len() >> 8).to_u8())
+            c.pps.push((nal.len() & 255).to_u8())
+            c.pps.append_copy(d[i + 3..end].to_vec())
+        } else if kind != 9 && kind != 12 {
+            c.data.push_u32_be(nal.len().to_u32())
+            c.data.push_bytes(nal)
+        }
+        i = next
+    }
+    c
+}
+
+/// A picture is whole.
+fn Mux.end_video(mut m: Mux, mut out: std.bytes.Bytes) needs { relay.sound.Mac } {
+    if !m.video.open { return }
+    m.video.open = false
+    let b = std.mem.take(mut m.video.data)
+    let (at, shown) = m.times(b)
+    let d: [u8] = b.view_range(body(b), b.len())
+    if at < 0 || d.len() == 0 { return }
+    let c = take_apart(d)
+    let key = c.key
+    if c.data.len() == 0 { return }
+    if m.clock >= 0 && at <= m.clock { return }
+    let known = m.start.len() > 0 || m.sps.len() > 0
+    if !known && (c.sps.len() == 0 || c.pps.len() == 0) { return }
+    m.clock = at
+
+    // The one before is complete now that it's known when it ends.
+    if m.last.len() > 0 {
+        m.last[0].lasts = at - m.last[0].at
+        m.pictures.append_move(std.mem.take(mut m.last))
+    }
+    let long = m.pictures.len() > 0 && at - m.pictures[0].at >= LONG
+    if key || long { m.flush(mut out) }
+    if key { m.headers(c.sps, c.pps) }
+    m.last.push(Sample { data: move c.data, at, shown: shown - at, key })
+}
+
+/// A keyframe came, with these headers if it has any. Players only take a new beginning together with one.
+fn Mux.headers(mut m: Mux, sps: Vec<u8>, pps: Vec<u8>) {
+    if m.changed { m.start.clear(); m.changed = false }
+    if sps.len() == 0 || pps.len() == 0 || (sps == m.sps && pps == m.pps) { return }
+    let .Some(shape) = relay.sps.read(sps) else { return }
+    m.size = (shape.width, shape.height)
+    m.dot = shape.dot
+    m.colours = [252 | shape.chroma.to_u8(), 248 | shape.deeper.0.to_u8(), 248 | shape.deeper.1.to_u8()]
+    m.sps = sps.clone()
+    m.pps = pps.clone()
+    m.start.clear()
+}
+
+/// Makes `start` once all it needs is known. Without it, nothing goes out.
+fn Mux.renew(mut m: Mux, at: i64, mut out: std.bytes.Bytes) {
+    if m.sps.len() < 4 { return }
+    if m.waited_from < 0 { m.waited_from = at }
+    let sound = m.sound_pid != 0 && !m.no_sound
+    if sound && m.rate == 0 && at - m.waited_from < SOUND_WAIT { return }
+    m.waited_from = -1
+    m.start = m.beginning()
+    m.renewed = true
+    out.push_bytes(m.start)
+}
+
+/// A piece of sound is whole: takes the frames in it apart.
+fn Mux.end_sound(mut m: Mux) needs { relay.sound.Mac } {
+    if !m.sound.open { return }
+    m.sound.open = false
+    let b = std.mem.take(mut m.sound.data)
+    let (_, shown) = m.times(b)
+    let from = body(b)
+    // The time is that of the first frame that begins in it.
+    let left = m.rest.len()
+    m.rest.push_bytes(b.view_range(from, b.len()))
+    let i: u64 = 0
+    let timed = shown < 0
+    loop {
+        if i + 9 > m.rest.len() { break }
+        let .Some(f) = relay.sound.head(m.kind, m.rest.view_range(i, m.rest.len())) else { i += 1; continue }
+        let size = f.size
+        if i + size > m.rest.len() { break }
+        // Two in a row make sure that it's a frame, and not something that looks like one.
+        if i + size + 9 <= m.rest.len() && relay.sound.head(m.kind, m.rest.view_range(i + size, m.rest.len())) is .None { i += 1; continue }
+        // Frames that only add channels stay with the one before.
+        while m.kind == .Eac3 && i + size + 9 <= m.rest.len() {
+            let .Some(n) = relay.sound.head(.Eac3, m.rest.view_range(i + size, m.rest.len())) else { break }
+            if n.layer != 1 || i + size + n.size > m.rest.len() { break }
+            size += n.size
+            continue
+        }
+        let time: i64 = if !timed && i >= left { timed = true; shown } else { -1 }
+        let whole = std.bytes.Bytes.with_capacity(size)
+        whole.push_bytes(m.rest.view_range(i, i + size))
+        m.frame(f, whole, time)
+        i += size
+        continue
+    }
+    m.rest.consume(i)
+}
+
+/// One frame of sound, with its time if it has one.
+fn Mux.frame(mut m: Mux, f: relay.sound.Frame, d: std.bytes.Bytes, time: i64) needs { relay.sound.Mac } {
+    if m.no_sound { return }
+    if m.kind == .Aac && !relay.sound.is_plain(f, d) {
+        m.news.push("its sound is a rare kind of AAC that browsers can't play, so it goes without")
+        m.no_sound = true
+        m.changed = true
+        return
+    }
+    let same = if m.made_of is .Some(o) { o.rate == f.rate && (o.channels == f.channels || m.kind == .Ac3 || m.kind == .Eac3) && o.samples == f.samples && o.layer == f.layer } else { false }
+    if !same || (m.kind != .Aac && m.maker.len() == 0) {
+        m.close_maker()
+        m.sound_at = -1
+        if m.kind != .Aac {
+            if relay.sound.open(m.kind, f, d) is .Some(k) { m.maker.push_linear(move k) } else {
+                m.news.push("its sound can't be converted, so it goes without")
+                m.no_sound = true
+                m.changed = true
+                return
+            }
+        }
+        m.made_of = .Some(f)
+        let channels = if m.kind == .Aac { f.channels } else { 2 }
+        let about = relay.sound.describe(f.rate, channels)
+        if about != m.about || f.rate != m.rate {
+            m.about = move about
+            m.packets.clear()
+            m.changed = m.start.len() > 0
+        }
+        m.rate = f.rate
+        m.channels = channels
+    }
+    let rate = f.rate.to_i64()
+    if m.kind == .Aac {
+        let there = if time >= 0 { time * rate / 90000 } else { -1 }
+        if m.sound_at < 0 || (there >= 0 && far(there - m.sound_at, rate)) { m.sound_at = there }
+        if m.sound_at < 0 { return }
+        let data = std.bytes.Bytes.with_capacity(d.len())
+        data.push_bytes(d.view_range(std.num.min(f.head, d.len()), d.len()))
+        m.packets.push(Sample { data: move data, at: m.sound_at, lasts: f.samples.to_i64() })
+        m.sound_at += f.samples.to_i64()
+        return
+    }
+    let gone = m.maker[0].taken
+    let there = if time >= 0 { time * rate / 90000 - gone } else { -1 }
+    if m.sound_at < 0 || (there >= 0 && far(there - m.sound_at, rate)) { m.sound_at = there }
+    if m.sound_at < 0 { return }
+    let made: Vec<relay.sound.Packet> = []
+    m.maker[0].feed(d, mut made)
+    for p in move made { m.packets.push(Sample { data: move p.data, at: m.sound_at + p.at, lasts: 1024 }) }
+}
+
+/// Whether so many samples are more than `SOUND_JUMP`.
+fn far(d: i64, rate: i64) -> bool { (if d < 0 { 0 - d } else { d }) * 90000 > SOUND_JUMP * rate }
+
+fn Mux.close_maker(mut m: Mux) needs { relay.sound.Mac } {
+    let old = std.mem.replace(mut m.maker, Vec.new_linear<relay.sound.Maker>())
+    Vec.drain_with(move old) { move k => relay.sound.Maker.close(move k) }
+}
+
+// The boxes that MP4 is made of. `open` leaves room for the size, which `shut` fills in.
+
+fn open(mut b: std.bytes.Bytes, name: str) -> u64 {
+    let at = b.len()
+    b.push_u32_be(0)
+    b.push_str(name)
+    at
+}
+
+fn shut(mut b: std.bytes.Bytes, at: u64) {
+    let size = b.len() - at
+    for i in 0..4 { b.set(at + i, ((size >> (24 - i * 8)) & 255).to_u8()) }
+}
+
+fn zeros(mut b: std.bytes.Bytes, n: u64) { for _ in 0..n { b.push_byte(0) } }
+
+fn numbers(mut b: std.bytes.Bytes, v: [u64]) { for n in v { b.push_u32_be(n.to_u32()) } }
+
+/// No turning, no stretching.
+fn matrix(mut b: std.bytes.Bytes) { numbers(mut b, [65536, 0, 0, 0, 65536, 0, 0, 0, 1073741824]) }
+
+/// What a player needs to know before the first fragment.
+fn Mux.beginning(m: Mux) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    let ftyp = open(mut b, "ftyp")
+    b.push_str("iso5")
+    numbers(mut b, [512])
+    b.push_str("iso5iso6mp41")
+    shut(mut b, ftyp)
+    let moov = open(mut b, "moov")
+    let mvhd = open(mut b, "mvhd")
+    numbers(mut b, [0, 0, 0, 1000, 0, 65536, 16777216, 0, 0])
+    matrix(mut b)
+    zeros(mut b, 24)
+    numbers(mut b, [3])
+    shut(mut b, mvhd)
+    m.track(mut b, true)
+    if m.has_sound() { m.track(mut b, false) }
+    let mvex = open(mut b, "mvex")
+    let tracks: u64 = if m.has_sound() { 2 } else { 1 }
+    for id in 1..tracks + 1 {
+        let trex = open(mut b, "trex")
+        numbers(mut b, [0, id, 1, 0, 0, 0])
+        shut(mut b, trex)
+    }
+    shut(mut b, mvex)
+    shut(mut b, moov)
+    b
+}
+
+fn Mux.has_sound(m: Mux) -> bool { m.rate > 0 && m.sound_pid != 0 && !m.no_sound }
+
+fn Mux.track(m: Mux, mut b: std.bytes.Bytes, video: bool) {
+    let (w, h) = m.size
+    let trak = open(mut b, "trak")
+    let tkhd = open(mut b, "tkhd")
+    numbers(mut b, [3, 0, 0, if video { 1 } else { 2 }, 0, 0, 0, 0, 0, if video { 0 } else { 16777216 }])
+    matrix(mut b)
+    numbers(mut b, if video { [(w * m.dot.0 << 16) / m.dot.1, h << 16] } else { [0, 0] })
+    shut(mut b, tkhd)
+    let mdia = open(mut b, "mdia")
+    let mdhd = open(mut b, "mdhd")
+    // The language isn't known: `und`.
+    numbers(mut b, [0, 0, 0, if video { 90000 } else { m.rate }, 0, 1439956992])
+    shut(mut b, mdhd)
+    let hdlr = open(mut b, "hdlr")
+    numbers(mut b, [0, 0])
+    b.push_str(if video { "vide" } else { "soun" })
+    zeros(mut b, 13)
+    shut(mut b, hdlr)
+    let minf = open(mut b, "minf")
+    let kind = open(mut b, if video { "vmhd" } else { "smhd" })
+    numbers(mut b, if video { [1, 0, 0] } else { [0, 0, 0] })
+    if !video { b.truncate(b.len() - 4) }
+    shut(mut b, kind)
+    let dinf = open(mut b, "dinf")
+    let dref = open(mut b, "dref")
+    numbers(mut b, [0, 1])
+    let url = open(mut b, "url ")
+    numbers(mut b, [1])
+    shut(mut b, url)
+    shut(mut b, dref)
+    shut(mut b, dinf)
+    let stbl = open(mut b, "stbl")
+    let stsd = open(mut b, "stsd")
+    numbers(mut b, [0, 1])
+    if video {
+        let avc1 = open(mut b, "avc1")
+        numbers(mut b, [0, 1, 0, 0, 0, 0, w << 16 | h, 4718592, 4718592, 0, 65536])
+        zeros(mut b, 30)
+        b.push_bytes([0, 24, 255, 255])
+        let avcc = open(mut b, "avcC")
+        b.push_bytes([1, m.sps[1], m.sps[2], m.sps[3], 255, 225])
+        b.push_u16_be(m.sps.len().to_u16())
+        b.push_bytes(m.sps)
+        let count: u8 = 0
+        let i: u64 = 0
+        while i + 2 <= m.pps.len() { count += 1; i += 2 + (m.pps[i].to_u64() << 8 | m.pps[i + 1].to_u64()) }
+        b.push_byte(count)
+        b.push_bytes(m.pps)
+        if m.sps[1] == 100 || m.sps[1] == 110 || m.sps[1] == 122 || m.sps[1] == 244 { b.push_bytes(m.colours); b.push_byte(0) }
+        shut(mut b, avcc)
+        let pasp = open(mut b, "pasp")
+        numbers(mut b, [m.dot.0, m.dot.1])
+        shut(mut b, pasp)
+        shut(mut b, avc1)
+    } else {
+        let mp4a = open(mut b, "mp4a")
+        numbers(mut b, [0, 1, 0, 0, m.channels << 16 | 16, 0, m.rate << 16])
+        let esds = open(mut b, "esds")
+        numbers(mut b, [0])
+        let n = m.about.len().to_u8()
+        b.push_bytes([3, 23 + n - 2 + 2, 0, 2, 0, 4, 15 + n, 64, 21, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, n])
+        b.push_bytes(m.about)
+        b.push_bytes([6, 1, 2])
+        shut(mut b, esds)
+        shut(mut b, mp4a)
+    }
+    shut(mut b, stsd)
+    for name in ["stts", "stsc", "stco"] {
+        let empty = open(mut b, name)
+        numbers(mut b, [0, 0])
+        shut(mut b, empty)
+    }
+    let stsz = open(mut b, "stsz")
+    numbers(mut b, [0, 0, 0])
+    shut(mut b, stsz)
+    shut(mut b, stbl)
+    shut(mut b, minf)
+    shut(mut b, mdia)
+    shut(mut b, trak)
+}
+
+/// Writes a fragment of what has gathered.
+fn Mux.flush(mut m: Mux, mut out: std.bytes.Bytes) {
+    if m.pictures.len() == 0 { return }
+    if m.start.len() == 0 {
+        if !m.pictures[0].key { m.pictures.clear(); m.packets.clear(); return }
+        m.renew(m.clock, mut out)
+        // It still waits for its sound.
+        if m.start.len() == 0 { return }
+    }
+    let pictures = std.mem.take(mut m.pictures)
+    let packets = std.mem.take(mut m.packets)
+    if m.changed { packets.clear() }
+    packets.retain { p => p.at >= 0 }
+    let sound = m.has_sound() && packets.len() > 0
+    if pictures[0].key { m.marks.push(relay.Mark { at: out.len(), time: round(pictures[0].at) }) }
+    m.written = m.clock
+    m.count += 1
+    let base = out.len()
+    let moof = open(mut out, "moof")
+    let mfhd = open(mut out, "mfhd")
+    numbers(mut out, [0, m.count.to_u64()])
+    shut(mut out, mfhd)
+    let first = run(mut out, 1, pictures, true)
+    let second = if sound { run(mut out, 2, packets, false) } else { 0 }
+    shut(mut out, moof)
+    let size: u64 = 0
+    for p in pictures { size += p.data.len() }
+    let start = out.len() - base + 8
+    place(mut out, first, start)
+    if sound { place(mut out, second, start + size); for p in packets { size += p.data.len() } }
+    out.push_u32_be((size + 8).to_u32())
+    out.push_str("mdat")
+    for p in pictures { out.push_bytes(p.data) }
+    if sound { for p in packets { out.push_bytes(p.data) } }
+}
+
+fn place(mut b: std.bytes.Bytes, at: u64, v: u64) { for i in 0..4 { b.set(at + i, ((v >> (24 - i * 8)) & 255).to_u8()) } }
+
+/// Describes the samples of one track. Gives the place for where its data begins, which isn't known yet.
+fn run(mut b: std.bytes.Bytes, id: u64, samples: Vec<Sample>, video: bool) -> u64 {
+    let traf = open(mut b, "traf")
+    let tfhd = open(mut b, "tfhd")
+    numbers(mut b, [131072, id])
+    shut(mut b, tfhd)
+    let tfdt = open(mut b, "tfdt")
+    numbers(mut b, [16777216])
+    b.push_u64_be(samples[0].at.to_u64())
+    shut(mut b, tfdt)
+    let trun = open(mut b, "trun")
+    // How long, how big, and for video what kind and how much later it's shown.
+    numbers(mut b, [if video { 16777216 + 3841 } else { 769 }, samples.len()])
+    let at = b.len()
+    numbers(mut b, [0])
+    for i in 0..samples.len() {
+        let s = samples[i]
+        // To the next one, so that small gaps don't add up.
+        let lasts = if !video && i + 1 < samples.len() { samples[i + 1].at - s.at } else { s.lasts }
+        numbers(mut b, [std.num.max(lasts, 1).to_u64(), s.data.len()])
+        if video { numbers(mut b, [if s.key { 33554432 } else { 16842752 }, std.num.max(s.shown, 0).to_u64()]) }
+    }
+    shut(mut b, trun)
+    shut(mut b, traf)
+    at
+}

@@ -1,0 +1,13 @@
+.blood/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+/relay
+/build/
+/tv.json
+*-data/
+__pycache__/

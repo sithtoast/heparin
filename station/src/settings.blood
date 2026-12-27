@@ -1,0 +1,103 @@
+/// The settings file, and where things are kept.
+namespace station
+
+@derive(std.Json)
+pub struct Settings {
+    /// An address, or a file on this computer. Without one there are no channels yet.
+    playlist: str = "",
+    /// The same for guides. Without any, those that the playlist names.
+    guides: Vec<str> = [],
+    /// Only these groups of the playlist, or all of them.
+    groups: Vec<str> = [],
+    port: u64 = 8090,
+    /// Lets other computers at home in, too.
+    network: bool = true,
+    /// Lets them change the channels as well, not only watch.
+    manage_from_network: bool = false,
+    /// How many channels the provider allows at once, or 0 if there's no limit.
+    streams: u64 = 0,
+    /// How many seconds of stream hide an outage. Players are that far behind live.
+    cushion: u64 = 4,
+    /// Turns the video into H.264 with whole pictures, at `mbit` megabits a second, or 0 to go by its size.
+    convert: bool = false,
+    mbit: u64 = 0,
+    /// How often to read the playlist and the guides again.
+    refresh_hours: u64 = 6,
+}
+
+pub struct Wrong { why: str }
+
+pub fn read_settings(path: str) -> Settings needs { std.sys.Fs } fails { Wrong } {
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => fail Wrong { why: "can't read $path" },
+        std.Malformed { .. } => fail Wrong { why: "$path isn't text" },
+    }
+    let s = try { std.json.decode<Settings>(text)? } catch { bad => fail Wrong { why: "$path: ${bad.format_in(std.bytes.of_str(text))}" } }
+    let why = wrong(s)
+    if why != "" { fail Wrong { why: "$path: $why" } }
+    s
+}
+
+/// What's wrong with the settings, or nothing.
+pub fn wrong(s: Settings) -> str {
+    if s.port == 0 || s.port > 65535 { return "`port` must be from 1 to 65535" }
+    if s.cushion > 60 { return "`cushion` can't be more than 60 seconds" }
+    if s.mbit > 200 { return "`mbit` can't be more than 200" }
+    if s.refresh_hours == 0 || s.refresh_hours > 720 { return "`refresh_hours` must be from 1 to 720" }
+    ""
+}
+
+fn rows(v: Vec<str>) -> str {
+    if v.len() == 0 { return "[]" }
+    let lines: Vec<str> = []
+    for x in v { lines.push("    ${std.json.encode(x)}") }
+    "[\n${std.text.join(lines, ",\n")}\n  ]"
+}
+
+/// The settings as they're written into the file, a line for each.
+pub fn settings_text(s: Settings) -> str {
+    let lines: Vec<str> = [
+        "\"playlist\": ${std.json.encode(s.playlist)}", "\"guides\": ${rows(s.guides)}", "\"groups\": ${rows(s.groups)}",
+        "\"streams\": ${s.streams}", "\"cushion\": ${s.cushion}", "\"convert\": ${s.convert}", "\"mbit\": ${s.mbit}",
+        "\"port\": ${s.port}", "\"network\": ${s.network}", "\"manage_from_network\": ${s.manage_from_network}", "\"refresh_hours\": ${s.refresh_hours}",
+    ]
+    "{\n  ${std.text.join(lines, ",\n  ")}\n}\n"
+}
+
+/// Writes the settings, so that the file is the old one or the new one, never a part. Only this user can read it, as the
+/// addresses often have a password.
+pub fn write_settings(path: str, s: Settings) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    // A link stays a link.
+    let place = std.sys.Fs.resolve(path) ?? path.clone()
+    let new = "$place.${std.sys.Process.pid()}"
+    std.sys.Fs.remove(new) ?? ()
+    let out = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(new), .CreateNew, 384)?
+    let ok = try {
+        std.sys.Fs.write_all(out, std.bytes.of_str(settings_text(s)))?
+        std.sys.Fs.sync(out, .Stable)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    std.sys.Fs.close(move out)?
+    if !ok { std.sys.Fs.remove(new) ?? (); fail std.sys.io(.Other(0), new) }
+    std.sys.Fs.rename(new, place)?
+}
+
+/// The folder for what was read: next to the settings, with their name.
+pub fn folder(path: str) -> str {
+    let name = if path.ends_with(".json") { path[..path.len() - 5].clone() } else { path.clone() }
+    "$name-data"
+}
+
+test "settings" {
+    let s = std.json.decode<Settings>("{\"playlist\": \"http://a/b\", \"streams\": 2}")?
+    assert s.port == 8090 && s.network && s.streams == 2 && s.cushion == 4 && s.guides.len() == 0
+    assert folder("/a/tv.json") == "/a/tv-data"
+}
+
+test "settings come back as they were written" {
+    let s = Settings { playlist: "http://a/b?c=\"d\"\\", guides: ["/x y.xml", "http://é"], port: 81, network: false, streams: 3, convert: true, mbit: 5, manage_from_network: true, refresh_hours: 9, cushion: 0 }
+    let text = settings_text(s)
+    assert std.json.encode(std.json.decode<Settings>(text)?) == std.json.encode(s)
+    assert text.lines().len() == 16
+    assert wrong(s) == "" && wrong(Settings { port: 0 }) != "" && wrong(Settings { port: 70000 }) != "" && wrong(Settings { refresh_hours: 0 }) != "" && wrong(Settings { cushion: 61 }) != ""
+}
