@@ -1,0 +1,18 @@
+# Only on this computer: the settings and what belongs to them have the provider's address and password.
+tv.json
+*-data/
+
+# Made by building.
+.blood/
+/*/build/
+/relay/relay-bin
+__pycache__/
+xcuserdata/
+DerivedData/
+.DS_Store
+
+# A repository of its own.
+/angiogram/
+
+# The old name.
+/station

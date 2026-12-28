@@ -140,6 +140,16 @@ fn cut(raw: i32, len: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
     if !ok { fail std.sys.io(.Other(0), "recording") }
 }
 
+/// Cuts off what a recorder still wrote but had no time to note down when it was stopped, which is a second at most.
+pub fn trim(file: str, bytes: u64) needs { std.sys.Fs } {
+    try {
+        if !(std.sys.Fs.exists(file)?) || std.sys.Fs.stat(file)?.len <= bytes { return }
+        let raw = { let fd = std.sys.Fs.open(file, .ReadWriteCreate)?; std.os.into_raw(move fd) }
+        defer { std.sys.Fs.close(std.os.from_raw(raw)) ?? () }
+        cut(raw, bytes)?
+    } catch { std.sys.IoError { .. } => {} }
+}
+
 /// Opens the file and the index, and goes on where they end.
 fn open(move given: Job, now: u64) -> Tape needs { std.sys.Fs } fails { std.sys.IoError } {
     let job = move given
@@ -341,4 +351,15 @@ test "free space" {
     assert free_in("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk3s5 971350180 900000000 26214400 98% /System/Volumes/Data\n") == .Some(25600)
     assert free_in("Filesystem 1024-blocks Used Available Capacity Mounted on\n//me@nas/My Films 100 90 2048 90% /Volumes/My Films\n") == .Some(2)
     assert free_in("") == .None && parent("/a/b c/d.ts") == "/a/b c" && parent("/a") == "/"
+}
+
+test "a second without a note is cut off" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/a.ts", std.bytes.of_str("0123456789"))?
+        trim("/a.ts", 12)
+        assert std.sys.Fs.read_text("/a.ts")? == "0123456789"
+        trim("/a.ts", 7)
+        trim("/none.ts", 7)
+        assert std.sys.Fs.read_text("/a.ts")? == "0123456" && !(std.sys.Fs.exists("/none.ts")?)
+    }
 }

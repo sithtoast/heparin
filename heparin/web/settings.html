@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Settings – Heparin</title>
 <link rel="stylesheet" href="/style.css">
+<link rel="manifest" href="/app.webmanifest">
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<meta name="apple-mobile-web-app-title" content="Heparin">
 </head>
 <body class="manage">
 <header class="top">
@@ -34,6 +38,9 @@
       <label for="cushion">Delay in seconds</label>
       <input id="cushion" type="number" min="0" max="60" step="1" required aria-describedby="cushionhelp">
       <p id="cushionhelp">Hides dropouts of up to about this long. You're that much further behind live, and channels take that long to start. Channels that come unevenly get more by themselves, up to 20 seconds.</p>
+      <label for="rewind">Minutes to go back in live TV</label>
+      <input id="rewind" type="number" min="0" max="720" step="1" required aria-describedby="rewindhelp">
+      <p id="rewindhelp">So much is kept of a channel while someone watches it on the Watch page, a phone or a TV, and it's deleted afterwards. An hour of HD takes around 3 GB of this computer's disk, and it's less when the disk is nearly full. 0 turns it off.</p>
       <label class="check"><input type="checkbox" id="convert" aria-describedby="converthelp"> Convert video for players</label>
       <p id="converthelp">For players that show stripes or can't play some channels. This doesn't matter for the Watch page, which converts what it needs.</p>
       <label for="mbit">Megabits a second when converting</label>
@@ -47,7 +54,7 @@
       <p id="recordingshelp">Leave it empty for the usual one. Another disk works too, for example <code>/Volumes/My disk/TV</code>. Recordings that are there already stay where they are.</p>
       <label for="keep_free">Gigabytes to keep free</label>
       <input id="keep_free" type="number" min="0" max="100000" step="1" required aria-describedby="keepfreehelp">
-      <p id="keepfreehelp">Recording stops when there's less room than this. An hour of HD takes around 3 GB.</p>
+      <p id="keepfreehelp">Recording stops when there's less room than this, and less is kept to go back in live TV. An hour of HD takes around 3 GB.</p>
       <label for="before">Minutes more before a show</label>
       <input id="before" type="number" min="0" max="60" step="1" required>
       <label for="after">Minutes more after it</label>
@@ -60,6 +67,7 @@
       <h2>Other devices at home</h2>
       <label class="check"><input type="checkbox" id="network" aria-describedby="networkhelp"> Let them watch</label>
       <p id="networkhelp">There's no password: everyone on your network can watch.</p>
+      <p id="where" hidden></p>
       <label class="check"><input type="checkbox" id="manage"> Let them change channels and recordings</label>
       <p>That covers the Channels and Recordings pages. Settings stay on this computer.</p>
     </section>
@@ -76,7 +84,7 @@
       <p id="porthelp">The number at the end of this program's address. When you change it, players need the new address.</p>
       </div>
     </details>
-    <p class="file">Kept in <code id="file"></code></p>
+    <p class="file">Kept in <code id="file"></code><br>Heparin <span id="version"></span></p>
     <div class="save">
       <p id="says" role="status"></p>
       <button type="button" id="undo" disabled>Undo</button>

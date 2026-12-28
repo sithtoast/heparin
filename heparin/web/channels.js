@@ -188,6 +188,7 @@ $("gnone").addEventListener("click", () => { guide = ""; drawGuide(); });
 $("esave").addEventListener("click", save);
 $("form").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); if (e.target.type !== "search") save(); } });
 $("playlist").textContent = `${location.origin}/playlist.m3u`;
+$("hls").textContent = `${location.origin}/hls.m3u`;
 $("guide").textContent = `${location.origin}/guide.xml`;
 for (const b of document.querySelectorAll("[data-copy]")) b.addEventListener("click", async () => {
   const from = $(b.dataset.copy);

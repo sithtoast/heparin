@@ -39,6 +39,9 @@ def start(url, trusted=True):
     if trusted: env["CURL_CA_BUNDLE"] = cert
     p = subprocess.Popen([RELAY, str(port), url], stderr=subprocess.PIPE, text=True, env=env); procs.append(p); log = []
     threading.Thread(target=lambda: [log.append(l.strip()) for l in p.stderr], daemon=True).start()
+    for _ in range(100):
+        if log: break
+        time.sleep(0.1)
     return port, p, log
 
 def record(port, secs, name):

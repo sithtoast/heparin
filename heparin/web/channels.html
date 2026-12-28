@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Channels – Heparin</title>
 <link rel="stylesheet" href="/style.css">
+<link rel="manifest" href="/app.webmanifest">
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<meta name="apple-mobile-web-app-title" content="Heparin">
 </head>
 <body class="manage">
 <header class="top">
@@ -24,6 +28,7 @@
     <ul class="notes" id="notes" hidden></ul>
     <dl class="addresses">
       <div><dt>Playlist for players</dt><dd><code id="playlist"></code><button data-copy="playlist">Copy</button></dd></div>
+      <div><dt>Playlist that can pause and go back (HLS)</dt><dd><code id="hls"></code><button data-copy="hls">Copy</button></dd></div>
       <div><dt>Guide for players</dt><dd><code id="guide"></code><button data-copy="guide">Copy</button></dd></div>
     </dl>
     <details class="groups" id="groups">

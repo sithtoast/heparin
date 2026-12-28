@@ -1,5 +1,5 @@
 "use strict";
-const numbers = { streams: "streams", cushion: "cushion", mbit: "mbit", refresh_hours: "hours", port: "port", keep_free: "keep_free", before: "before", after: "after" };
+const numbers = { streams: "streams", cushion: "cushion", rewind: "rewind", mbit: "mbit", refresh_hours: "hours", port: "port", keep_free: "keep_free", before: "before", after: "after" };
 const checks = { convert: "convert", network: "network", manage_from_network: "manage", stay_awake: "stay_awake" };
 const lists = { guides: "guides", groups: "groups" };
 let kept = null, mark = "";
@@ -41,9 +41,11 @@ async function load() {
     got = await r.json();
   } catch (e) { $("form").hidden = false; say(`The settings can't be loaded: ${e.message}`, true); setTimeout(load, 5000); return; }
   $("form").hidden = false;
-  mark = got.mark; $("file").textContent = got.file;
+  mark = got.mark; $("file").textContent = got.file; $("version").textContent = got.version;
   $("notes").hidden = !got.wrong;
   if (got.wrong) $("notes").replaceChildren(make("li", { text: `The file has a mistake: ${got.wrong}. These are the settings from before; saving puts them in its place.` }));
+  $("where").hidden = !(got.addresses || []).length;
+  $("where").replaceChildren(document.createTextNode("In a browser on a phone, tablet or TV, open "), ...(got.addresses || []).flatMap((a, i) => [i ? document.createTextNode(" or ") : null, make("code", { text: a })]).filter(Boolean), document.createTextNode(". Other players take the playlist from the Channels page."));
   kept = got.settings; fill(kept); say("");
   if (!kept.playlist) { $("result").textContent = "Put in your playlist to get your channels."; $("playlist").focus(); } else follow();
 }
@@ -83,7 +85,7 @@ async function save() {
     return;
   }
   await load();
-  const later = ["cushion", "convert", "mbit"].some(k => s[k] !== was[k]);
+  const later = ["cushion", "rewind", "convert", "mbit"].some(k => s[k] !== was[k]);
   say(later ? "Saved. A channel that's playing now changes when it's next started." : "Saved.");
 }
 

@@ -1,0 +1,207 @@
+/// The server's part in going back in live TV: it starts and stops the programs that keep the last hour of a channel
+/// (`heparin.keep`), and hands out what they wrote. Phones and TVs watch that as HLS, and the Watch page once it's behind.
+namespace heparin.front
+
+/// A page that's paused or behind says so every few seconds. In the background it may only do that once a minute.
+const HOLD: u64 = 100000
+/// Players that know HLS ask for the list every few seconds. Without a word for so long, one counts as gone if its stream is
+/// needed, or in any case.
+const ASLEEP: u64 = 10000
+const AWAY: u64 = 150000
+/// How long someone who wants a channel as HLS waits for it to begin.
+const BEGINNING: u64 = 45000
+const ROOM: u64 = 14000
+
+/// A program that keeps the last hour of a channel.
+pub struct Keeper {
+    id: str,
+    child: std.sys.IoChild,
+    line: std.bytes.Bytes,
+    /// Its folder in `live.noindex`.
+    place: str,
+    began: u64,
+    /// When it was last of use.
+    watched: u64,
+    said: heparin.keep.Said,
+    /// Until when each page that's behind keeps it going.
+    holds: Map<str, u64>,
+    /// When a player last asked for the list, and which one that was when.
+    asked: u64 = 0,
+    players: Map<str, u64>,
+}
+
+fn take_keeper(mut v: Vec<Keeper>, i: u64) -> Option<Keeper> { try { .Some(v.swap_remove(i)?) } catch { std.NotFound {} => .None } }
+
+fn close_keeper(move k: Keeper) needs { std.sys.Process } { let Keeper { child, .. } = move k; std.sys.IoChild.abort(move child) }
+
+fn Front.live_folder(f: Front) -> str { "${f.folder}/live.noindex" }
+
+/// Clears away what an earlier run left, and keeps backups from taking up what's gone in an hour anyway.
+fn Front.open_live(mut f: Front) needs { std.sys.Fs, std.sys.Process } {
+    let place = f.live_folder()
+    if std.sys.Fs.exists(place) ?? false {
+        let old = "${f.folder}/old.noindex"
+        // One of these is there already if the program ended while it cleared away.
+        if std.sys.Fs.exists(old) ?? false { std.sys.Fs.rename(old, "$place/old") ?? () }
+        std.sys.Fs.rename(place, old) ?? ()
+        f.clear_away(old)
+    }
+    std.sys.Fs.create_dir_mode(place, 448) ?? ()
+    if start("/usr/bin/tmutil", ["addexclusion", place], "") is .Some(c) { f.shelf.chores.push(move c) }
+}
+
+/// A program of its own deletes the folder, as there may be a thousand files in it.
+fn Front.clear_away(mut f: Front, place: str) needs { std.sys.Process } {
+    if start(f.program, ["_clear"], place) is .Some(c) { f.shelf.chores.push(move c) }
+}
+
+fn Front.keeper_of(f: Front, id: str) -> Option<u64> {
+    for i in 0..f.keepers.len() { if f.keepers[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// Starts keeping a channel, if that isn't done yet.
+fn Front.keep(mut f: Front, id: str) needs { std.sys.Process } {
+    if f.keeper_of(id).is_some() { return }
+    f.keepings += 1
+    let place = "$id-${f.keepings}"
+    // Phones and TVs need a little of it in any case.
+    let job = heparin.keep.Job { port: f.settings.port, channel: id.clone(), folder: "${f.live_folder()}/$place", minutes: std.num.max(f.settings.rewind, 2), keep_free_mb: f.settings.keep_free * 1024, cushion_ms: f.settings.cushion * 1000 }
+    let .Some(child) = start(f.program, ["_keep"], std.json.encode(job)) else { return }
+    f.keepers.push(Keeper { id: id.clone(), child: move child, line: std.bytes.Bytes.new(), place, began: f.now, watched: f.now, said: heparin.keep.Said {}, holds: Map.new<str, u64>(), players: Map.new<str, u64>() })
+}
+
+fn Front.stop_keeper(mut f: Front, i: u64) needs { std.sys.Process } {
+    let place = "${f.live_folder()}/${f.keepers[i].place}"
+    if take_keeper(mut f.keepers, i) is .Some(k) { close_keeper(move k) }
+    f.clear_away(place)
+}
+
+/// How much what's kept of a channel is needed: 2 if someone watches it or is paused, 1 if a player may only be asleep, or 0.
+fn Front.need_of(f: Front, id: str) -> u64 {
+    let .Some(i) = f.keeper_of(id) else { return 0 }
+    if f.viewers(id, true) > 0 { return 2 }
+    let held = false
+    let now = f.now
+    f.keepers[i].holds.for_each() { _, until => if until > now { held = true } }
+    let asked = f.keepers[i].asked
+    if held || (asked > 0 && now < asked + ASLEEP * MS) { 2 } else if asked > 0 && now < asked + AWAY * MS { 1 } else { 0 }
+}
+
+/// Hears what these programs say, and ends those that nobody needs any more.
+fn Front.tend_keepers(mut f: Front) needs { std.sys.Process, std.sys.Stdio } {
+    let i: u64 = 0
+    while i < f.keepers.len() {
+        let ended = hear(mut f.keepers[i].child, mut f.keepers[i].line)
+        let id = f.keepers[i].id.clone()
+        let name = if f.places.lookup(id) is .Some(k) { f.rows[k].now.name.clone() } else { "" }
+        let more = true
+        while more {
+            if next_line(mut f.keepers[i].line) is .Some(line) {
+                if line.starts_with("log ") && line.len() > 6 { f.log.add(line.byte(4) == 33, name, line[6..].clone()) }
+                else if line.starts_with("{") { f.keepers[i].said = try { std.json.decode<heparin.keep.Said>(line)? } catch { _ => heparin.keep.Said {} } }
+            } else { more = false }
+        }
+        for who in f.keepers[i].players.keys_view().to_vec() {
+            if f.now > (f.keepers[i].players.lookup(who) ?? 0) + AWAY * MS / 4 {
+                f.keepers[i].players.remove(who)
+                f.log.add(false, name, "$who stops watching")
+            }
+        }
+        for who in f.keepers[i].holds.keys_view().to_vec() { if f.now > (f.keepers[i].holds.lookup(who) ?? 0) { f.keepers[i].holds.remove(who) } }
+        let need = f.need_of(id)
+        if need > 0 { f.keepers[i].watched = f.now }
+        if ended || f.now >= f.keepers[i].watched + LINGER * MS {
+            let again = ended && need > 0 && f.now > f.keepers[i].began + 10000 * MS
+            if ended { f.log.add(true, name, "the program that keeps the last hour ended by itself${if again { ", and is started again" } else { "" }}") }
+            f.stop_keeper(i)
+            if again { f.keep(id) }
+        } else { i += 1 }
+    }
+}
+
+/// Whether a name can be one of the files that are kept, so that nothing else is ever given out.
+fn is_kept(name: str) -> bool {
+    if name == "index.m3u8" { return true }
+    if !name.ends_with(".m4s") && !name.ends_with(".mp4") || name.len() < 5 { return false }
+    for b in std.bytes.of_str(name[..name.len() - 4]) { if b < 48 || b > 57 { return false } }
+    true
+}
+
+/// A mark that a page gave itself: letters and digits.
+fn is_mark(s: str) -> bool {
+    if s == "" || s.len() > 40 { return false }
+    for b in std.bytes.of_str(s) { if !((b >= 48 && b <= 57) || (b >= 97 && b <= 122)) { return false } }
+    true
+}
+
+/// `/live/ID/NAME`: the list for players, the one for the Watch page (`kept.json`), a piece, or `leave` from a page that's gone.
+fn Front.give_live(mut f: Front, mut c: Client, path: str, query: str, head_only: bool, now: u64) needs { std.sys.Fs } {
+    let rest = path[6..].clone()
+    let words = rest.split("/")
+    if words.len() != 2 || !f.places.contains(words[0]) { answer(mut c, "404 Not Found", "text/plain", "there's no such channel\n", head_only); return }
+    let id = words[0].clone()
+    let name = words[1].clone()
+    let keeper = f.keeper_of(id)
+    if name == "leave" {
+        if keeper is .Some(i) {
+            f.keepers[i].holds.remove(query)
+            // An app that says goodbye was the one player there was, so nobody has to be waited for.
+            if f.keepers[i].holds.len() == 0 && f.keepers[i].players.len() <= 1 { f.keepers[i].asked = 0 }
+        }
+        answer(mut c, "200 OK", "text/plain", "", head_only)
+        return
+    }
+    if name == "kept.json" {
+        let given = false
+        if keeper is .Some(i) {
+            if is_mark(query) && (f.keepers[i].holds.len() < 100 || f.keepers[i].holds.contains(query)) { f.keepers[i].holds.insert(query.clone(), now + HOLD * MS) }
+            given = f.give_file(mut c, "live.noindex/${f.keepers[i].place}/kept.json", "application/json", head_only)
+        }
+        if !given { answer(mut c, "200 OK", "application/json", "{\"parts\":[],\"pieces\":[]}\n", head_only) }
+        return
+    }
+    if !is_kept(name) { answer(mut c, "404 Not Found", "text/plain", "there's nothing here\n", head_only); return }
+    if name != "index.m3u8" {
+        let given = if keeper is .Some(i) { f.keepers[i].asked = if f.keepers[i].asked > 0 { now } else { 0 }; f.give_file(mut c, "live.noindex/${f.keepers[i].place}/$name", "video/mp4", head_only) } else { false }
+        if !given { answer(mut c, "404 Not Found", "text/plain", "that isn't kept any more\n", head_only) }
+        return
+    }
+    c.channel = id
+    c.web = true
+    c.live = true
+    c.head_only = head_only
+    c.stage = .Waiting
+    c.since = now
+}
+
+/// Gives the list to a player once there's one. Returns whether that's done.
+fn Front.live_ready(mut f: Front, mut c: Client) -> bool needs { std.sys.Fs, std.sys.Process } {
+    f.keep(c.channel)
+    let .Some(i) = f.keeper_of(c.channel) else { return false }
+    if !f.give_file(mut c, "live.noindex/${f.keepers[i].place}/index.m3u8", "application/vnd.apple.mpegurl", c.head_only) { return false }
+    f.keepers[i].asked = f.now
+    let who = "a player on ${where(c)} (${c.agent})"
+    if f.keepers[i].players.len() < 100 {
+        if !f.keepers[i].players.contains(who) { f.log.add(false, if f.places.lookup(c.channel) is .Some(k) { f.rows[k].now.name.clone() } else { "" }, "$who starts watching") }
+        f.keepers[i].players.insert(who, f.now)
+    }
+    // It's been served, and isn't a viewer by itself.
+    c.channel = ""
+    true
+}
+
+/// Lets apps at home find this program by themselves, for as long as it runs.
+fn Front.ring_bell(mut f: Front) needs { std.sys.Process } {
+    let old = std.mem.replace(mut f.bell, Vec.new_linear<std.sys.IoChild>())
+    Vec.drain_with(move old) { move c => std.sys.IoChild.abort(move c) }
+    if !f.settings.network { return }
+    let script = "/usr/bin/dns-sd -R Heparin _heparin._tcp local $$1 >/dev/null 2>&1 & p=$$!; while kill -0 $$2 2>/dev/null; do sleep 3; done; kill $$p"
+    if start("/bin/sh", ["-c", script, "sh", "${f.settings.port}", "${std.sys.Process.pid()}"], "") is .Some(c) { f.bell.push(move c) }
+}
+
+test "names of what's kept" {
+    assert is_kept("index.m3u8") && is_kept("1766800000.m4s") && is_kept("17.mp4")
+    for bad in ["", ".m4s", "../1.m4s", "a.mp4", "kept.json", "1.m4s.new"] { assert !is_kept(bad) }
+    assert is_mark("k3x9") && !is_mark("") && !is_mark("a b") && !is_mark("a/b")
+}

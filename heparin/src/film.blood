@@ -20,6 +20,8 @@ pub struct Job {
     raw: bool = false,
     size: u64 = 0,
     head: str = "",
+    /// With it goes what a player needs to begin there, as a piece of HLS.
+    piece: bool = false,
 }
 
 /// The tables as they are at `at`, as a stream that begins there needs them first.
@@ -65,7 +67,11 @@ pub fn run(job: Job) needs { angiogram.Mac, relay.sound.Mac, std.sys.Net, std.sy
     let asked = std.bytes.Bytes.new()
     while relay.head_end(asked).is_none() { if std.sys.Net.recv_upto(to, mut asked, 65536)? == 0 { return } }
     if job.raw {
-        std.sys.Net.send(to, job.head)?
+        if job.piece {
+            let first = tables(file, job.at)
+            std.sys.Net.send(to, "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nContent-Length: ${job.size + first.len()}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")?
+            std.sys.Net.send(to, first)?
+        } else { std.sys.Net.send(to, job.head)? }
         let some = std.bytes.Bytes.new()
         let done: u64 = 0
         while done < job.size {

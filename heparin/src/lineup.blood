@@ -90,7 +90,8 @@ fn put(mut out: std.bytes.Bytes, key: str, value: str) {
 
 /// The playlist for players. `base` is where they reach this program. The provider's addresses aren't in it, as they
 /// often have a password.
-pub fn playlist(l: Lineup, base: str) -> str {
+/// With `hls`, for players that can go back in live TV then.
+pub fn playlist(l: Lineup, base: str, hls: bool = false) -> str {
     let out = std.bytes.Bytes.new()
     out.push_str("#EXTM3U url-tvg=\"$base/guide.xml\" x-tvg-url=\"$base/guide.xml\"\n")
     for c in l.channels {
@@ -99,7 +100,7 @@ pub fn playlist(l: Lineup, base: str) -> str {
         put(mut out, "tvg-name", c.name)
         put(mut out, "tvg-logo", c.logo)
         put(mut out, "group-title", c.group)
-        out.push_str(",${c.name.replace("\n", " ").replace("\r", " ")}\n$base/channel/${c.id}.ts\n")
+        out.push_str(",${c.name.replace("\n", " ").replace("\r", " ")}\n$base/${if hls { "live/${c.id}/index.m3u8" } else { "channel/${c.id}.ts" }}\n")
     }
     out.to_str() ?? ""
 }

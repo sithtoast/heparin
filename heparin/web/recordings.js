@@ -237,7 +237,7 @@ class Film {
     $("film").hidden = false; $("filmname").textContent = called(t) + (more(t) ? `: ${more(t)}` : "");
     $("again").hidden = !at; $("film").scrollIntoView({ block: "start" });
     this.tape = t; this.buffer = null; this.kind = ""; this.queue = []; this.wants = at;
-    if (!Source) { v.src = `/recording/${t.id}.ts`; return; }
+    if (!Source) { v.src = v.canPlayType("application/vnd.apple.mpegurl") ? `/recording/${t.id}/index.m3u8` : `/recording/${t.id}.ts`; return; }
     if (window.ManagedMediaSource) v.disableRemotePlayback = true;
     this.say("Starting\u2026");
     const s = this.source = new Source(), address = URL.createObjectURL(s), turn = ++this.turn;

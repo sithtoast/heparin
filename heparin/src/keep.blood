@@ -1,0 +1,406 @@
+/// Keeps the last hour or so of a channel that someone watches, so that it can be paused and gone back in. It runs as a
+/// program of its own (`heparin _keep`) and gets the channel as browsers do. It cuts it into short files, and writes two
+/// lists of them: one for players that know HLS (phones, TVs), and one for the Watch page.
+namespace heparin.keep
+
+const MS: u64 = 1000000
+const SECOND: u64 = 90000
+/// How long a piece is, in ticks of 1/90000 second: it ends at a keyframe after `SHORT`, or before it gets longer than
+/// `LONG`. Players look for news, and stay behind the newest, by multiples of `TARGET` seconds.
+const SHORT: u64 = 135000
+const LONG: u64 = 310000
+const TARGET: u64 = 3
+/// A fragment that's further than this from where the last one ended doesn't belong to it.
+const JUMP: u64 = 27000
+/// Players that were told of a file may still ask for it this long after it's off the list.
+const GRACE: u64 = 60000
+/// So many pieces stay, however full the disk is, as players need them.
+const FEWEST: u64 = 30
+
+/// What it's told, through a pipe.
+@derive(std.Json)
+pub struct Job { port: u64, channel: str, folder: str, minutes: u64, keep_free_mb: u64 = 0, cushion_ms: u64 = 0 }
+
+/// What it says now and then.
+@derive(std.Json)
+pub struct Said { seconds: u64 = 0, bytes: u64 = 0, tight: bool = false }
+
+/// What belongs together: made by the same program, with the same beginning, without holes.
+struct Part {
+    number: u64,
+    /// The program that made it. Its times only mean something together with this.
+    run: str,
+    /// The number of the file with its beginning.
+    start: u64,
+    /// When it was on, in milliseconds since 1970, and the time in the stream then.
+    wall: i64,
+    base: u64,
+}
+
+@derive(Copy)
+struct Piece { number: u64, part: u64, base: u64, lasts: u64, bytes: u64, key: bool }
+
+/// What a fragment says about its video.
+@derive(Copy, Eq)
+struct Shape { base: u64, lasts: u64, key: bool }
+
+struct Keep {
+    job: Job,
+    parts: Vec<Part>,
+    pieces: Vec<Piece>,
+    /// The next piece, as far as it's there.
+    now: std.bytes.Bytes,
+    base: u64 = 0,
+    lasts: u64 = 0,
+    key: bool = false,
+    /// What came and isn't whole yet, and a fragment whose data is still to come.
+    raw: std.bytes.Bytes,
+    shape: Option<Shape> = .None,
+    head: std.bytes.Bytes,
+    /// The numbers go on from the time it started, so that players never see one again.
+    next: u64,
+    /// The beginning in use, and whether the next fragment starts a new part.
+    start: u64 = 0,
+    fresh: bool = true,
+    run: str = "",
+    /// Files that aren't on the list any more, and when.
+    old: Vec<(u64, str)>,
+    bytes: u64 = 0,
+    ticks: u64 = 0,
+    tight: bool = false,
+    failed: bool = false,
+}
+
+fn number(d: [u8], at: u64) -> u64 {
+    if at + 4 > d.len() { return 0 }
+    d[at].to_u64() << 24 | d[at + 1].to_u64() << 16 | d[at + 2].to_u64() << 8 | d[at + 3].to_u64()
+}
+
+fn named(d: [u8], at: u64, name: str) -> bool {
+    if at + 8 > d.len() { return false }
+    for i in 0..4 { if d[at + 4 + i] != name.byte(i) { return false } }
+    true
+}
+
+/// Reads the first track of a `moof`, which is the video.
+fn shape(d: [u8]) -> Option<Shape> {
+    let i: u64 = 8
+    while i + 8 <= d.len() {
+        let size = number(d, i)
+        if size < 8 { return .None }
+        if named(d, i, "traf") {
+            let s = Shape { base: 0, lasts: 0, key: false }
+            let k = i + 8
+            let end = std.num.min(i + size, d.len())
+            while k + 8 <= end {
+                let n = number(d, k)
+                if n < 8 { return .None }
+                if named(d, k, "tfdt") { s.base = number(d, k + 12) << 32 | number(d, k + 16) }
+                if named(d, k, "trun") {
+                    let count = number(d, k + 12)
+                    // Each has four numbers here: how long, how big, what kind, and how much later it's shown.
+                    if k + 20 + count * 16 > end { return .None }
+                    for x in 0..count { s.lasts += number(d, k + 20 + x * 16) }
+                    s.key = count > 0 && number(d, k + 28) == 33554432
+                }
+                k += n
+            }
+            return if s.lasts > 0 { .Some(s) } else { .None }
+        }
+        i += size
+    }
+    .None
+}
+
+fn say_log(bad: bool, what: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("log ${if bad { "!" } else { "-" }} $what\n") ?? () }
+
+fn Keep.put(mut k: Keep, name: str, data: std.bytes.Bytes) -> bool needs { std.sys.Fs } {
+    let ok = try {
+        let file = std.sys.Fs.open("${k.job.folder}/$name", .Truncate)?
+        let good = try { std.sys.Fs.write_all(file, data)?; true } catch { std.sys.IoError { .. } => false }
+        std.sys.Fs.close_quiet(move file)
+        good
+    } catch { std.sys.IoError { .. } => false }
+    if !ok { k.failed = true }
+    ok
+}
+
+/// Puts a list in the place of the last one. Who reads that has it to its end.
+fn Keep.list(mut k: Keep, name: str, text: str) needs { std.sys.Fs } {
+    let b = std.bytes.Bytes.with_capacity(text.len())
+    b.push_str(text)
+    if k.put("$name.new", b) { std.sys.Fs.rename("${k.job.folder}/$name.new", "${k.job.folder}/$name") ?? () }
+}
+
+fn at_day(ms: i64) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: ms * 1000000 }) }
+
+/// Ticks as seconds.
+fn seconds(t: u64) -> str {
+    let n = "${t % SECOND * 100000 / SECOND}"
+    while n.len() < 5 { n = "0$n" }
+    "${t / SECOND}.$n"
+}
+
+fn Keep.part(k: Keep, number: u64) -> Part {
+    for p in k.parts { if p.number == number { return p.clone() } }
+    k.parts[0].clone()
+}
+
+/// The list for players that know HLS.
+fn Keep.playlist(k: Keep) -> str {
+    let out = std.bytes.Bytes.with_capacity(k.pieces.len() * 40 + 400)
+    out.push_str("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:$TARGET\n#EXT-X-MEDIA-SEQUENCE:${k.pieces[0].number}\n#EXT-X-DISCONTINUITY-SEQUENCE:${k.pieces[0].part}\n")
+    let part: u64 = 0
+    for i in 0..k.pieces.len() {
+        let s = k.pieces[i]
+        if s.part != part {
+            let p = k.part(s.part)
+            if i > 0 { out.push_str("#EXT-X-DISCONTINUITY\n") }
+            out.push_str("#EXT-X-MAP:URI=\"${p.start}.mp4\"\n#EXT-X-PROGRAM-DATE-TIME:${at_day(p.wall + ((s.base - p.base) / 90).to_i64())}\n")
+            part = s.part
+        }
+        out.push_str("#EXTINF:${seconds(s.lasts)},\n${s.number}.m4s\n")
+    }
+    out.to_str() ?? ""
+}
+
+/// The list for the Watch page.
+fn Keep.table(k: Keep) -> str {
+    let out = std.bytes.Bytes.with_capacity(k.pieces.len() * 40 + 400)
+    out.push_str("{\"parts\":[")
+    let first = true
+    for p in k.parts {
+        out.push_str("${if first { "" } else { "," }}{\"number\":${p.number},\"run\":\"${p.run}\",\"start\":${p.start},\"wall\":${p.wall},\"base\":${p.base}}")
+        first = false
+    }
+    out.push_str("],\"pieces\":[")
+    for i in 0..k.pieces.len() {
+        let s = k.pieces[i]
+        out.push_str("${if i == 0 { "" } else { "," }}[${s.number},${s.part},${s.base},${s.lasts},${if s.key { "1" } else { "0" }}]")
+    }
+    out.push_str("]}\n")
+    out.to_str() ?? ""
+}
+
+/// The piece is complete: writes it, and lets go of what's too old.
+fn Keep.cut(mut k: Keep, now: u64) needs { std.sys.Fs } {
+    if k.lasts == 0 || k.parts.len() == 0 { k.now.clear(); return }
+    let s = Piece { number: k.next, part: k.parts[k.parts.len() - 1].number, base: k.base, lasts: k.lasts, bytes: k.now.len(), key: k.key }
+    k.next += 1
+    let data = std.mem.take(mut k.now)
+    k.lasts = 0
+    if !k.put("${s.number}.m4s", data) { k.fresh = true; return }
+    k.pieces.push(s)
+    k.bytes += s.bytes
+    k.ticks += s.lasts
+    let gone: u64 = 0
+    let most = k.job.minutes * 60 * SECOND
+    while k.pieces.len() - gone > FEWEST && (k.ticks > most || (k.tight && gone < 4)) {
+        let p = k.pieces[gone]
+        k.old.push((now, "${p.number}.m4s"))
+        k.bytes -= p.bytes
+        k.ticks -= p.lasts
+        gone += 1
+    }
+    if gone > 0 {
+        k.pieces = k.pieces[gone..].to_vec()
+        let first = k.pieces[0].part
+        let starts = Set.new<u64>()
+        for p in k.parts { if p.number >= first { let _ = starts.insert(p.start) } }
+        for p in k.parts.clone() { if p.number < first && !starts.contains(p.start) { let _ = starts.insert(p.start); k.old.push((now, "${p.start}.mp4")) } }
+        k.parts.retain { p => p.number >= first }
+    }
+    let i: u64 = 0
+    while i < k.old.len() && now > k.old[i].0 + GRACE * MS { std.sys.Fs.remove("${k.job.folder}/${k.old[i].1}") ?? (); i += 1 }
+    if i > 0 { k.old = k.old[i..].to_vec() }
+    let text = k.playlist()
+    k.list("index.m3u8", text)
+    let table = k.table()
+    k.list("kept.json", table)
+}
+
+/// Takes a whole fragment, whose shape is known.
+fn Keep.fragment(mut k: Keep, s: Shape, data: [u8], now: u64, wall: i64) needs { std.sys.Fs } {
+    let end = k.base + k.lasts
+    let last: Option<u64> = if k.lasts > 0 { .Some(end) } else if k.pieces.len() > 0 && !k.fresh { .Some(k.pieces[k.pieces.len() - 1].base + k.pieces[k.pieces.len() - 1].lasts) } else { .None }
+    if last is .Some(e) { if s.base > e + JUMP || s.base + JUMP < e { k.cut(now); k.fresh = true } }
+    if k.lasts > 0 && ((s.key && k.lasts >= SHORT) || k.lasts + s.lasts > LONG) { k.cut(now) }
+    if k.fresh {
+        // Nothing can be shown before the first keyframe.
+        if !s.key { return }
+        // The same program goes on, and sends again what's there already.
+        if k.pieces.len() > 0 && k.parts[k.parts.len() - 1].run == k.run {
+            let p = k.pieces[k.pieces.len() - 1]
+            if s.base < p.base + p.lasts && s.base + 60 * SECOND > p.base { return }
+        }
+        let number = if k.parts.len() == 0 { k.next } else { k.parts[k.parts.len() - 1].number + 1 }
+        // Time never goes back, even if the clock was set.
+        let from = wall
+        if k.pieces.len() > 0 {
+            let p = k.pieces[k.pieces.len() - 1]
+            let q = k.parts[k.parts.len() - 1]
+            from = std.num.max(from, q.wall + ((p.base + p.lasts - q.base) / 90).to_i64())
+        }
+        k.parts.push(Part { number, run: k.run.clone(), start: k.start, wall: from, base: s.base })
+        k.fresh = false
+    }
+    if k.lasts == 0 { k.base = s.base; k.key = s.key }
+    // Up to where the next one starts, whatever the single pictures say.
+    k.lasts = s.base + s.lasts - k.base
+    k.now.push_bytes(data)
+}
+
+/// Takes what came: MP4, of which only whole boxes are any use.
+fn Keep.take(mut k: Keep, data: std.bytes.Bytes, now: u64, wall: i64) needs { std.sys.Fs } {
+    k.raw.push_bytes(data)
+    let raw = std.mem.take(mut k.raw)
+    let at: u64 = 0
+    let from: u64 = 0
+    let d: [u8] = raw.view_range(0, raw.len())
+    while from + 8 <= d.len() {
+        let size = number(d, from)
+        if size < 8 || from + size > d.len() { break }
+        if named(d, from, "ftyp") {
+            k.head.clear()
+            k.head.push_bytes(d[from..from + size])
+            at = from + size
+        } else if named(d, from, "moov") {
+            k.cut(now)
+            k.head.push_bytes(d[from..from + size])
+            k.start = k.next
+            k.next += 1
+            let head = std.mem.take(mut k.head)
+            k.put("${k.start}.mp4", head)
+            k.fresh = true
+            at = from + size
+        } else if named(d, from, "moof") {
+            k.shape = shape(d[from..from + size])
+            at = from
+        } else if named(d, from, "mdat") {
+            // Newer sound and pictures wait in the program that makes this, so what's here is as old as its cushion.
+            if k.shape is .Some(s) { k.fragment(s, d[at..from + size], now, wall) }
+            k.shape = .None
+            at = from + size
+        }
+        from += size
+    }
+    // A fragment stays until its data is there. That's told again then.
+    k.raw.push_bytes(d[at..])
+}
+
+/// Forgets what's half there: the connection ended.
+fn Keep.broke(mut k: Keep, now: u64) needs { std.sys.Fs } {
+    k.cut(now)
+    k.raw.clear()
+    k.head.clear()
+    k.shape = .None
+    k.fresh = true
+}
+
+fn wall_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1000000 }
+
+/// Keeps the channel until it's stopped, or until nobody hears it any more.
+pub fn run(move job: Job) needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(job.folder)?
+    let address = std.sys.SocketAddr.localhost(job.port.to_u16())
+    let cushion = job.cushion_ms.to_i64()
+    let k = Keep {
+        job: move job, parts: [], pieces: [], now: std.bytes.Bytes.new(), raw: std.bytes.Bytes.new(), head: std.bytes.Bytes.new(), old: [],
+        next: std.num.max(wall_ms() / 1000, 1).to_u64(),
+    }
+    let poll = std.sys.Poll.open()?
+    let ready: Vec<std.sys.PollEvent> = Vec.with_capacity(std.sys.POLL_BATCH)
+    let buffer = std.bytes.Bytes.new()
+    let head = std.bytes.Bytes.new()
+    let fd: i32 = -1
+    let streaming = false
+    let due: u64 = 0
+    let spoke = std.sys.Clock.now()
+    let checked = spoke
+    let open = true
+    while open {
+        let now = std.sys.Clock.now()
+        if fd < 0 && now >= due {
+            due = now + 1000 * MS
+            head.clear()
+            streaming = false
+            let made: Option<i32> = try {
+                let c = std.sys.Net.connect(address, .None)?
+                let ok = try {
+                    std.sys.Net.send(c, "GET /watch/${k.job.channel}.mp4?keep HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")?
+                    std.sys.Net.set_nonblocking(c, true)?
+                    true
+                } catch { std.sys.IoError { .. } => false }
+                if ok { .Some(std.os.into_raw(move c)) } else { std.sys.Net.close_quiet(move c); .None }
+            } catch { std.sys.IoError { .. } => .None }
+            if made is .Some(n) { fd = n; relay.watch(mut poll, fd, 1, .Readable) }
+        }
+        std.sys.Poll.wait(mut poll, mut ready, .Some(200 * MS))?
+        let more = fd >= 0 && ready.len() > 0
+        let turns: u64 = 0
+        while more {
+            buffer.clear()
+            turns += 1
+            match relay.read_some(fd, mut buffer) {
+                .Moved(_) => {
+                    if !streaming {
+                        head.push_bytes(buffer)
+                        buffer.clear()
+                        if relay.head_end(head) is .Some(end) {
+                            let text = head.to_str_range(0, end) ?? ""
+                            if text.starts_with("HTTP/1.1 200 ") {
+                                streaming = true
+                                k.run = (relay.header(text, "x-run") ?? "").trim()
+                                buffer.push_bytes(head.view_range(end, head.len()))
+                            }
+                        }
+                    }
+                    if streaming { k.take(buffer, now, wall_ms() - cushion) }
+                    more = turns < 64
+                },
+                .Blocked => { more = false },
+                .Ended => {
+                    more = false
+                    relay.close_fd(mut poll, fd)
+                    fd = -1
+                    due = now + 1000 * MS
+                    if streaming { k.broke(now); say_log(true, "keeping the last hour lost the channel, and asks for it again") }
+                },
+            }
+        }
+        now = std.sys.Clock.now()
+        if k.failed {
+            say_log(true, "what's kept to go back in can't be written to its folder")
+            fail std.sys.io(.Other(0), k.job.folder)
+        }
+        if k.job.keep_free_mb > 0 && now >= checked + 20000 * MS {
+            checked = now
+            let tight = (free_mb_of(k.job.folder) ?? k.job.keep_free_mb) < k.job.keep_free_mb
+            if tight != k.tight { say_log(tight, if tight { "less than ${k.job.keep_free_mb / 1024} GB are free on the disk, so less is kept to go back in" } else { "there's room again to keep as much as wanted to go back in" }) }
+            k.tight = tight
+        }
+        if now >= spoke + 1000 * MS {
+            spoke = now
+            // This ends the program once nobody reads it, so that nothing goes on by itself.
+            std.sys.Stdio.write_out("${std.json.encode(Said { seconds: k.ticks / SECOND, bytes: k.bytes, tight: k.tight })}\n")?
+        }
+        continue
+    }
+}
+
+fn free_mb_of(path: str) -> Option<u64> needs { std.sys.Process, std.sys.Fs } { heparin.record.free_mb(path) }
+
+test "what a fragment says" {
+    let b = std.bytes.Bytes.new()
+    // `moof` with `mfhd`, and a `traf` of two pictures from 5000000000 on.
+    b.push_u32_be(120); b.push_str("moof")
+    b.push_u32_be(16); b.push_str("mfhd"); b.push_u32_be(0); b.push_u32_be(1)
+    b.push_u32_be(96); b.push_str("traf")
+    b.push_u32_be(16); b.push_str("tfhd"); b.push_u32_be(131072); b.push_u32_be(1)
+    b.push_u32_be(20); b.push_str("tfdt"); b.push_u32_be(16777216); b.push_u64_be(5000000000)
+    b.push_u32_be(52); b.push_str("trun"); b.push_u32_be(16781057); b.push_u32_be(2); b.push_u32_be(0)
+    for flags in [33554432u32, 16842752u32] { b.push_u32_be(1500); b.push_u32_be(77); b.push_u32_be(flags); b.push_u32_be(0) }
+    assert shape(b.view_range(0, b.len())) == .Some(Shape { base: 5000000000, lasts: 3000, key: true })
+    assert shape(b.view_range(0, 60)) == .None
+    assert seconds(180180) == "2.00200" && seconds(3003) == "0.03336"
+}

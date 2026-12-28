@@ -20,7 +20,7 @@ try:
     mute[0].settimeout(1); check("those who say nothing are sent away", mute[0].recv(1) == b"")
     end = time.time() + 25
     while s.children() and time.time() < end: time.sleep(0.5)
-    check("channels stop when nobody watches", not s.children() and sum(tv.open.values()) == 0)
+    check("channels stop when nobody watches", not s.children() and sum(tv.open.values()) == 0, [l[:150] for _, l in s.children()] or tv.open)
     v = Viewer(s, one, 30); time.sleep(5); kids = [p for p, _ in s.children()]
     tv.off = True; s.p.kill(); s.p.wait(); s.begin(); time.sleep(0.5)
     check("after a crash it starts again at once, without the provider", s.p.poll() is None and s.ids() == ids)

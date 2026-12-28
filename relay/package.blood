@@ -1,7 +1,7 @@
 /// `relay`: keeps a TV channel running, and turns it into what a player needs.
 Package {
     name: "relay"
-    version: "0.4.0"
+    version: "0.5.0"
     entry: "relay.main"
     deps: [Dep { name: "angiogram", allow_ffi: true }]
     ffi: Ffi {

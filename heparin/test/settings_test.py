@@ -1,6 +1,6 @@
 """Tests the settings page's part of the program: a start without a playlist, saving, what takes effect, and who may. It needs FFmpeg."""
-import http.server, json, os, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
-from provider import SECRET, Provider, Heparin, at_home, free_port
+import http.server, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
+from provider import HEPARIN, SECRET, Provider, Heparin, at_home, free_port
 bad = []
 def check(ok, what, says=""):
     print(("ok   " if ok else "BAD  ") + what + (f": {says}" if says != "" else ""), flush=True)
@@ -91,6 +91,10 @@ try:
         # At least that it goes there and back.
         check(save(network=False)[0] == 200 and wait(lambda: ask("/")[0] == 200) and save(network=True)[0] == 200 and wait(lambda: ask("/api/settings")[0] == 200), "shutting others out and letting them in again leaves this computer in")
     k = now()["settings"]; s.p.terminate(); s.p.wait(); s.begin(); s.ready(); check(now()["settings"] == k, "it's all there after a new start")
+    here = os.path.dirname(os.path.abspath(__file__)) + "/.."; read = lambda f, how: set(re.findall(how, open(f"{here}/{f}").read()))
+    said = json.loads(s.get("/status")[1])["version"]; same = read("package.blood", r'version: "([^"]+)"') | read("apple/Heparin.xcodeproj/project.pbxproj", r"MARKETING_VERSION = ([^;]+);")
+    shown = json.loads(ask("/api/settings")[1])["version"]; line = subprocess.run([HEPARIN, "--version"], capture_output=True, text=True).stdout.strip()
+    check(same == {said} and re.fullmatch(re.escape(said) + r", built \d{4}-\d\d-\d\d \d\d:\d\d", shown) and line == "heparin " + shown and shown in open(f"{D}/tv-data/log.txt").read(), "the version is the same everywhere", (same, shown, line))
     check(not [f for f in os.listdir(D) if f.startswith("tv.json.")], "nothing is left lying around")
 finally: s.p.terminate(); s.p.wait(); shutil.rmtree(D, ignore_errors=True)
 print(("PASS" if own else "PASS, but some was skipped") if not bad else f"FAIL: {bad}"); sys.exit(bool(bad))

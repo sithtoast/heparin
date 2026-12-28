@@ -19,7 +19,7 @@ To try the pages without a provider, `python3 heparin/test/demo.py` makes up som
 
 ## The pages
 
-**Watch** plays any channel in the browser, with what's on now and next. Video that browsers can't play (MPEG-2, HEVC, interlaced) is converted, and so is sound other than AAC; the rest stays as it is. It reconnects by itself.
+**Watch** plays any channel in the browser, with what's on now and next. Video that browsers can't play (MPEG-2, HEVC, interlaced) is converted, and so is sound other than AAC; the rest stays as it is. It reconnects by itself. You can pause live TV and [go back in it](#pausing-and-going-back).
 
 **Recordings** has what's recorded, what's being recorded and what's coming up. See [below](#recording). The Watch page has a Record button too.
 
@@ -52,9 +52,10 @@ They're in [`tv.json`](tv.json). The Settings page changes them, or you can do i
 | `network` | `false` lets only this computer in |
 | `manage_from_network` | `true` lets everyone at home change channels and recordings, not only this computer |
 | `refresh_hours` | How often to read the playlist and guides again. Normally 6 |
+| `rewind` | Minutes to go back in live TV. Normally 60, at most 720. 0 turns it off |
 | `recordings` | The folder for recordings. Normally `~/Movies/TV recordings` |
 | `before`, `after` | Minutes to record before and after a show from the guide. Normally 1 and 3 |
-| `keep_free` | Recording stops when fewer gigabytes than this are free. Normally 10 |
+| `keep_free` | Recording stops when fewer gigabytes than this are free, and less is kept to go back. Normally 10 |
 | `stay_awake` | `true` keeps the Mac from falling asleep while it records, and when something is planned within 24 hours |
 
 What it read is kept in a folder next to the settings, so it starts without the provider too. That folder and the settings can hold your password, so only you can open the folder, and the settings once the page has saved them. Players never get to see the provider's addresses.
@@ -75,6 +76,26 @@ After an outage, a crash or a new start it goes on in the same file, and says ho
 
 You can watch a recording in the browser from any moment, also while it's still being made. The plan and the list are in `recordings.json`, next to `edits.json`.
 
+## Pausing and going back
+
+While someone watches a channel on the Watch page, a phone or a TV, its last hour is kept on this computer's disk (`rewind`, about 3 GB for an hour of HD). It begins when the first one starts to watch, and is deleted soon after the last one stops, and when the program ends. It's also kept away from Time Machine. A pause can be as long as that hour. After a longer one it goes on at the oldest moment that's left.
+
+A channel that's paused still counts as one of the `streams`. When all are in use, a phone that has gone silent gives way to someone who starts to watch, and a page that's paused doesn't.
+
+When there's less than `keep_free` on the disk, only the last minute or so is kept.
+
+## Phones, tablets and TVs
+
+`network` has to be on, and they have to be at home, on the same network.
+
+- **In the browser**: open the address that the Settings page shows. On an iPhone or iPad, Share > Add to Home Screen gives it an icon. This has all the pages that others may use.
+- **The app** for iPhone, iPad and Apple TV is in [`apple`](apple). It plays with the system's own player, with its time bar, AirPlay and, where the device has it, the small window. It finds this computer by itself and plays channels and recordings. Settings are changed in a browser.
+- **Other players** that take a playlist: `/playlist.m3u` for Plex, VLC, Channels and the like, or `/hls.m3u` for those that play HLS, which is also the one to go back with.
+
+To put the app on your device, open `apple/Heparin.xcodeproj` in Xcode, choose your team under Signing & Capabilities, connect the device and press Run. With a free Apple account that has to be done again each week.
+
+The Apple TV version has only been compiled, not run yet. Recordings in MPEG-2 don't play in the app, as Apple's player doesn't know it. The Watch page's player converts them, and `convert` avoids it for new ones.
+
 ## What it does with the lists
 
 - Films and episodes are left out.
@@ -88,8 +109,8 @@ Some channels send several seconds at once, and then nothing for as long. The pr
 
 ## What it can't do yet
 
-- Play HLS (`.m3u8`). Such channels are in the playlist, but answer with an error.
-- Pause live TV, or go back in it. A channel that's being recorded can be watched from its beginning on the Recordings page.
+- Take channels that come as HLS (`.m3u8`). Such channels are in the playlist, but answer with an error.
+- Be watched away from home.
 - Skip ads.
 - Wake a Mac that's asleep.
 
@@ -101,6 +122,7 @@ Some channels send several seconds at once, and then nothing for as long. The pr
 |---|---|
 | `many_test.py [--convert]` | Six channels with two viewers each, an outage, and a channel whose program is killed |
 | `trouble_test.py` | Limits, channels that don't work, a provider that's gone, and a crash |
+| `live_test.py [keep, room, tight or taped]` | Going back in live TV, streams for phones, a full disk, making room for other channels, and recordings for phones |
 | `log_test.py` | What the log says about breaks, and what must not be in it |
 | `lumps_test.py` | Channels that send several seconds at once and then pause |
 | `pages_test.py` | Changes and who may make them, streams for browsers, backups, and 20,000 channels |
@@ -110,6 +132,10 @@ Some channels send several seconds at once, and then nothing for as long. The pr
 
 Some tests reach the program at this computer's address at home. When a firewall or Little Snitch holds that back, they say that they skipped it.
 
+## Versions
+
+`heparin/build/heparin --version` says which version it is and when it was built. The Settings page and the first line of each start in the log say so too. The version is in `package.blood`, in `src/main.blood` and in the app's project, and has to be the same in all three. Each finished change gets a new one and a tag in Git.
+
 ## Changing the pages
 
-They're in `web`. `python3 heparin/web/pack.py` puts them into `src/web.blood`, and then it needs building again.
+They're in `web`. `python3 heparin/web/pack.py` puts them into `src/web.blood`, and then it needs building again. `apple/icon.swift` draws the icon.

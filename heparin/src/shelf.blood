@@ -13,7 +13,7 @@ pub struct Reel { id: u64, child: std.sys.IoChild, line: std.bytes.Bytes, full: 
 pub struct Film { mark: u64, child: std.sys.IoChild, line: std.bytes.Bytes, port: u16 = 0, ended: bool = false }
 
 /// What a viewer wants of a recording.
-pub struct Wish { id: u64, mark: u64 = 0, at: u64 = 0, raw: bool = false, size: u64 = 0, head: str = "" }
+pub struct Wish { id: u64, mark: u64 = 0, at: u64 = 0, raw: bool = false, size: u64 = 0, head: str = "", piece: bool = false }
 
 /// Everything about recordings that the server keeps.
 pub struct Shelf {
@@ -239,6 +239,7 @@ fn Front.finish_tape(mut f: Front, k: u64, t: i64, why: str) needs { std.sys.Pro
     let tape = f.shelf.book.tapes[k].clone()
     // It may have written more than it had time to say.
     if heparin.record.end_of(f.index_of(id)) is .Some((bytes, ms)) { tape.bytes = bytes; tape.ms = ms }
+    if tape.bytes > 0 { heparin.record.trim(tape.file, tape.bytes) }
     let wanted = std.num.max(std.num.min(tape.ends, t) - tape.begins, 0)
     let lost = wanted - (tape.ms / 1000).to_i64()
     if tape.bytes == 0 {
@@ -431,7 +432,7 @@ fn Front.film(mut f: Front, w: Wish) -> (u16, str) needs { std.sys.Process } {
     if f.shelf.films.len() >= MOST_FILMS { return (0, "too many are watching recordings") }
     for t in f.shelf.book.tapes {
         if t.id != w.id { continue }
-        let job = heparin.film.Job { file: t.file.clone(), index: f.index_of(t.id), at: w.at, going: t.state == "recording", bitrate: f.settings.mbit * 1000000, raw: w.raw, size: w.size, head: w.head.clone() }
+        let job = heparin.film.Job { file: t.file.clone(), index: f.index_of(t.id), at: w.at, going: t.state == "recording", bitrate: f.settings.mbit * 1000000, raw: w.raw, size: w.size, head: w.head.clone(), piece: w.piece }
         let .Some(child) = start(f.program, ["_film"], std.json.encode(job)) else { return (0, "the recording can't be opened") }
         f.shelf.films.push(Film { mark: w.mark, child: move child, line: std.bytes.Bytes.new() })
         return (0, "")
@@ -492,6 +493,57 @@ fn Front.wish(mut f: Front, mut c: Client, path: str, query: str, head: str, hea
     c.wish = .Some(w)
     c.stage = .Waiting
     c.since = now
+}
+
+/// The pieces of a recording for players that know HLS: where each begins, how long it is, and how many milliseconds that takes.
+/// While it's still `going`, the last one isn't complete.
+fn pieces(all: [heparin.record.Place], going: bool) -> Vec<(u64, u64, u64)> {
+    let out: Vec<(u64, u64, u64)> = []
+    let from = heparin.record.Place { at: 0, ms: 0, key: true }
+    for p in all {
+        let ms = p.ms - from.ms
+        if p.at > from.at && ((p.key && ms >= 4000) || ms >= 9000) { out.push((from.at, p.at - from.at, ms)); from = p }
+    }
+    if !going && all.len() > 0 {
+        let end = all[all.len() - 1]
+        if end.at > from.at { out.push((from.at, end.at - from.at, std.num.max(end.ms - from.ms, 1))) }
+    }
+    out
+}
+
+/// `/recording/ID/index.m3u8`, or a piece from that list: `/recording/ID/AT-SIZE.ts`.
+fn Front.give_pieces(mut f: Front, mut c: Client, path: str, head_only: bool, now: u64) needs { std.sys.Fs } {
+    let rest = path[11..].clone()
+    let words = rest.split("/")
+    let id = if words.len() == 2 { std.num.parse_u64(words[0].clone()) ?? 0 } else { 0 }
+    let tape: Option<heparin.plan.Tape> = .None
+    for t in f.shelf.book.tapes { if t.id == id { tape = .Some(t.clone()) } }
+    let .Some(t) = tape else { answer(mut c, "404 Not Found", "text/plain", "there's no such recording\n", head_only); return }
+    if words[1] != "index.m3u8" {
+        let part = (if words[1].ends_with(".ts") { words[1][..words[1].len() - 3].clone() } else { "" }).split("-")
+        let at = std.num.parse_u64(part[0].clone()) ?? t.bytes
+        let size = if part.len() == 2 { std.num.parse_u64(part[1].clone()) ?? 0 } else { 0 }
+        if size == 0 || at >= t.bytes || size > t.bytes - at { answer(mut c, "404 Not Found", "text/plain", "there's no such piece\n", head_only); return }
+        if head_only { answer(mut c, "200 OK", "video/mp2t", "", true); return }
+        f.shelf.marks += 1
+        c.wish = .Some(Wish { id, mark: f.shelf.marks, at, raw: true, size, piece: true })
+        c.stage = .Waiting
+        c.since = now
+        return
+    }
+    let going = t.state == "recording"
+    let all = try { heparin.record.places(std.sys.Fs.read(f.index_of(id))?) } catch { std.sys.IoError { .. } => [] }
+    let list = pieces(all, going)
+    if list.len() == 0 { answer(mut c, "404 Not Found", "text/plain", "there's nothing recorded yet\n", head_only); return }
+    let out = std.bytes.Bytes.with_capacity(list.len() * 40 + 200)
+    out.push_str("#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-TARGETDURATION:12\n#EXT-X-PLAYLIST-TYPE:${if going { "EVENT" } else { "VOD" }}\n#EXT-X-START:TIME-OFFSET=0,PRECISE=YES\n")
+    for p in list {
+        let ms = "${p.2 % 1000}"
+        while ms.len() < 3 { ms = "0$ms" }
+        out.push_str("#EXTINF:${p.2 / 1000}.$ms,\n${p.0}-${p.1}.ts\n")
+    }
+    if !going { out.push_str("#EXT-X-ENDLIST\n") }
+    answer(mut c, "200 OK", "application/vnd.apple.mpegurl", out.to_str() ?? "", head_only)
 }
 
 /// Everything about recordings, for the page.
@@ -610,6 +662,15 @@ fn Front.end_by_hand(mut f: Front, id: u64, t: i64, delete: bool) -> str needs {
     f.shelf.book.tapes.retain { x => x.id != id }
     if tape.bytes > 0 { f.log.add(false, tape.name, "deletes ${named(tape.title, tape.name)}, as someone wants it gone") }
     ""
+}
+
+test "pieces of a recording" {
+    let all: Vec<heparin.record.Place> = []
+    for i in 0..21 { all.push(heparin.record.Place { at: i * 188, ms: i * 1000, key: i % 5 == 0 && i < 12 }) }
+    let whole = pieces(all, false)
+    // At keyframes, or without any before it gets too long.
+    assert whole.len() == 4 && whole[0] == (0, 940, 5000) && whole[2] == (1880, 1692, 9000) && whole[3] == (3572, 188, 1000)
+    assert pieces(all, true).len() == 3 && pieces([], false).len() == 0
 }
 
 test "parts of a file" {

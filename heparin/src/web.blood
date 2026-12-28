@@ -8,6 +8,10 @@ pub const WATCH: str = r##"<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Heparin</title>
 <link rel="stylesheet" href="/style.css">
+<link rel="manifest" href="/app.webmanifest">
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<meta name="apple-mobile-web-app-title" content="Heparin">
 </head>
 <body class="watch">
 <header class="top">
@@ -21,7 +25,14 @@ pub const WATCH: str = r##"<!DOCTYPE html>
       <p class="says" id="says" role="status">Choose a channel to start watching.</p>
       <button class="start" id="start" hidden>Play</button>
       <div class="controls" id="controls" hidden>
+        <div class="timebar" id="timebar" hidden>
+          <output id="moment" for="bar"></output>
+          <input id="bar" type="range" min="0" max="1" step="100" value="1" aria-label="Moment">
+          <button id="live">Live</button>
+        </div>
         <button id="pause">Pause</button>
+        <button id="back" aria-label="Back 10 seconds" hidden>&minus;10 s</button>
+        <button id="skip" aria-label="Forward 30 seconds" hidden>+30 s</button>
         <button id="mute">Mute</button>
         <input id="volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volume">
         <span class="fill"></span>
@@ -57,6 +68,10 @@ pub const MANAGE: str = r##"<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Channels – Heparin</title>
 <link rel="stylesheet" href="/style.css">
+<link rel="manifest" href="/app.webmanifest">
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<meta name="apple-mobile-web-app-title" content="Heparin">
 </head>
 <body class="manage">
 <header class="top">
@@ -76,6 +91,7 @@ pub const MANAGE: str = r##"<!DOCTYPE html>
     <ul class="notes" id="notes" hidden></ul>
     <dl class="addresses">
       <div><dt>Playlist for players</dt><dd><code id="playlist"></code><button data-copy="playlist">Copy</button></dd></div>
+      <div><dt>Playlist that can pause and go back (HLS)</dt><dd><code id="hls"></code><button data-copy="hls">Copy</button></dd></div>
       <div><dt>Guide for players</dt><dd><code id="guide"></code><button data-copy="guide">Copy</button></dd></div>
     </dl>
     <details class="groups" id="groups">
@@ -145,6 +161,10 @@ pub const SETTINGS: str = r##"<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Settings – Heparin</title>
 <link rel="stylesheet" href="/style.css">
+<link rel="manifest" href="/app.webmanifest">
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<meta name="apple-mobile-web-app-title" content="Heparin">
 </head>
 <body class="manage">
 <header class="top">
@@ -174,6 +194,9 @@ pub const SETTINGS: str = r##"<!DOCTYPE html>
       <label for="cushion">Delay in seconds</label>
       <input id="cushion" type="number" min="0" max="60" step="1" required aria-describedby="cushionhelp">
       <p id="cushionhelp">Hides dropouts of up to about this long. You're that much further behind live, and channels take that long to start. Channels that come unevenly get more by themselves, up to 20 seconds.</p>
+      <label for="rewind">Minutes to go back in live TV</label>
+      <input id="rewind" type="number" min="0" max="720" step="1" required aria-describedby="rewindhelp">
+      <p id="rewindhelp">So much is kept of a channel while someone watches it on the Watch page, a phone or a TV, and it's deleted afterwards. An hour of HD takes around 3 GB of this computer's disk, and it's less when the disk is nearly full. 0 turns it off.</p>
       <label class="check"><input type="checkbox" id="convert" aria-describedby="converthelp"> Convert video for players</label>
       <p id="converthelp">For players that show stripes or can't play some channels. This doesn't matter for the Watch page, which converts what it needs.</p>
       <label for="mbit">Megabits a second when converting</label>
@@ -187,7 +210,7 @@ pub const SETTINGS: str = r##"<!DOCTYPE html>
       <p id="recordingshelp">Leave it empty for the usual one. Another disk works too, for example <code>/Volumes/My disk/TV</code>. Recordings that are there already stay where they are.</p>
       <label for="keep_free">Gigabytes to keep free</label>
       <input id="keep_free" type="number" min="0" max="100000" step="1" required aria-describedby="keepfreehelp">
-      <p id="keepfreehelp">Recording stops when there's less room than this. An hour of HD takes around 3 GB.</p>
+      <p id="keepfreehelp">Recording stops when there's less room than this, and less is kept to go back in live TV. An hour of HD takes around 3 GB.</p>
       <label for="before">Minutes more before a show</label>
       <input id="before" type="number" min="0" max="60" step="1" required>
       <label for="after">Minutes more after it</label>
@@ -200,6 +223,7 @@ pub const SETTINGS: str = r##"<!DOCTYPE html>
       <h2>Other devices at home</h2>
       <label class="check"><input type="checkbox" id="network" aria-describedby="networkhelp"> Let them watch</label>
       <p id="networkhelp">There's no password: everyone on your network can watch.</p>
+      <p id="where" hidden></p>
       <label class="check"><input type="checkbox" id="manage"> Let them change channels and recordings</label>
       <p>That covers the Channels and Recordings pages. Settings stay on this computer.</p>
     </section>
@@ -216,7 +240,7 @@ pub const SETTINGS: str = r##"<!DOCTYPE html>
       <p id="porthelp">The number at the end of this program's address. When you change it, players need the new address.</p>
       </div>
     </details>
-    <p class="file">Kept in <code id="file"></code></p>
+    <p class="file">Kept in <code id="file"></code><br>Heparin <span id="version"></span></p>
     <div class="save">
       <p id="says" role="status"></p>
       <button type="button" id="undo" disabled>Undo</button>
@@ -237,6 +261,10 @@ pub const LOG: str = r##"<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Log – Heparin</title>
 <link rel="stylesheet" href="/style.css">
+<link rel="manifest" href="/app.webmanifest">
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<meta name="apple-mobile-web-app-title" content="Heparin">
 </head>
 <body class="manage">
 <header class="top">
@@ -266,6 +294,10 @@ pub const RECORDINGS: str = r##"<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Recordings – Heparin</title>
 <link rel="stylesheet" href="/style.css">
+<link rel="manifest" href="/app.webmanifest">
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<meta name="apple-mobile-web-app-title" content="Heparin">
 </head>
 <body class="manage">
 <header class="top">
@@ -501,6 +533,39 @@ const far = cushion => cushion + (cushion > 5 ? 30 : 15);
 /** With this much waiting while it's paused, it stops fetching, and is live again when it goes on. */
 const ENOUGH = 60;
 
+/** In the past, it fetches this many seconds ahead. */
+const AHEAD = 30;
+/** This page's mark, with which it keeps a channel going while it's paused or behind. */
+const MARK = [...crypto.getRandomValues(new Uint8Array(12))].map(n => (n % 36).toString(36)).join("");
+
+/** What the program keeps of a channel. Every moment in it has the time of day when it was on, in milliseconds. */
+class Kept {
+  constructor(id) { this.id = id; this.parts = new Map(); this.pieces = []; this.at = 0; }
+  /** `hold`: the page is paused or behind, so the channel has to go on. */
+  async load(hold) {
+    const got = await get(`/live/${this.id}/kept.json${hold ? "?" + MARK : ""}`);
+    this.parts = new Map(got.parts.map(p => [p.number, p]));
+    this.pieces = got.pieces.map(([number, part, base, lasts, key]) => { const p = this.parts.get(part); return { number, part, key, from: p.wall + (base - p.base) / 90, to: p.wall + (base + lasts - p.base) / 90 }; });
+    this.at = Date.now();
+  }
+  get from() { return this.pieces.length ? this.pieces[0].from : 0; }
+  /** The end, as it should be by now. */
+  get to() { return this.pieces.length ? this.pieces[this.pieces.length - 1].to + Math.min(Date.now() - this.at, 20000) : 0; }
+  /** The moment of a time in the stream that program `run` made. */
+  moment(run, seconds) {
+    let found = null;
+    for (const p of this.parts.values()) if (p.run === run && (!found || seconds * 90000 >= p.base)) found = p;
+    return found ? found.wall + (seconds * 90000 - found.base) / 90 : null;
+  }
+  /** Where to begin, to see `at`. */
+  place(at) {
+    let i = this.pieces.findIndex(p => p.to > at);
+    if (i < 0) i = this.pieces.length - 1;
+    while (i > 0 && !this.pieces[i].key) i--;
+    return i;
+  }
+}
+
 /** What the log is told about playing. If the program can't be reached it's told later. */
 const notes = [];
 let telling = false;
@@ -525,6 +590,7 @@ class Player {
     video.addEventListener("playing", () => { this.tries = 0; this.say(""); this.moves(); });
     video.addEventListener("error", () => { if (this.live) this.live.fail(new Error("the browser couldn't play it")); });
     setInterval(() => this.look(), 500);
+    setInterval(() => this.ask(), 1000);
     video.addEventListener("waiting", () => { this.hop(); this.halts(); });
   }
 
@@ -554,12 +620,77 @@ class Player {
     this.since = 0;
   }
 
-  play(id) { this.stop(); this.id = id; this.tries = 0; this.wanted = true; this.go(this.turn); }
+  play(id) { this.stop(); this.id = id; this.tries = 0; this.wanted = true; this.at = null; this.run = ""; this.kept = new Kept(id); this.asked = 0; this.go(this.turn); }
 
-  stop() {
-    this.turn++; this.id = null; this.wanted = this.idle = this.went = false; this.halt = this.since = 0;
+  /** Learns now and then what's kept, and says that it's still needed. */
+  async ask() {
+    const k = this.kept, hold = !this.wanted || this.at !== null;
+    if (this.id === null || !rewind || this.asking || Date.now() < this.asked + (!k.pieces.length ? 2000 : hold ? 8000 : 15000)) return;
+    this.asking = true;
+    try { await k.load(hold); this.holds = this.holds || hold; } catch {}
+    this.asking = false; this.asked = Date.now();
+  }
+  /** Lets go of what it kept going. */
+  leave() { if (this.holds && this.id !== null) fetch(`/live/${this.id}/leave?${MARK}`, { keepalive: true }).catch(() => {}); this.holds = false; }
+
+  /** The moment that's on the screen, or null if that isn't known. */
+  moment() {
+    if (this.id === null || !this.kept) return null;
+    if (this.at !== null) return this.live && this.live.begun ? this.live.origin + this.video.currentTime * 1000 : this.at;
+    return this.run && this.video.readyState ? this.kept.moment(this.run, this.video.currentTime) : null;
+  }
+  /** From when to when it can be seen, and where it is. Nothing if it can't go back. */
+  range() {
+    const v = this.video;
+    if (this.native) { const s = v.seekable; return s.length ? { from: s.start(0) * 1000, to: s.end(s.length - 1) * 1000, at: v.currentTime * 1000 } : null; }
+    const at = this.moment();
+    return at === null || !this.kept.pieces.length ? null : { from: Math.min(this.kept.from, at), to: Math.max(this.kept.to, at), at };
+  }
+  /** Whether it's further behind than it has to be. */
+  behind() { const r = this.range(); return this.at !== null || !!(r && this.native && r.to - r.at > 20000) || !!(this.live && this.live.ahead() > this.live.least + 8); }
+
+  /** Goes to a moment. */
+  seek(to) {
+    const r = this.range(), v = this.video;
+    if (!r) return;
+    this.halt = this.since = 0;
+    if (this.native) { v.currentTime = Math.max(r.from, Math.min(to, r.to - 6000)) / 1000; return; }
+    if (to >= r.to - 3000 || (this.at === null && to > r.at && to >= r.at + (this.live ? this.live.ahead() : 0) * 1000)) { this.now(); return; }
+    // The oldest is about to go.
+    to = Math.max(to, r.from + (this.kept.pieces.length > 60 ? 6000 : 0));
+    if (this.at === null) {
+      const t = v.currentTime + (to - r.at) / 1000, b = v.buffered;
+      if (this.live) for (let i = 0; i < b.length; i++) if (t > b.start(i) + 0.1 && t < b.end(i) && b.end(b.length - 1) - t < far(this.live.cushion) - 5) { v.currentTime = t; return; }
+      this.past(to);
+    } else if (this.live && this.live.jump) this.live.jump(to);
+    else this.at = to;
+  }
+  /** Leaves the live stream, and plays from what's kept. */
+  past(at) {
+    this.note(false, `goes back to ${Math.round((Date.now() - at) / 1000)} s ago`);
+    this.end(); this.at = at; this.tries = 0;
+    this.go(this.turn);
+  }
+  /** Goes to live TV again. */
+  now() {
+    if (this.id === null) return;
+    this.wanted = true;
+    if (this.native) { const s = this.video.seekable; if (s.length) this.video.currentTime = s.end(s.length - 1) - 9; this.video.play().catch(() => {}); return; }
+    if (this.at === null && this.live && !this.idle) { if (this.live.ahead() > this.live.least + 2) this.near(true); this.video.play().catch(() => {}); return; }
+    this.note(false, "goes back to live TV");
+    this.end(); this.leave(); this.at = null; this.tries = 0;
+    this.go(this.turn);
+  }
+  /** Ends what plays, but stays with the channel. */
+  end() {
+    this.turn++; this.idle = this.went = false; this.halt = this.since = 0;
     if (this.live) this.live.end();
     this.live = null;
+    if (this.wake) { this.wake(); this.wake = null; }
+  }
+
+  stop() {
+    this.leave(); this.end(); this.id = null; this.wanted = this.native = false; this.at = null;
   }
 
   async go(turn) {
@@ -567,7 +698,7 @@ class Player {
       this.say("Starting\u2026");
       const news = this.listen(turn);
       let why = "";
-      try { await this.stream(turn); why = "The channel stopped."; } catch (e) { why = e.message; if (e.final) { clearInterval(news); if (turn === this.turn) { this.note(true, `can't go on: ${why}`); this.say(why); } return; } }
+      try { await (this.at === null ? this.stream(turn) : this.replay(turn)); why = "The channel stopped."; } catch (e) { why = e.message; if (e.final) { clearInterval(news); if (turn === this.turn) { this.note(true, `can't go on: ${why}`); this.say(why); } return; } }
       clearInterval(news);
       if (turn !== this.turn) return;
       if (this.idle) { await new Promise(r => { this.wake = r; }); this.idle = false; continue; }
@@ -590,7 +721,7 @@ class Player {
 
   async stream(turn) {
     const Source = window.ManagedMediaSource || window.MediaSource, video = this.video;
-    if (!Source) throw Object.assign(new Error("This browser can't play live TV. A newer one can."), { final: true });
+    if (!Source) { await this.plainly(turn); return; }
     // Without this, iPhones don't let a page feed the player.
     if (window.ManagedMediaSource) video.disableRemotePlayback = true;
     const source = new Source(), stop = new AbortController(), queue = [];
@@ -600,6 +731,8 @@ class Player {
       end: () => live.fail(new Error("stopped")),
       // What this channel needs to have waiting, as some come in lumps.
       cushion: 4,
+      // How far behind it started.
+      least: 4,
       ahead: () => { const b = video.buffered; return b.length ? b.end(b.length - 1) - video.currentTime : 0; },
     };
     const address = URL.createObjectURL(source);
@@ -610,6 +743,8 @@ class Player {
       if (!r.ok) throw new Error((await r.text()).trim() || `the server said ${r.status}`);
 
       live.cushion = Math.max(4, (Number(r.headers.get("X-Cushion")) || 0) / 1000);
+      live.least = Math.min(live.cushion, Math.max(3, (Number(r.headers.get("X-Behind")) || 0) / 1000));
+      this.run = r.headers.get("X-Run") || "";
 
       const pump = () => {
         if (wrong || !queue.length || (buffer && buffer.updating) || source.readyState !== "open") return;
@@ -659,15 +794,127 @@ class Player {
     }
   }
 
+  /** For browsers that pages can't feed: they fetch it themselves, as other players do. */
+  async plainly(turn) {
+    const v = this.video;
+    if (!v.canPlayType("application/vnd.apple.mpegurl")) throw Object.assign(new Error("This browser can't play live TV. A newer one can."), { final: true });
+    let live;
+    try {
+      await new Promise((_, no) => {
+        live = this.live = { cushion: 9, least: 9, begun: true, fail: no, end: () => no(new Error("stopped")), ahead: () => { const b = v.buffered; return b.length ? b.end(b.length - 1) - v.currentTime : 0; } };
+        this.native = true;
+        v.src = `/live/${this.id}/index.m3u8`;
+        v.play().catch(e => { if (e.name === "NotAllowedError") this.blocked(); });
+      });
+    } finally { if (this.live === live) this.live = null; if (this.turn === turn) { v.removeAttribute("src"); v.load(); } }
+  }
+
+  /** Plays what's kept, from `this.at` on. */
+  async replay(turn) {
+    const Source = window.ManagedMediaSource || window.MediaSource, video = this.video, kept = this.kept;
+    if (window.ManagedMediaSource) video.disableRemotePlayback = true;
+    const source = new Source(), stop = new AbortController(), address = URL.createObjectURL(source), wait = ms => new Promise(r => setTimeout(r, ms));
+    let buffer = null, kind = "", wrong = null, part = 0, last = 0, target = this.at, fresh = true, piece = null;
+    const live = this.live = {
+      past: true, begun: false, cushion: 0, origin: 0,
+      fail: e => { wrong = wrong || e; stop.abort(); },
+      end: () => live.fail(new Error("stopped")),
+      ahead: () => { const b = video.buffered, t = video.currentTime; for (let i = 0; i < b.length; i++) if (t >= b.start(i) - 0.2 && t <= b.end(i)) return b.end(b.length - 1) - t; return 0; },
+      jump: to => {
+        const t = (to - live.origin) / 1000, b = video.buffered;
+        this.at = to;
+        if (live.begun) for (let i = 0; i < b.length; i++) if (t >= b.start(i) && t < b.end(i) - 0.5) { video.currentTime = t; return; }
+        target = to; fresh = true; live.begun = false;
+        if (piece) piece.abort();
+      },
+    };
+    const fetched = async name => {
+      const one = piece = new AbortController(), quit = () => one.abort();
+      stop.signal.addEventListener("abort", quit);
+      try { const r = await fetch(`/live/${this.id}/${name}`, { signal: one.signal }); if (r.status === 404) return null; if (!r.ok) throw new Error((await r.text()).trim()); return await r.arrayBuffer(); }
+      catch (e) { if (wrong) throw wrong; if (one.signal.aborted) return null; throw e; }
+      finally { stop.signal.removeEventListener("abort", quit); piece = null; }
+    };
+    const settled = () => buffer && buffer.updating ? new Promise(r => buffer.addEventListener("updateend", r, { once: true })) : null;
+    const put = async data => {
+      for (let i = 0; ; i++) {
+        await settled();
+        if (wrong) throw wrong;
+        try { buffer.appendBuffer(data); await settled(); return; }
+        catch (e) { if (e.name !== "QuotaExceededError" || i > 60) throw e; if (video.currentTime > 6) { buffer.remove(0, video.currentTime - 5); await settled(); } await wait(500); }
+      }
+    };
+    video.src = address;
+    try {
+      await new Promise((ok, no) => { source.addEventListener("sourceopen", ok, { once: true }); setTimeout(() => no(new Error("the browser didn't start")), 10000); });
+      await kept.load(true); this.holds = true; this.asked = Date.now();
+      if (!kept.pieces.length) throw new Error("nothing is kept of this channel yet");
+      live.origin = kept.from - 3600000;
+      while (!wrong) {
+        if (fresh) {
+          fresh = false;
+          if (target < kept.from) { if (kept.from - target > 2000) this.note(false, `was behind for longer than is kept, and skips ${((kept.from - target) / 1000).toFixed(0)} s`); target = kept.from; }
+          const i = kept.place(target);
+          last = kept.pieces[i].number - 1;
+          if (buffer) { await settled(); buffer.abort(); if (video.buffered.length) { buffer.remove(0, Infinity); await settled(); } part = 0; }
+        }
+        if (live.begun && live.ahead() > AHEAD) { await wait(300); continue; }
+        const next = kept.pieces.find(p => p.number > last);
+        if (!next) { await wait(700); if (Date.now() > kept.at + 1500) { await kept.load(true); this.asked = Date.now(); } continue; }
+        if (next.part !== part) {
+          const p = kept.parts.get(next.part), head = await fetched(`${p.start}.mp4`);
+          if (fresh || wrong) continue;
+          if (!head) { await kept.load(true); await wait(300); continue; }
+          const k = kindOf(new Uint8Array(head));
+          if (k !== kind) {
+            if (!Source.isTypeSupported(k)) throw Object.assign(new Error(`This browser can't play this kind of video (${k.split('"')[1]}).`), { final: true });
+            if (!buffer) { buffer = source.addSourceBuffer(k); buffer.addEventListener("error", () => live.fail(new Error("the browser couldn't read it"))); } else { await settled(); buffer.changeType(k); }
+            kind = k;
+          }
+          await settled(); buffer.abort();
+          buffer.timestampOffset = (p.wall - live.origin) / 1000 - p.base / 90000;
+          await put(head); part = next.part;
+        }
+        const data = await fetched(`${next.number}.m4s`);
+        if (fresh || wrong) continue;
+        // It's gone already, so it goes on with the oldest there is.
+        if (!data) { await kept.load(true); await wait(300); if (!live.begun) { target = Math.max(target, kept.from); fresh = true; } else if (kept.from > next.from) last = kept.pieces[0].number - 1; continue; }
+        await put(data);
+        last = next.number;
+        if (fresh || wrong) continue;
+        const b = video.buffered, t = (target - live.origin) / 1000;
+        if (!live.begun && b.length && b.end(b.length - 1) > t) {
+          video.currentTime = Math.max(t, b.start(0) + 0.01); live.begun = true;
+          if (this.wanted) video.play().catch(e => { if (e.name === "NotAllowedError") this.blocked(); });
+          else this.say("");
+        }
+        if (live.begun && b.length && video.currentTime - b.start(0) > 90) { await settled(); buffer.remove(0, video.currentTime - 45); }
+      }
+      throw wrong;
+    } catch (e) {
+      throw wrong || e;
+    } finally {
+      stop.abort();
+      if (this.live === live) { if (live.begun) this.at = live.origin + video.currentTime * 1000; this.live = null; }
+      if (this.turn === turn) { video.removeAttribute("src"); video.load(); }
+      URL.revokeObjectURL(address);
+    }
+  }
+
   blocked() { this.note(false, "may not start by itself in this browser, and waits for a click"); this.wanted = false; this.say(""); label(); }
 
   pause() { this.note(false, "was paused with its button"); this.wanted = false; this.halt = this.since = 0; this.video.pause(); }
 
   go_on() {
     this.wanted = true; $("start").hidden = true;
-    if (this.idle) { this.video.removeAttribute("src"); this.video.load(); if (this.wake) this.wake(); return; }
     this.since = 0;
-    if (this.live && this.live.ahead() > far(this.live.cushion)) this.near(true);
+    if (this.at === null && !this.native && (this.idle || (this.live && this.live.ahead() > far(this.live.cushion)))) {
+      // It goes on where it was, if that's kept.
+      const at = this.moment();
+      if (at !== null && this.kept.pieces.length) { this.past(at); return; }
+      if (this.idle) { this.video.removeAttribute("src"); this.video.load(); if (this.wake) this.wake(); return; }
+      this.near(true);
+    }
     this.video.play().catch(() => {});
   }
 
@@ -675,8 +922,8 @@ class Player {
   near(paused) {
     const v = this.video, b = v.buffered;
     if (!b.length) return;
-    const to = Math.max(b.start(b.length - 1), b.end(b.length - 1) - this.live.cushion);
-    this.note(!paused, `skipped ${(to - v.currentTime).toFixed(1)} s, ${paused ? "going on after a pause" : "as it was that much too far behind"}`);
+    const to = Math.max(b.start(b.length - 1), b.end(b.length - 1) - (paused ? this.live.least : this.live.cushion));
+    this.note(!paused, `skipped ${(to - v.currentTime).toFixed(1)} s, ${paused ? "going back to live TV" : "as it was that much too far behind"}`);
     v.currentTime = to;
   }
 
@@ -698,7 +945,7 @@ class Player {
     } else { this.stuck = 0; if (this.halt && v.readyState > 2) this.moves(); }
     this.count();
     this.was = v.currentTime;
-    if (this.live.ahead() > far(this.live.cushion)) this.near(false);
+    if (!this.live.past && !this.native && this.live.ahead() > far(this.live.cushion)) this.near(false);
   }
 }
 
@@ -734,6 +981,7 @@ function watch(c) {
   playing = c;
   history.replaceState(null, "", "#" + c.id);
   document.title = `${c.name} \u2013 Heparin`;
+  if (navigator.mediaSession && window.MediaMetadata) navigator.mediaSession.metadata = new MediaMetadata({ title: c.name, artist: "Heparin" });
   $("about").hidden = $("controls").hidden = false; $("start").hidden = true;
   about(); list.again(); list.reveal(shown.indexOf(c)); taping();
   player.play(c.id);
@@ -769,12 +1017,12 @@ function step(by) {
   watch(shown[at < 0 ? 0 : (at + by + shown.length) % shown.length]);
 }
 
-let setUp = true, maySet = false;
+let setUp = true, maySet = false, rewind = 0;
 async function load() {
   try {
     const got = await get("/api/channels");
     channels = got.channels; for (const c of channels) c.plain = plain(c.name);
-    $("manage").hidden = $("record").hidden = !got.may_change; $("settings").hidden = $("log").hidden = !got.may_set; setUp = got.set_up; maySet = got.may_set;
+    $("manage").hidden = $("record").hidden = !got.may_change; $("settings").hidden = $("log").hidden = !got.may_set; setUp = got.set_up; maySet = got.may_set; rewind = got.rewind || 0;
     groups($("group"), channels);
     if (playing) playing = channels.find(c => c.id === playing.id) || playing;
     if (!channels.length && got.reading) setTimeout(load, 1500);
@@ -804,6 +1052,33 @@ $("full").addEventListener("click", full);
 video.addEventListener("dblclick", full);
 $("small").hidden = !document.pictureInPictureEnabled;
 $("small").addEventListener("click", () => (document.pictureInPictureElement ? document.exitPictureInPicture() : video.requestPictureInPicture()).catch(() => {}));
+/** The bar with the moments that can be seen. */
+let dragging = false;
+const about_time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" });
+function bar() {
+  const r = player.range(), b = $("bar"), can = !!r && r.to - r.from > 15000;
+  $("timebar").hidden = $("back").hidden = $("skip").hidden = !can;
+  if (!can) return;
+  const behind = player.behind();
+  $("live").textContent = behind ? "Go to live" : "Live"; $("live").setAttribute("aria-pressed", String(!behind));
+  if (dragging) return;
+  b.min = Math.floor(r.from); b.max = Math.floor(r.to); b.value = behind ? r.at : r.to;
+  said(r.at, r.to);
+}
+function said(at, to) {
+  const late = Math.max(0, Math.round((to - at) / 1000)), text = player.native ? (late < 20 ? "Live" : `−${Math.floor(late / 60)}:${String(late % 60).padStart(2, "0")}`) : about_time.format(new Date(at));
+  $("moment").textContent = text; $("bar").setAttribute("aria-valuetext", `${text}, ${late < 60 ? `${late} seconds` : `${Math.round(late / 60)} minutes`} behind`);
+}
+setInterval(bar, 500);
+$("bar").addEventListener("input", () => { dragging = true; said(+$("bar").value, +$("bar").max); });
+$("bar").addEventListener("change", () => { dragging = false; player.seek(+$("bar").value); bar(); });
+const jump = s => { const r = player.range(); if (r) { player.seek(r.at + s * 1000); bar(); } };
+$("back").addEventListener("click", () => jump(-10));
+$("skip").addEventListener("click", () => jump(30));
+$("live").addEventListener("click", () => { player.now(); label(); });
+window.addEventListener("pagehide", () => player.leave());
+if (navigator.mediaSession) for (const [what, does] of [["play", () => player.go_on()], ["pause", () => player.pause()], ["seekbackward", () => jump(-10)], ["seekforward", () => jump(30)]]) try { navigator.mediaSession.setActionHandler(what, does); } catch {}
+
 const label = () => { $("pause").textContent = player.wanted ? "Pause" : "Play"; $("start").hidden = player.wanted || player.id === null; $("mute").textContent = video.muted ? "Sound on" : "Mute"; };
 for (const e of ["play", "pause", "volumechange", "playing"]) video.addEventListener(e, label);
 video.addEventListener("volumechange", () => { try { localStorage.volume = video.volume; } catch {} });
@@ -821,7 +1096,7 @@ for (const e of ["pointermove", "pointerdown"]) $("screen").addEventListener(e, 
 for (const e of ["click", "focusin"]) $("screen").addEventListener(e, stir);
 document.addEventListener("keydown", e => {
   if ($("recording").open || e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
-  const does = { ArrowDown: () => step(1), ArrowUp: () => step(-1), PageDown: () => step(1), PageUp: () => step(-1), f: full, m: () => { video.muted = !video.muted; } }[e.key];
+  const does = { ArrowDown: () => step(1), ArrowUp: () => step(-1), PageDown: () => step(1), PageUp: () => step(-1), ArrowLeft: () => jump(-10), ArrowRight: () => jump(30), k: () => $("pause").click(), f: full, m: () => { video.muted = !video.muted; } }[e.key];
   if (does) { e.preventDefault(); does(); }
 });
 
@@ -1024,6 +1299,7 @@ $("gnone").addEventListener("click", () => { guide = ""; drawGuide(); });
 $("esave").addEventListener("click", save);
 $("form").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); if (e.target.type !== "search") save(); } });
 $("playlist").textContent = `${location.origin}/playlist.m3u`;
+$("hls").textContent = `${location.origin}/hls.m3u`;
 $("guide").textContent = `${location.origin}/guide.xml`;
 for (const b of document.querySelectorAll("[data-copy]")) b.addEventListener("click", async () => {
   const from = $(b.dataset.copy);
@@ -1035,7 +1311,7 @@ setInterval(() => { if (!document.hidden && !$("edit").open) shows(); }, 60000);
 "##
 
 pub const SETTINGS_JS: str = r##""use strict";
-const numbers = { streams: "streams", cushion: "cushion", mbit: "mbit", refresh_hours: "hours", port: "port", keep_free: "keep_free", before: "before", after: "after" };
+const numbers = { streams: "streams", cushion: "cushion", rewind: "rewind", mbit: "mbit", refresh_hours: "hours", port: "port", keep_free: "keep_free", before: "before", after: "after" };
 const checks = { convert: "convert", network: "network", manage_from_network: "manage", stay_awake: "stay_awake" };
 const lists = { guides: "guides", groups: "groups" };
 let kept = null, mark = "";
@@ -1077,9 +1353,11 @@ async function load() {
     got = await r.json();
   } catch (e) { $("form").hidden = false; say(`The settings can't be loaded: ${e.message}`, true); setTimeout(load, 5000); return; }
   $("form").hidden = false;
-  mark = got.mark; $("file").textContent = got.file;
+  mark = got.mark; $("file").textContent = got.file; $("version").textContent = got.version;
   $("notes").hidden = !got.wrong;
   if (got.wrong) $("notes").replaceChildren(make("li", { text: `The file has a mistake: ${got.wrong}. These are the settings from before; saving puts them in its place.` }));
+  $("where").hidden = !(got.addresses || []).length;
+  $("where").replaceChildren(document.createTextNode("In a browser on a phone, tablet or TV, open "), ...(got.addresses || []).flatMap((a, i) => [i ? document.createTextNode(" or ") : null, make("code", { text: a })]).filter(Boolean), document.createTextNode(". Other players take the playlist from the Channels page."));
   kept = got.settings; fill(kept); say("");
   if (!kept.playlist) { $("result").textContent = "Put in your playlist to get your channels."; $("playlist").focus(); } else follow();
 }
@@ -1119,7 +1397,7 @@ async function save() {
     return;
   }
   await load();
-  const later = ["cushion", "convert", "mbit"].some(k => s[k] !== was[k]);
+  const later = ["cushion", "rewind", "convert", "mbit"].some(k => s[k] !== was[k]);
   say(later ? "Saved. A channel that's playing now changes when it's next started." : "Saved.");
 }
 
@@ -1413,7 +1691,7 @@ class Film {
     $("film").hidden = false; $("filmname").textContent = called(t) + (more(t) ? `: ${more(t)}` : "");
     $("again").hidden = !at; $("film").scrollIntoView({ block: "start" });
     this.tape = t; this.buffer = null; this.kind = ""; this.queue = []; this.wants = at;
-    if (!Source) { v.src = `/recording/${t.id}.ts`; return; }
+    if (!Source) { v.src = v.canPlayType("application/vnd.apple.mpegurl") ? `/recording/${t.id}/index.m3u8` : `/recording/${t.id}.ts`; return; }
     if (window.ManagedMediaSource) v.disableRemotePlayback = true;
     this.say("Starting\u2026");
     const s = this.source = new Source(), address = URL.createObjectURL(s), turn = ++this.turn;
@@ -1581,11 +1859,16 @@ code { font: .875rem/1.4 ui-monospace, Menlo, Consolas, monospace; overflow-wrap
 .screen video { position: absolute; inset: 0; width: 100%; height: 100%; }
 .says { position: relative; max-width: 44ch; padding: 10px 16px; margin: 16px; text-align: center; background: rgb(0 0 0 / .72); border-radius: 8px; }
 .start { position: relative; min-height: 56px; padding: 0 32px; background: #fff; color: #111; font-weight: 600; }
-.controls { position: absolute; inset: auto 0 0 0; display: flex; gap: 8px; align-items: center; padding: 32px 12px 12px; background: linear-gradient(transparent, rgb(0 0 0 / .75)); opacity: 0; pointer-events: none; transition: opacity .2s; }
+.controls { position: absolute; inset: auto 0 0 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 32px 12px 12px; background: linear-gradient(transparent, rgb(0 0 0 / .75)); opacity: 0; pointer-events: none; transition: opacity .2s; }
 .screen.stirred .controls, .controls:focus-within { opacity: 1; pointer-events: auto; }
 .controls button { background: rgb(30 32 38 / .85); border-color: rgb(255 255 255 / .28); color: #fff; }
 @media (hover: hover) { .controls button:hover { background: rgb(66 70 80 / .95); } }
 .controls input { width: 110px; accent-color: #fff; }
+.controls .timebar { flex: 1 0 100%; display: flex; gap: 12px; align-items: center; }
+.controls .timebar input { flex: 1; min-width: 0; height: 32px; }
+.controls output { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.controls #live { min-width: 104px; }
+.controls #live[aria-pressed=true] { background: var(--main); border-color: var(--main); color: var(--on-main); font-weight: 600; }
 .controls :focus-visible, .start:focus-visible { outline-color: #fff; }
 .fill { flex: 1; }
 .about { padding: 16px 20px 24px; }
@@ -1615,7 +1898,9 @@ code { font: .875rem/1.4 ui-monospace, Menlo, Consolas, monospace; overflow-wrap
   .shows li:nth-child(n + 3) { display: none; }
   .side { border-left: 0; border-top: 1px solid var(--line); }
   .find { grid-template-columns: minmax(0, 1fr) minmax(0, .7fr); padding: 8px 12px; }
-  .controls input { display: none; }
+  .controls #volume { display: none; }
+  .controls { padding: 24px 8px 8px; gap: 6px; }
+  .controls button { padding: 0 10px; }
 }
 /* A phone on its side is all picture. */
 @media (max-height: 480px) and (orientation: landscape) and (max-width: 960px) {
@@ -1784,3 +2069,9 @@ dialog .tick input, .ways input, .days input { width: 18px; height: 18px; min-he
 @media (max-width: 560px) { .lines li { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 "##
+
+pub const MANIFEST: str = r##"{ "name": "Heparin", "short_name": "Heparin", "start_url": "/", "display": "standalone", "background_color": "#101216", "theme_color": "#101216", "icons": [{ "src": "/icon.png", "sizes": "180x180", "type": "image/png" }] }
+"##
+
+/// `icon.png`, as Base64.
+pub const ICON: str = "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"

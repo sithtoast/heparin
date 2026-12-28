@@ -54,11 +54,16 @@ code { font: .875rem/1.4 ui-monospace, Menlo, Consolas, monospace; overflow-wrap
 .screen video { position: absolute; inset: 0; width: 100%; height: 100%; }
 .says { position: relative; max-width: 44ch; padding: 10px 16px; margin: 16px; text-align: center; background: rgb(0 0 0 / .72); border-radius: 8px; }
 .start { position: relative; min-height: 56px; padding: 0 32px; background: #fff; color: #111; font-weight: 600; }
-.controls { position: absolute; inset: auto 0 0 0; display: flex; gap: 8px; align-items: center; padding: 32px 12px 12px; background: linear-gradient(transparent, rgb(0 0 0 / .75)); opacity: 0; pointer-events: none; transition: opacity .2s; }
+.controls { position: absolute; inset: auto 0 0 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 32px 12px 12px; background: linear-gradient(transparent, rgb(0 0 0 / .75)); opacity: 0; pointer-events: none; transition: opacity .2s; }
 .screen.stirred .controls, .controls:focus-within { opacity: 1; pointer-events: auto; }
 .controls button { background: rgb(30 32 38 / .85); border-color: rgb(255 255 255 / .28); color: #fff; }
 @media (hover: hover) { .controls button:hover { background: rgb(66 70 80 / .95); } }
 .controls input { width: 110px; accent-color: #fff; }
+.controls .timebar { flex: 1 0 100%; display: flex; gap: 12px; align-items: center; }
+.controls .timebar input { flex: 1; min-width: 0; height: 32px; }
+.controls output { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.controls #live { min-width: 104px; }
+.controls #live[aria-pressed=true] { background: var(--main); border-color: var(--main); color: var(--on-main); font-weight: 600; }
 .controls :focus-visible, .start:focus-visible { outline-color: #fff; }
 .fill { flex: 1; }
 .about { padding: 16px 20px 24px; }
@@ -88,7 +93,9 @@ code { font: .875rem/1.4 ui-monospace, Menlo, Consolas, monospace; overflow-wrap
   .shows li:nth-child(n + 3) { display: none; }
   .side { border-left: 0; border-top: 1px solid var(--line); }
   .find { grid-template-columns: minmax(0, 1fr) minmax(0, .7fr); padding: 8px 12px; }
-  .controls input { display: none; }
+  .controls #volume { display: none; }
+  .controls { padding: 24px 8px 8px; gap: 6px; }
+  .controls button { padding: 0 10px; }
 }
 /* A phone on its side is all picture. */
 @media (max-height: 480px) and (orientation: landscape) and (max-width: 960px) {

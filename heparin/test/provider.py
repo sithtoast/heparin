@@ -97,7 +97,8 @@ class Heparin:
         raise SystemExit(f"FAIL: not ready: {self.log}")
     def children(self):
         out = subprocess.run(["ps", "-axo", "pid=,ppid=,args="], capture_output=True, text=True).stdout
-        return [(int(l.split()[0]), l) for l in out.splitlines() if len(l.split()) > 2 and l.split()[1] == str(self.p.pid)]
+        # What announces it at home stays as long as the program does.
+        return [(int(l.split()[0]), l) for l in out.splitlines() if len(l.split()) > 2 and l.split()[1] == str(self.p.pid) and "dns-sd" not in l]
     def ids(self):
         """Channel name -> path."""
         t = self.get("/playlist.m3u")[1].decode().splitlines(); return {a.rsplit('",', 1)[1]: b.split(str(self.port), 1)[1] for a, b in zip(t[1::2], t[2::2])}

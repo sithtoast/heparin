@@ -1,5 +1,16 @@
 namespace heparin
 
+/// Also in `package.blood` and in the app's project. `test/settings_test.py` says when they differ.
+pub const VERSION: str = "0.4.0"
+
+/// The version, and when this program was built, which tells apart builds of the same version.
+pub fn version(program: str) -> str needs { std.sys.Fs, std.sys.Clock } {
+    try {
+        let t = std.sys.Fs.stat(program)?.modified
+        "$VERSION, built ${std.time.format_civil(std.time.local(t) ?? std.time.utc(t), "%Y-%m-%d %H:%M")}"
+    } catch { std.sys.IoError { .. } => VERSION.clone() }
+}
+
 /// What a channel's program is told, through a pipe.
 @derive(std.Json)
 pub struct Job { urls: Vec<str>, cushion_ms: u64, convert: bool = false, web: bool = false, bitrate: u64 = 0, need_ms: u64 = 0 }
@@ -10,7 +21,7 @@ fn channel() -> u8 needs { angiogram.Mac, relay.sound.Mac, std.sys.Process, std.
     while (std.sys.Stdio.read_in(mut told) ?? 0) > 0 {}
     try {
         let job = std.json.decode<Job>(told.to_str()?)?
-        let options = relay.Options { cushion_ms: job.cushion_ms, convert: job.convert, bitrate: job.bitrate, web: job.web, need_ms: job.need_ms, fill: true, give_up_ms: 15000 + job.cushion_ms, report: true }
+        let options = relay.Options { cushion_ms: job.cushion_ms, convert: job.convert, bitrate: job.bitrate, web: job.web, need_ms: job.need_ms, fill: true, give_up_ms: 15000 + job.cushion_ms, report: true, tag: std.sys.Clock.wall().ns.to_u64() / 1000000 }
         // Players at home get it evenly. Some take a long silence for a failure.
         if !job.web { options.pace_ms = std.num.max(job.cushion_ms, 3000) }
         // It gets its channel from this computer. When that's silent, it hides an outage and goes on.
@@ -36,11 +47,31 @@ pub fn main() -> u8 needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.
     if args.len() == 1 && args[0] == "_record" {
         return try { heparin.record.run(std.json.decode<heparin.record.Job>(told()?)?)?; 0 } catch { _ => 1 }
     }
+    if args.len() == 1 && args[0] == "_keep" {
+        try {
+            let job = std.json.decode<heparin.keep.Job>(told()?)?
+            let place = job.folder.clone()
+            // When the program that started this one is gone, there's still something to tidy up.
+            let guard = std.sys.ignore_sigpipe_scoped()?
+            heparin.keep.run(move job) ?? ()
+            std.sys.Fs.remove_tree(place) ?? ()
+            std.sys.SigpipeGuard.restore(move guard)
+        } catch { _ => () }
+        return 1
+    }
+    if args.len() == 1 && args[0] == "_clear" {
+        // What was kept to go back in is of no use to anyone once that's over.
+        return try { std.sys.Fs.remove_tree(told()?) ?? (); 0 } catch { _ => 1 }
+    }
     if args.len() == 1 && args[0] == "_drop" {
         return try { heparin.film.drop(std.json.decode<heparin.film.Drop>(told()?)?); 0 } catch { _ => 1 }
     }
     if args.len() == 1 && args[0] == "_film" {
         provide { angiogram.Mac, relay.sound.Mac } { return try { heparin.film.run(std.json.decode<heparin.film.Job>(told()?)?)?; 0 } catch { _ => 1 } }
+    }
+    if args.len() == 1 && args[0] == "--version" {
+        std.sys.Stdio.write_out("heparin ${version(std.sys.Process.self_path() ?? "")}\n") ?? ()
+        return 0
     }
     // `_rebuild` does the same without fetching anything.
     let refresh = args.len() == 2 && (args[0] == "_refresh" || args[0] == "_rebuild")

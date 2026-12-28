@@ -1,4 +1,5 @@
 """Runs `heparin` with made-up channels, to try the pages. usage: demo.py [PORT] [HOW_MANY_MORE_CHANNELS]
+With HOME_TOO=1, other devices at home can reach it. REWIND is how many minutes of live TV are kept.
 It prints one line when it's ready, and stops with Ctrl+C."""
 import datetime, http.server, json, os, shutil, signal, subprocess, sys, tempfile, threading, time
 from provider import HEPARIN, free_port
@@ -42,7 +43,7 @@ class H(http.server.BaseHTTPRequestHandler):
         finally: p.kill(); p.wait()
 s = http.server.ThreadingHTTPServer(("127.0.0.1", SRC), H); s.daemon_threads = True; threading.Thread(target=s.serve_forever, daemon=True).start()
 ts = [threading.Thread(target=make, args=(i,)) for i in range(len(CLIPS))]; [t.start() for t in ts]; [t.join() for t in ts]
-json.dump({"playlist": f"http://127.0.0.1:{SRC}/list", "port": PORT, "network": False, "recordings": D + "/recordings", "stay_awake": False}, open(f"{D}/tv.json", "w"))
+json.dump({"playlist": f"http://127.0.0.1:{SRC}/list", "port": PORT, "network": "HOME_TOO" in os.environ, "recordings": D + "/recordings", "stay_awake": False, "rewind": int(os.environ.get("REWIND", 60))}, open(f"{D}/tv.json", "w"))
 p = subprocess.Popen([HEPARIN, f"{D}/tv.json"])
 print(f"ready: http://127.0.0.1:{PORT}/  (files in {D})", flush=True)
 signal.signal(signal.SIGTERM, lambda *_: sys.exit())

@@ -18,6 +18,9 @@ pub struct Settings {
     streams: u64 = 0,
     /// How many seconds of stream hide an outage. Players are that far behind live.
     cushion: u64 = 4,
+    /// Keeps this many minutes of a channel that someone watches on a page or a phone, to pause it and go back in it. With 0
+    /// that isn't possible.
+    rewind: u64 = 60,
     /// Turns the video into H.264 with whole pictures, at `mbit` megabits a second, or 0 to go by its size.
     convert: bool = false,
     mbit: u64 = 0,
@@ -51,6 +54,7 @@ pub fn read_settings(path: str) -> Settings needs { std.sys.Fs } fails { Wrong }
 pub fn wrong(s: Settings) -> str {
     if s.port == 0 || s.port > 65535 { return "`port` must be from 1 to 65535" }
     if s.cushion > 60 { return "`cushion` can't be more than 60 seconds" }
+    if s.rewind > 720 { return "`rewind` can't be more than 720 minutes" }
     if s.mbit > 200 { return "`mbit` can't be more than 200" }
     if s.refresh_hours == 0 || s.refresh_hours > 720 { return "`refresh_hours` must be from 1 to 720" }
     if s.before > 60 || s.after > 180 { return "`before` can't be more than 60 minutes, and `after` not more than 180" }
@@ -70,7 +74,7 @@ fn rows(v: Vec<str>) -> str {
 pub fn settings_text(s: Settings) -> str {
     let lines: Vec<str> = [
         "\"playlist\": ${std.json.encode(s.playlist)}", "\"guides\": ${rows(s.guides)}", "\"groups\": ${rows(s.groups)}",
-        "\"streams\": ${s.streams}", "\"cushion\": ${s.cushion}", "\"convert\": ${s.convert}", "\"mbit\": ${s.mbit}",
+        "\"streams\": ${s.streams}", "\"cushion\": ${s.cushion}", "\"rewind\": ${s.rewind}", "\"convert\": ${s.convert}", "\"mbit\": ${s.mbit}",
         "\"port\": ${s.port}", "\"network\": ${s.network}", "\"manage_from_network\": ${s.manage_from_network}", "\"refresh_hours\": ${s.refresh_hours}",
         "\"recordings\": ${std.json.encode(s.recordings)}", "\"before\": ${s.before}", "\"after\": ${s.after}", "\"keep_free\": ${s.keep_free}", "\"stay_awake\": ${s.stay_awake}",
     ]
@@ -108,9 +112,9 @@ test "settings" {
 }
 
 test "settings come back as they were written" {
-    let s = Settings { playlist: "http://a/b?c=\"d\"\\", guides: ["/x y.xml", "http://é"], port: 81, network: false, streams: 3, convert: true, mbit: 5, manage_from_network: true, refresh_hours: 9, cushion: 0, recordings: "~/My \"TV\"", before: 0, after: 9, keep_free: 0, stay_awake: false }
+    let s = Settings { playlist: "http://a/b?c=\"d\"\\", guides: ["/x y.xml", "http://é"], port: 81, network: false, streams: 3, convert: true, mbit: 5, manage_from_network: true, refresh_hours: 9, cushion: 0, rewind: 7, recordings: "~/My \"TV\"", before: 0, after: 9, keep_free: 0, stay_awake: false }
     let text = settings_text(s)
     assert std.json.encode(std.json.decode<Settings>(text)?) == std.json.encode(s)
-    assert text.lines().len() == 21
-    assert wrong(s) == "" && wrong(Settings { port: 0 }) != "" && wrong(Settings { port: 70000 }) != "" && wrong(Settings { refresh_hours: 0 }) != "" && wrong(Settings { cushion: 61 }) != "" && wrong(Settings { recordings: "films" }) != "" && wrong(Settings { after: 181 }) != ""
+    assert text.lines().len() == 22
+    assert wrong(s) == "" && wrong(Settings { port: 0 }) != "" && wrong(Settings { port: 70000 }) != "" && wrong(Settings { refresh_hours: 0 }) != "" && wrong(Settings { cushion: 61 }) != "" && wrong(Settings { rewind: 721 }) != "" && wrong(Settings { recordings: "films" }) != "" && wrong(Settings { after: 181 }) != ""
 }

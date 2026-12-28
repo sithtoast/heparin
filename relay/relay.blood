@@ -41,6 +41,8 @@ pub struct Options {
     pub give_up_ms: u64 = 0,
     /// Say on standard output which port it is, and each second how it's going. It stops when nobody reads that any more.
     pub report: bool = false,
+    /// Tells viewers with this which program made their stream, as times in it only mean something together with that.
+    pub tag: u64 = 0,
 }
 
 pub struct Url {
@@ -759,10 +761,12 @@ fn Relay.begin(mut r: Relay, mut v: Viewer, now: u64) {
     let .Some(at) = start(r.marks, behind, r.newest()) else { return }
     v.queued = false
     let kind = if r.mux.len() > 0 { "video/mp4" } else { "video/mp2t" }
-    v.lead.push_str("HTTP/1.1 200 OK\r\nContent-Type: $kind\r\nCache-Control: no-store\r\nX-Cushion: $behind\r\nConnection: close\r\n\r\n")
+    v.lead.push_str("HTTP/1.1 200 OK\r\nContent-Type: $kind\r\nCache-Control: no-store\r\nX-Cushion: $behind\r\nX-Run: ${r.options.tag}\r\n")
     v.streaming = true
     r.place(mut v, at, now)
-    let who = if r.mux.len() > 0 { "a browser" } else if v.records { "a recording" } else if v.all { "what serves browsers" } else { "a player" }
+    // Often there's less than it should have.
+    v.lead.push_str("X-Behind: ${ahead(r.newest(), v.time) / 90}\r\nConnection: close\r\n\r\n")
+    let who = if r.mux.len() > 0 && v.records { "what keeps the last hour" } else if r.mux.len() > 0 { "a browser" } else if v.records { "a recording" } else if v.all { "what serves browsers" } else { "a player" }
     r.tell(false, "$who starts ${secs(ahead(r.newest(), v.time) / 90)} behind the newest video, after waiting ${secs((now - v.since) / MS)}")
     if r.mux.len() > 0 { v.lead.push_bytes(r.mux[0].start); return }
     v.lead.push_bytes(r.fix.pat)
