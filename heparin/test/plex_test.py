@@ -140,7 +140,7 @@ try:
     if part in ("share", "away", "refused", "stay"):
         film("far.mkv", 30, "-b:v", "9M", "-minrate", "9M", "-maxrate", "9M", "-bufsize", "9M", "-x264-params", "nal-hrd=cbr")
         about = lambda f, key, ms, video="h264": [{**media(f, key)[0], "duration": ms, "bitrate": 9000, "videoCodec": video, "audioCodec": "aac"}]
-        friend.update(films=[{**show(40, "Ran", 1985, ["Drama"]), "Media": about("far.mkv", 40, 30000)}, {**show(41, "Dune", 1984, ["Drama"]), "Media": about("short.mkv", 41, 40000)}, {**show(42, "Odd", 1986, ["Drama"]), "Media": about("odd.mkv", 42, 40000, "vc1")}],
+        friend.update(films=[{**show(40, "Ran", 1985, ["Drama"]), "Media": about("far.mkv", 40, 30000)}, {**show(41, "Dune", 1984, ["Drama"]), "Media": about("short.mkv", 41, 40000)}, {**show(42, "Odd", 1986, ["Drama"]), "Media": about("odd.mkv", 42, 40000, "msmpeg4v3")}],
             shows=[show(50, "Wings", 1990, ["Comedy"])], episodes=[{"ratingKey": "501", "grandparentRatingKey": "50", "grandparentTitle": "Wings", "parentIndex": 1, "index": 1, "title": "Pilot", "Media": about("short.mkv", 501, 40000)}])
     s = Heparin(D, playlist="", stay_awake=False); assert wait(up)
     check(state() == {"busy": False, "asking": "", "done": False, "url": "", "why": "", "servers": [], "before": "", "after": ""} and not tv["asked"], "nothing asks plex.tv by itself")
@@ -173,9 +173,9 @@ try:
     if part == "slow":
         # A show whose files each need several answers. All of them together take much longer than one may.
         about = lambda k, video="h264": [{**media("short.mkv", 2000 + k)[0], "duration": 40000, "videoCodec": video, "audioCodec": "aac"}]
-        home["shows"] = [show(60, "Slow", 1990, ["Drama"])]; home["episodes"] = [{"ratingKey": str(2000 + k), "grandparentRatingKey": "60", "grandparentTitle": "Slow", "parentIndex": 1, "index": k, "title": f"Part {k}", "Media": about(k, "vc1" if k == 9 else "h264")} for k in range(1, 13)]
+        home["shows"] = [show(60, "Slow", 1990, ["Drama"])]; home["episodes"] = [{"ratingKey": str(2000 + k), "grandparentRatingKey": "60", "grandparentTitle": "Slow", "parentIndex": 1, "index": k, "title": f"Part {k}", "Media": about(k, "msmpeg4v3" if k == 9 else "h264")} for k in range(1, 13)]
         home["mode"] = "slow"; n = home["ranges"]; code, why = settings(folders=[{**FRESH, "path": "plex:/aaaa1111/show/60/Slow (1990)", "name": "Slow"}]); begun = time.time()
-        check(code == 200 and wait(lambda: folders() and folders()[0]["films"], 75), "a channel is there", why); f = folders()[0]; check(f["films"] == 11 and f["all"] == 12 and [(x["n"], "VC-1" in x["why"]) for x in f["whys"]] == [(1, True)], "with all that can be shown, by what Plex says, before each file was looked into", f)
+        check(code == 200 and wait(lambda: folders() and folders()[0]["films"], 75), "a channel is there", why); f = folders()[0]; check(f["films"] == 11 and f["all"] == 12 and [(x["n"], "DivX 3" in x["why"]) for x in f["whys"]] == [(1, True)], "with all that can be shown, by what Plex says, before each file was looked into", f)
         check(wait(lambda: folders() and not folders()[0]["left"], 150), "all are looked into in the end", f"{time.time() - begun:.0f} s"); f = folders()[0]
         check(f["films"] == 11 and f["outs"] == 1 and home["ranges"] - n > 20, "and a slow server isn't blamed on them", (f, home["ranges"] - n)); raise SystemExit
     if part == "refused":

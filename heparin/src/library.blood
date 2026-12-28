@@ -327,8 +327,8 @@ fn Meta.lent(m: Meta) -> Option<Media> {
 
 /// The same for its pictures alone. A file can have several kinds of sound, and Plex only names one of them here.
 fn Media.blind(m: Media) -> str {
-    if m.pictures == "" || among(" h264 hevc mpeg2video mpeg4 vp8 vp9 av1 ", m.pictures) { return "" }
-    "its pictures are ${match m.pictures { "vc1" => "VC-1", "msmpeg4v3" | "msmpeg4v2" | "msmpeg4" => "from before MPEG-4 (DivX 3)", _ => m.pictures.clone() }}, which can't be shown yet"
+    if m.pictures == "" || among(" h264 hevc mpeg2video mpeg4 vc1 vp8 vp9 av1 ", m.pictures) { return "" }
+    "its pictures are ${match m.pictures { "wmv3" => "WMV3", "msmpeg4v3" | "msmpeg4v2" | "msmpeg4" => "from before MPEG-4 (DivX 3)", _ => m.pictures.clone() }}, which can't be shown yet"
 }
 
 /// Why it can't be shown, by what its server says, as nobody else's film is looked into just to find out.

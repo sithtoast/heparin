@@ -581,6 +581,9 @@ fn scan(path: str, single: str, mut been: Set<str>, name: str, breaks: u64, mut 
                 // Up to 0.11.2 MPEG-4 (DivX and Xvid) couldn't be shown.
                 || old.why == "its pictures are mpeg4, which can't be shown yet" || old.why == "its pictures are MPEG-4 (DivX or Xvid), which can't be shown yet"
                 || old.why.contains("MPEG-4 video pictures that can't be shown yet")
+                // Up to 0.12.0 VC-1 couldn't be shown.
+                || old.why == "its pictures are VC-1, which can't be shown yet" || old.why == "its pictures are vc1, which can't be shown yet"
+                || old.why == "its pictures are V_MS/VFW/FOURCC of a kind that can't be shown yet" || old.why == "its pictures are vc-1 of a kind that can't be shown yet"
             if old.size == found[i].size && old.changed == found[i].changed && old.at == found[i].at && old.looked > 0 && !again {
                 // Its breaks may still have to be found.
                 let cut = breaks == 0 || old.cut_for == breaks || old.why != ""

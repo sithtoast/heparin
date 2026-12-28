@@ -1,6 +1,6 @@
 /// The pictures of a film, whole and in the order they're shown, whatever they're stored as.
 ///
-/// The video chip decodes H.264 and H.265, macOS decodes MPEG-2, and `angiogram` decodes MPEG-4. VP8, VP9, AV1 and HDR films in H.265 are decoded here, which also brings
+/// The video chip decodes H.264 and H.265, macOS decodes MPEG-2, and `angiogram` decodes MPEG-4 and VC-1. VP8, VP9, AV1 and HDR films in H.265 are decoded here, which also brings
 /// HDR down to what a common screen shows.
 namespace films.pictures
 
@@ -50,6 +50,9 @@ pub struct Pictures {
     /// There are no more packets, and no more pictures.
     priv read_all: bool = false,
     priv over: bool = false,
+    /// The time in the file of the last packet, and of the last one whose picture wasn't between others.
+    priv last: i64 = 0,
+    priv turn: i64 = 0,
 }
 
 priv fn first<T>(mut v: Vec<T>) -> Option<T> { try { .Some(v.remove(0)?) } catch { std.NotFound {} => .None } }
@@ -98,6 +101,7 @@ pub fn open(path: str) -> Pictures needs { std.sys.Fs, angiogram.Mac } fails { k
         },
         "V_MPEG2" => { p.heads.push_bytes(t.setup); p.codec = .Mpeg2 },
         "V_MPEG4/ISO/ASP" => { p.heads.push_bytes(t.setup); p.codec = .Mpeg4 },
+        "V_VC1" => { p.heads.push_bytes(t.setup); p.codec = .Vc1 },
         "V_VP8" => p.kind = .Vp8,
         "V_VP9" => { p.vp9 = films.vp9.decoder(curve); p.kind = .Vp9 },
         _ => { p.av1 = films.av1.decoder(curve, matrix); p.kind = .Av1 },
@@ -131,6 +135,7 @@ priv fn Pictures.is_key(p: Pictures, d: [u8]) -> bool {
             .H264 => angiogram.h264.is_key(d, p.size),
             .Hevc => films.h265.is_key(d, p.size),
             .Mpeg4 => angiogram.mpeg4.is_key(d),
+            .Vc1 => angiogram.vc1.is_key(d, p.heads),
             // It says what kind of picture comes before each group that can be started with.
             .Mpeg2 => std.bytes.find(d, 0, std.num.min(d.len(), 64), [0, 0, 1, 179]) < d.len(),
         },
@@ -161,7 +166,9 @@ pub fn Pictures.seek(mut p: Pictures, to: i64) needs { std.sys.Fs, angiogram.Mac
             let .Some(q) = p.read() else { break }
             if p.is_key(q.data) { first = .Some(q); break }
         }
-        let good = if first is .Some(q) { q.at <= to } else { false }
+        // With VC-1, it can be shown some pictures later than the file says.
+        let slack: i64 = if p.codec == .Vc1 { 1_000_000_000 } else { 0 }
+        let good = if first is .Some(q) { q.at + slack <= to } else { false }
         if at == 0 || good {
             if first is .Some(q) { p.ahead.push(q) } else { p.over = true }
             return
@@ -235,14 +242,33 @@ priv fn pair(u: [u8], v: [u8], mut out: [u8]) {
     for i in 0..n { out[i * 2] = u[i]; out[i * 2 + 1] = v[i] }
 }
 
+/// When the picture in a packet of VC-1 is shown. Many files only have the times in the order that packets are decoded in,
+/// so those that are shown later than they come need the time of a packet further on.
+priv fn Pictures.shown_at(mut p: Pictures, q: Packet) -> i64 {
+    let before = p.last
+    p.last = q.at
+    if angiogram.vc1.is_between(q.data, p.heads) { return if q.at < p.turn { q.at } else { before } }
+    p.turn = q.at
+    let at = q.at
+    for a in p.ahead {
+        if !angiogram.vc1.is_between(a.data, p.heads) { break }
+        // Here the file has the times that they're shown at.
+        if a.at < q.at { return q.at }
+        at = a.at
+    }
+    at
+}
+
 priv fn Pictures.step_chip(mut p: Pictures, next: Option<Packet>) needs { angiogram.Mac } {
     if next is .Some(q) {
-        let at = ticks(q.at)
+        let at = ticks(if p.codec == .Vc1 { p.shown_at(q) } else { q.at })
         // Nothing that comes later is shown before this.
-        let safe = if p.ahead.is_empty() { at } else { std.i64.MAX }
+        let safe = ticks(q.at)
         for a in p.ahead { safe = std.num.min(safe, ticks(a.at)) }
         let d = std.bytes.Bytes.with_capacity(q.data.len() + p.heads.len() + 64)
         if p.is_key(q.data) { d.push_bytes(p.heads) }
+        // Many files leave out the mark in front of a picture.
+        if p.codec == .Vc1 && !(q.data.len() > 3 && q.data[0] == 0 && q.data[1] == 0 && q.data[2] <= 1) { d.push_bytes([0, 0, 1, 13]) }
         if p.size == 0 { d.push_bytes(q.data) } else {
             let i: u64 = 0
             while angiogram.h264.next_part(q.data, p.size, mut i) is .Some(r) { d.push_bytes([0, 0, 0, 1]); d.push_bytes(q.data[r.0..r.1]) }

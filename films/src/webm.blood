@@ -372,6 +372,12 @@ priv fn track(d: [u8]) -> Track {
         }
         continue(at)
     }
+    if t.codec == "V_MS/VFW/FOURCC" && t.setup.len() >= 40 {
+        // As old Windows files have it: 40 bytes about the pictures, with four letters for the codec, and then what that needs.
+        let name = korotkoff.tags.clean(std.text.from_utf8_lossy(t.setup[16..20]))
+        t.codec = if name == "WVC1" { "V_VC1" } else { name }
+        t.setup = t.setup[40..].to_vec()
+    }
     t
 }
 

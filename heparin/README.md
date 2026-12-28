@@ -204,7 +204,7 @@ Some channels send several seconds at once, and then nothing for as long. The pr
 - Take channels that come as HLS (`.m3u8`). Such channels are in the playlist, but answer with an error.
 - Be watched away from home.
 - Skip ads.
-- Show VC-1 pictures from files, or those of DivX 3. Such files are left out of channels.
+- Show pictures of DivX 3 or WMV3 from files. Such files are left out of channels.
 - Wake a Mac that's asleep.
 
 ## Tests
