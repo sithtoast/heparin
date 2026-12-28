@@ -19,7 +19,7 @@ pub struct Shape {
 }
 
 pub struct Decoder {
-    pub info: films.pcm.Info,
+    pub info: korotkoff.pcm.Info,
     /// The track to show and what it looks like, if there's one that can be shown.
     pub shape: Option<Shape> = .None,
     priv reader: films.reader.Reader,
@@ -45,7 +45,7 @@ pub struct Decoder {
 }
 
 /// What makes the sound.
-priv enum Voice { Vorbis { d: films.vorbis.Decoder }, Aac { d: films.aac.Decoder }, Ac3 { d: films.ac3.Decoder }, Mp3 { d: films.mp3.Packets }, Flac { d: films.flac.Decoder }, Dts { d: films.dts.Decoder }, TrueHd { d: films.truehd.Decoder }, Opus { d: films.opus.Decoder }, Silent }
+priv enum Voice { Vorbis { d: korotkoff.vorbis.Decoder }, Aac { d: korotkoff.aac.Decoder }, Ac3 { d: korotkoff.ac3.Decoder }, Mp3 { d: korotkoff.mp3.Packets }, Flac { d: korotkoff.flac.Decoder }, Dts { d: korotkoff_lgpl.dts.Decoder }, TrueHd { d: korotkoff_lgpl.truehd.Decoder }, Opus { d: korotkoff.opus.Decoder }, Silent }
 
 pub fn is_film(d: [u8]) -> bool { films.reader.is_film(d) }
 
@@ -148,8 +148,8 @@ pub fn shape(t: films.webm.Track) -> Option<Shape> {
 }
 
 /// The three packets that Vorbis starts with, out of one piece.
-priv fn voice(d: [u8]) -> films.vorbis.Decoder fails { films.pcm.Error } {
-    let broken: films.pcm.Error = films.pcm.Error { why: "its sound is damaged" }
+priv fn voice(d: [u8]) -> korotkoff.vorbis.Decoder fails { korotkoff.pcm.Error } {
+    let broken: korotkoff.pcm.Error = korotkoff.pcm.Error { why: "its sound is damaged" }
     if d.len() < 3 || d[0] != 2 { fail broken }
     let at: u64 = 1
     let sizes: [u64; 2] = [0; 2]
@@ -165,8 +165,8 @@ priv fn voice(d: [u8]) -> films.vorbis.Decoder fails { films.pcm.Error } {
     let a: u64 = at + sizes[0]
     let b: u64 = a + sizes[1]
     if b > d.len() { fail broken }
-    let v: films.vorbis.Decoder = films.vorbis.single(d[at..a], d[a..b], d[b..])?
-    let _ = films.pcm.check(v.info.format)?
+    let v: korotkoff.vorbis.Decoder = korotkoff.vorbis.single(d[at..a], d[a..b], d[b..])?
+    let _ = korotkoff.pcm.check(v.info.format)?
     v
 }
 
@@ -180,48 +180,48 @@ priv fn first(mut r: films.reader.Reader, number: u64, whole: fn([u8]) -> bool) 
 }
 
 /// Sound that can be played, and what it is.
-priv struct Heard { voice: Voice, format: films.pcm.Format, name: str }
+priv struct Heard { voice: Voice, format: korotkoff.pcm.Format, name: str }
 
 /// Finds out how to play the sound of a track.
-priv fn hear(mut r: films.reader.Reader, t: films.webm.Track) -> Heard needs { std.sys.Fs } fails { films.pcm.Error } {
-    if t.packed { fail films.pcm.Error { why: "" } }
-    if t.codec == "A_VORBIS" { let v: films.vorbis.Decoder = voice(t.setup)?; return Heard { format: v.info.format, voice: .Vorbis { d: v }, name: "Vorbis" } }
+priv fn hear(mut r: films.reader.Reader, t: films.webm.Track) -> Heard needs { std.sys.Fs } fails { korotkoff.pcm.Error } {
+    if t.packed { fail korotkoff.pcm.Error { why: "" } }
+    if t.codec == "A_VORBIS" { let v: korotkoff.vorbis.Decoder = voice(t.setup)?; return Heard { format: v.info.format, voice: .Vorbis { d: v }, name: "Vorbis" } }
     if t.codec.starts_with("A_AAC") {
-        let v: films.aac.Decoder = films.aac.decoder(t.setup)?
+        let v: korotkoff.aac.Decoder = korotkoff.aac.decoder(t.setup)?
         return Heard { format: v.info.format, name: if v.dull { "HE-AAC without its high tones" } else { "AAC" }, voice: .Aac { d: v } }
     }
     if t.codec.starts_with("A_AC3") || t.codec == "A_EAC3" {
-        let v: films.ac3.Decoder = films.ac3.decoder(first(mut r, t.number, films.ac3.is_ac3))?
+        let v: korotkoff.ac3.Decoder = korotkoff.ac3.decoder(first(mut r, t.number, korotkoff.ac3.is_ac3))?
         return Heard { format: v.info.format, name: v.info.kind.clone(), voice: .Ac3 { d: v } }
     }
     if t.codec.starts_with("A_DTS") {
-        let v: films.dts.Decoder = films.dts.decoder(first(mut r, t.number, films.dts.is_dts))?
+        let v: korotkoff_lgpl.dts.Decoder = korotkoff_lgpl.dts.decoder(first(mut r, t.number, korotkoff_lgpl.dts.is_dts))?
         return Heard { format: v.info.format, name: v.info.kind.clone(), voice: .Dts { d: v } }
     }
     if t.codec == "A_TRUEHD" || t.codec == "A_MLP" {
-        let v: films.truehd.Decoder = films.truehd.decoder(first(mut r, t.number, films.truehd.is_truehd))?
+        let v: korotkoff_lgpl.truehd.Decoder = korotkoff_lgpl.truehd.decoder(first(mut r, t.number, korotkoff_lgpl.truehd.is_truehd))?
         return Heard { format: v.info.format, name: v.info.kind.clone(), voice: .TrueHd { d: v } }
     }
     if t.codec == "A_MPEG/L3" {
-        let v: films.mp3.Packets = films.mp3.packets(first(mut r, t.number, films.mp3.is_frame))?
+        let v: korotkoff.mp3.Packets = korotkoff.mp3.packets(first(mut r, t.number, korotkoff.mp3.is_frame))?
         return Heard { format: v.info.format, name: "MP3", voice: .Mp3 { d: v } }
     }
     if t.codec == "A_FLAC" {
-        if !films.flac.is_flac(t.setup) { fail films.pcm.Error { why: "its sound is damaged" } }
-        let v: films.flac.Decoder = films.flac.open(t.setup)?
+        if !korotkoff.flac.is_flac(t.setup) { fail korotkoff.pcm.Error { why: "its sound is damaged" } }
+        let v: korotkoff.flac.Decoder = korotkoff.flac.open(t.setup)?
         return Heard { format: v.info.format, name: "FLAC", voice: .Flac { d: v } }
     }
     if t.codec == "A_OPUS" {
-        let v: films.opus.Decoder = if films.opus.is_head(t.setup) { films.opus.decoder(t.setup)? } else { films.opus.plain_decoder(std.num.min(t.channels, 255).to_u32())? }
+        let v: korotkoff.opus.Decoder = if korotkoff.opus.is_head(t.setup) { korotkoff.opus.decoder(t.setup)? } else { korotkoff.opus.plain_decoder(std.num.min(t.channels, 255).to_u32())? }
         return Heard { format: v.info.format, name: "Opus", voice: .Opus { d: v } }
     }
-    fail films.pcm.Error { why: "" }
+    fail korotkoff.pcm.Error { why: "" }
 }
 
-pub fn open(path: str) -> Decoder needs { std.sys.Fs } fails { films.pcm.Error } { open_as(path, films.tracks.Like {})? }
+pub fn open(path: str) -> Decoder needs { std.sys.Fs } fails { korotkoff.pcm.Error } { open_as(path, films.tracks.Like {})? }
 
 /// The same, with the sound that someone would like if there's a choice.
-pub fn open_as(path: str, like: films.tracks.Like) -> Decoder needs { std.sys.Fs } fails { films.pcm.Error } {
+pub fn open_as(path: str, like: films.tracks.Like) -> Decoder needs { std.sys.Fs } fails { korotkoff.pcm.Error } {
     let r: films.reader.Reader = films.reader.open(path)?
     learn(mut r)
     let shown: Option<Shape> = .None
@@ -239,16 +239,16 @@ pub fn open_as(path: str, like: films.tracks.Like) -> Decoder needs { std.sys.Fs
     for i in films.tracks.voices(r.tracks, like) {
         let t: films.webm.Track = r.tracks[i].clone()
         heard = try { .Some(hear(mut r, t)?) } catch {
-            films.pcm.Error { why } => { if sound.is_empty() { sound = if why == "its sound is damaged" { "damaged sound" } else { named(t.codec) } }; .None },
+            korotkoff.pcm.Error { why } => { if sound.is_empty() { sound = if why == "its sound is damaged" { "damaged sound" } else { named(t.codec) } }; .None },
         }
         if heard.is_some() { track = t.number; break }
         mute.push(t.number)
     }
     if shown.is_none() && heard.is_none() {
         let both: str = if picture.is_empty() { sound } else if sound.is_empty() { picture } else { "$picture and $sound" }
-        fail films.pcm.Error { why: if both.is_empty() { "it has no pictures or sound in it" } else { "it holds $both, which can't be played yet" } }
+        fail korotkoff.pcm.Error { why: if both.is_empty() { "it has no pictures or sound in it" } else { "it holds $both, which can't be played yet" } }
     }
-    let info: films.pcm.Info = films.pcm.Info { kind: r.kind.clone(), format: films.pcm.Format { rate: 48000, channels: 2 } }
+    let info: korotkoff.pcm.Info = korotkoff.pcm.Info { kind: r.kind.clone(), format: korotkoff.pcm.Format { rate: 48000, channels: 2 } }
     if r.length > 0 { info.kbps = std.f64.min(r.size.to_f64() * 8.0e6 / r.length.to_f64() + 0.5, 4.0e9).to_u32() }
     let first: str = if shown is .Some(s) { "$picture, ${s.w}×${s.h}" } else if picture.is_empty() { "" } else { "$picture pictures that can't be shown yet" }
     let title: str = r.title.clone()

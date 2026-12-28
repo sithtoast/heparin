@@ -1,1 +1,1 @@
-Workspace { members: ["relay", "films", "heparin", "angiogram", "angiogram/examples"] }
+Workspace { members: ["relay", "films", "korotkoff", "korotkoff/examples", "korotkoff-lgpl", "heparin", "angiogram", "angiogram/examples"] }

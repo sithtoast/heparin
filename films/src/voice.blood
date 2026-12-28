@@ -14,7 +14,7 @@ pub struct Voice {
 }
 
 /// Films without sound are silent.
-pub fn open(path: str, tongue: str = "") -> Voice needs { std.sys.Fs } fails { films.pcm.Error } {
+pub fn open(path: str, tongue: str = "") -> Voice needs { std.sys.Fs } fails { korotkoff.pcm.Error } {
     Voice { d: films.film.open_as(path, films.tracks.Like { voice: tongue.clone() })? }
 }
 

@@ -80,12 +80,12 @@ priv fn heads(s: [u8], hevc: bool) -> std.bytes.Bytes {
 }
 
 /// Opens the pictures of a film. It fails for those that nothing here can decode.
-pub fn open(path: str) -> Pictures needs { std.sys.Fs, angiogram.Mac } fails { films.pcm.Error } {
+pub fn open(path: str) -> Pictures needs { std.sys.Fs, angiogram.Mac } fails { korotkoff.pcm.Error } {
     let r = films.reader.open(path)?
     films.film.learn(mut r)
-    let .Some(i) = films.film.pictures(r) else { fail films.pcm.Error { why: "it has no pictures" } }
+    let .Some(i) = films.film.pictures(r) else { fail korotkoff.pcm.Error { why: "it has no pictures" } }
     let t = r.tracks[i].clone()
-    let .Some(shape) = films.film.shape(t) else { fail films.pcm.Error { why: "its pictures are ${films.film.named(t.codec)} of a kind that can't be shown yet" } }
+    let .Some(shape) = films.film.shape(t) else { fail korotkoff.pcm.Error { why: "its pictures are ${films.film.named(t.codec)} of a kind that can't be shown yet" } }
     let p = Pictures { shape, turned: t.turned, reader: r, track: t.number, kind: .Chip, size: 0, heads: std.bytes.Bytes.new(), codec: .H264, chip: Vec.new_linear<angiogram.Decoder>() }
     let (curve, matrix) = (std.num.min(t.curve, 255).to_u32(), std.num.min(t.matrix, 255).to_u32())
     match t.codec {
@@ -103,7 +103,7 @@ pub fn open(path: str) -> Pictures needs { std.sys.Fs, angiogram.Mac } fails { f
     }
     if p.kind == .Chip {
         let ok = try { p.chip.push_linear(angiogram.open_decoder(p.codec)?); true } catch { angiogram.Error { .. } => false }
-        if !ok { p.close(); fail films.pcm.Error { why: "macOS has no decoder for its pictures" } }
+        if !ok { p.close(); fail korotkoff.pcm.Error { why: "macOS has no decoder for its pictures" } }
     }
     p
 }

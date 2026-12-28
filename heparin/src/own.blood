@@ -155,11 +155,11 @@ fn Out.film(mut o: Out, a: heparin.folders.Airing, path: str, mut encoder: angio
     let stop = if a.stop > 0 { std.num.min(start + a.stop.to_i64() * 90, end) } else { end }
     let offset = (begin - start) * 100000 / 9
     let voice: Vec<films.voice.Voice> = []
-    let good = try { voice.push(films.voice.open(path)?); true } catch { films.pcm.Error { .. } => false }
+    let good = try { voice.push(films.voice.open(path)?); true } catch { korotkoff.pcm.Error { .. } => false }
     if !good { return false }
     // Its sound begins where that of the one before ended.
     voice[0].seek(offset + (o.heard.to_i64() * 15 / 8 - begin) * 100000 / 9)
-    let opened: Option<films.pictures.Pictures> = try { .Some(films.pictures.open(path)?) } catch { films.pcm.Error { .. } => .None }
+    let opened: Option<films.pictures.Pictures> = try { .Some(films.pictures.open(path)?) } catch { korotkoff.pcm.Error { .. } => .None }
     let .Some(p) = move opened else { return false }
     defer films.pictures.Pictures.close(move p)
     p.seek(offset)

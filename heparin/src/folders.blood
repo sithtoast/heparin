@@ -396,7 +396,7 @@ fn one(path: str, breaks: u64) -> Seen needs { std.sys.Fs, std.tasks.Tasks, std.
         let got = p.next().is_some()
         p.close()
         if got { Seen { ms, cuts: heparin.breaks.find(path, ms, breaks)? } } else { Seen { why: "its pictures can't be decoded" } }
-    } catch { films.pcm.Error { why } => Seen { why: if why == UNREAD && heparin.plex.is_far(path) { AWAY.clone() } else { why } } }
+    } catch { korotkoff.pcm.Error { why } => Seen { why: if why == UNREAD && heparin.plex.is_far(path) { AWAY.clone() } else { why } } }
 }
 
 /// Looks at files, one after the other, and says a line for each. It's a program of its own, as a damaged file can end it.
