@@ -22,6 +22,8 @@ pub struct Folder {
     name: str = "",
     /// In no particular order, instead of by name.
     shuffle: bool = false,
+    /// One episode of each show in turn, with those of a show in their order. Films in one folder take turns like a show.
+    turns: bool = false,
     number: u64 = 0,
     /// Films begin only at so many minutes of the hour, or at any time with 0.
     every: u64 = 0,
@@ -30,13 +32,15 @@ pub struct Folder {
     /// Films are interrupted for some of these about every so many minutes, for up to so many minutes. 0 doesn't interrupt them.
     breaks: u64 = 0,
     break_length: u64 = 2,
-    /// More folders for the same channel.
+    /// More folders for the same channel, or single films.
     more: Vec<str> = [],
     slots: Vec<Slot> = [],
     /// A PNG file. Without one, `logo.png` in the folder is taken if it's there.
     logo: str = "",
     /// Whether it's also in a corner of the picture while a film is on.
     corner: bool = false,
+    /// What tells it apart from another channel that begins with the same folder. Nothing goes by the folder.
+    tag: str = "",
 }
 
 @derive(std.Json)
@@ -81,6 +85,11 @@ pub struct Settings {
     guide_music: str = "",
     /// Folders with films and episodes, each of which is a channel.
     folders: Vec<Folder> = [],
+    /// Where the films and shows are, to look for some that would go together on a channel.
+    library: Vec<str> = [],
+    /// The address of a Plex server that knows their genres, and what it lets this program in with.
+    plex: str = "",
+    plex_token: str = "",
 }
 
 pub struct Wrong { why: str }
@@ -107,6 +116,11 @@ pub fn wrong(s: Settings) -> str {
     if s.keep_free > 100000 { return "`keep_free` can't be more than 100000" }
     if s.recordings != "" && !s.recordings.starts_with("/") && !s.recordings.starts_with("~/") { return "`recordings` has to be a whole path that begins with / or ~/" }
     if s.guide_music != "" && !s.guide_music.starts_with("/") && !s.guide_music.starts_with("~/") { return "`guide_music` has to be a whole path that begins with / or ~/" }
+    if s.library.len() > 100 { return "there can't be more than 100 folders in `library`" }
+    for p in s.library { if !p.starts_with("/") && !p.starts_with("~/") { return "each folder with films and shows has to be a whole path that begins with / or ~/" } }
+    if s.plex != "" && !s.plex.starts_with("http://") && !s.plex.starts_with("https://") { return "the address of Plex has to start with http:// or https://" }
+    // It goes into a line of a file for curl.
+    for b in std.bytes.of_str(s.plex_token) { if !(b >= 48 && b <= 57) && !(b | 32 >= 97 && b | 32 <= 122) && b != 45 && b != 95 { return "Plex's token can only have letters, digits, - and _" } }
     if s.folders.len() > 100 { return "there can't be more than 100 `folders`" }
     for i in 0..s.folders.len() {
         let f = s.folders[i].clone()
@@ -119,7 +133,10 @@ pub fn wrong(s: Settings) -> str {
         if f.breaks > 0 && (f.breaks < 5 || f.breaks > 120) { return "the breaks in ${f.name} have to be 5 to 120 minutes apart" }
         if f.break_length < 1 || f.break_length > 15 { return "a break in ${f.name} can take 1 to 15 minutes" }
         if f.breaks > 0 && f.trailers == "" { return "breaks in ${f.name} need a folder with ads or trailers" }
-        if f.more.len() > 100 { return "${f.name} can't have more than 100 folders" }
+        if f.more.len() > 1000 { return "${f.name} can't have more than 1000 folders and films" }
+        if f.shuffle && f.turns { return "${f.name} can have its shows take turns or be in no order, not both" }
+        for b in std.bytes.of_str(f.tag) { if !(b >= 48 && b <= 57) && !(b >= 97 && b <= 122) { return "the `tag` of ${f.name} can only have small letters and digits" } }
+        if f.tag.len() > 40 { return "the `tag` of ${f.name} is too long" }
         for m in 0..f.more.len() {
             if !f.more[m].starts_with("/") && !f.more[m].starts_with("~/") { return "each folder of ${f.name} has to be a whole path that begins with / or ~/" }
             if f.more[m] == f.path || f.more[m] == f.trailers { return "${f.name} has the folder ${f.more[m]} twice" }
@@ -132,7 +149,7 @@ pub fn wrong(s: Settings) -> str {
             if t.start > 1439 || t.length > 1440 { return "a time for ${f.name} isn't a time of the day" }
             if t.show.len() > 500 { return "a name in the times for ${f.name} is too long" }
         }
-        for k in 0..i { if s.folders[k].path == f.path { return "the folder ${f.path} is there twice" } }
+        for k in 0..i { if heparin.folders.id(s.folders[k]) == heparin.folders.id(f) { return "the folder ${f.path} is there twice" } }
     }
     ""
 }
@@ -159,6 +176,7 @@ pub fn settings_text(s: Settings) -> str {
         "\"port\": ${s.port}", "\"network\": ${s.network}", "\"manage_from_network\": ${s.manage_from_network}", "\"refresh_hours\": ${s.refresh_hours}",
         "\"recordings\": ${std.json.encode(s.recordings)}", "\"before\": ${s.before}", "\"after\": ${s.after}", "\"keep_free\": ${s.keep_free}", "\"stay_awake\": ${s.stay_awake}",
         "\"guide_channel\": ${s.guide_channel}", "\"guide_picture\": ${s.guide_picture}", "\"guide_music\": ${std.json.encode(s.guide_music)}", "\"folders\": ${whole(s.folders)}",
+        "\"library\": ${rows(s.library)}", "\"plex\": ${std.json.encode(s.plex)}", "\"plex_token\": ${std.json.encode(s.plex_token)}",
     ]
     "{\n  ${std.text.join(lines, ",\n  ")}\n}\n"
 }
@@ -197,9 +215,9 @@ test "settings" {
 }
 
 test "settings come back as they were written" {
-    let s = Settings { playlist: "http://a/b?c=\"d\"\\", guides: ["/x y.xml", "http://é"], port: 81, network: false, streams: 3, convert: true, mbit: 5, manage_from_network: true, refresh_hours: 9, cushion: 0, rewind: 7, recordings: "~/My \"TV\"", before: 0, after: 9, keep_free: 0, stay_awake: false, guide_channel: false, guide_music: "/M \"1\"", folders: [Folder { path: "/a \"b\"", name: "Films", shuffle: true, number: 901 }] }
+    let s = Settings { playlist: "http://a/b?c=\"d\"\\", guides: ["/x y.xml", "http://é"], port: 81, network: false, streams: 3, convert: true, mbit: 5, manage_from_network: true, refresh_hours: 9, cushion: 0, rewind: 7, recordings: "~/My \"TV\"", before: 0, after: 9, keep_free: 0, stay_awake: false, guide_channel: false, guide_music: "/M \"1\"", folders: [Folder { path: "/a \"b\"", name: "Films", shuffle: true, number: 901 }], library: ["~/TV"], plex: "http://a:32400", plex_token: "a-B_9" }
     let text = settings_text(s)
     assert std.json.encode(std.json.decode<Settings>(text)?) == std.json.encode(s)
-    assert text.lines().len() == 28
-    assert wrong(s) == "" && wrong(Settings { port: 0 }) != "" && wrong(Settings { port: 70000 }) != "" && wrong(Settings { refresh_hours: 0 }) != "" && wrong(Settings { cushion: 61 }) != "" && wrong(Settings { rewind: 721 }) != "" && wrong(Settings { recordings: "films" }) != "" && wrong(Settings { after: 181 }) != "" && wrong(Settings { guide_music: "songs" }) != ""
+    assert text.lines().len() == 33
+    assert wrong(s) == "" && wrong(Settings { port: 0 }) != "" && wrong(Settings { port: 70000 }) != "" && wrong(Settings { refresh_hours: 0 }) != "" && wrong(Settings { cushion: 61 }) != "" && wrong(Settings { rewind: 721 }) != "" && wrong(Settings { recordings: "films" }) != "" && wrong(Settings { after: 181 }) != "" && wrong(Settings { guide_music: "songs" }) != "" && wrong(Settings { library: ["TV"] }) != "" && wrong(Settings { plex: "a:1" }) != "" && wrong(Settings { plex_token: "a\"\nurl" }) != ""
 }

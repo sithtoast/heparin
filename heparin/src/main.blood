@@ -1,7 +1,7 @@
 namespace heparin
 
 /// Also in `package.blood` and in the app's project. `test/settings_test.py` says when they differ.
-pub const VERSION: str = "0.7.0"
+pub const VERSION: str = "0.8.0"
 
 /// The version, and when this program was built, which tells apart builds of the same version.
 pub fn version(program: str) -> str needs { std.sys.Fs, std.sys.Clock } {
@@ -86,7 +86,7 @@ pub fn main() -> u8 needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.
         return 0
     }
     // `_rebuild` does the same without fetching anything.
-    let refresh = args.len() == 2 && (args[0] == "_refresh" || args[0] == "_rebuild")
+    let refresh = args.len() == 2 && (args[0] == "_refresh" || args[0] == "_rebuild" || args[0] == "_ideas")
     if args.len() != 1 && !refresh {
         std.sys.Stdio.eprintln("usage: heparin SETTINGS.json")
         return 2
@@ -94,6 +94,10 @@ pub fn main() -> u8 needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.
     let path = args[args.len() - 1].clone()
     try {
         let settings = read_settings(path)?
+        if args[0] == "_ideas" {
+            std.sys.Stdio.write_out("${heparin.folders.find_ideas(settings, folder(path), std.sys.Env.var_non_empty("HOME") ?? "")}\n")?
+            return 0
+        }
         if refresh {
             std.sys.Stdio.write_out(std.json.encode(heparin.refresh.run(settings, folder(path), args[0] == "_refresh", std.sys.Env.var_non_empty("HOME") ?? "")))?
             return 0

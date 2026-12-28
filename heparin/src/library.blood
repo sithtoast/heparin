@@ -1,0 +1,426 @@
+/// The user's films and shows, and which of them go together: what their folders, the `.nfo` files next to them and a Plex server
+/// say about genres, years and networks. Nothing about them goes to any other place.
+namespace heparin.folders
+
+/// A film or a show.
+@derive(std.Json)
+pub struct Title {
+    name: str,
+    year: u64 = 0,
+    show: bool = false,
+    genres: Vec<str> = [],
+    /// The network or studio.
+    network: str = "",
+    /// Lists that someone made in Plex, or tags in an `.nfo` file.
+    lists: Vec<str> = [],
+    /// Its folder, or its file for a film. A show can be in several.
+    paths: Vec<str> = [],
+}
+
+/// Some that would make a channel. `kind` is `genre`, `list`, `network`, `years`, or `both` for a genre of some years.
+@derive(std.Json)
+pub struct Idea { name: str, kind: str, show: bool, titles: Vec<u64> }
+
+/// What came of it, for the page.
+@derive(std.Json)
+pub struct Library { at: u64 = 0, titles: Vec<Title> = [], ideas: Vec<Idea> = [], notes: Vec<str> = [] }
+
+const MOST_TITLES: u64 = 20000
+const MOST_IDEAS: u64 = 80
+/// A channel can't have more folders than this.
+const MOST_IN_IDEA: u64 = 1000
+/// How many episodes or films Plex is asked for at once, and how many times at most.
+const PAGE: u64 = 1000
+const PAGES: u64 = 200
+
+/// The same genre has other names in other places.
+fn genre(raw: str) -> str {
+    let low = heparin.m3u.lower(raw.trim())
+    match low {
+        "sci-fi" | "scifi" | "sci fi" | "science-fiction" | "science fiction" => "Science fiction",
+        "children" | "kids" | "children's" => "Children",
+        "animated" | "animation" => "Animation",
+        "romantic comedy" | "rom-com" => "Romantic comedy",
+        "documentaries" | "documentary" => "Documentary",
+        "musical" | "musicals" => "Musical",
+        _ => raw.trim(),
+    }
+}
+
+/// Puts `x` in the list, unless it's there already.
+fn put(mut list: Vec<str>, x: str) {
+    if x == "" || x.len() > 100 { return }
+    for y in list { if heparin.m3u.lower(y) == heparin.m3u.lower(x) { return } }
+    list.push(x.clone())
+}
+
+fn put_genre(mut list: Vec<str>, raw: str) {
+    // Some write several into one.
+    for a in raw.replace(" / ", ",").replace("|", ",").split(",") { put(mut list, genre(a)) }
+}
+
+/// What's in each `<name>` of an `.nfo` file.
+fn inside(text: str, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while out.len() < 50 {
+        let from = std.text.find_from(text, "<$name", at) ?? text.len()
+        if from >= text.len() { break }
+        at = from + name.len() + 1
+        // Not one that only begins the same.
+        if at >= text.len() || !(text.byte(at) == 62 || text.byte(at) == 32) { continue }
+        let open = std.text.find_from(text, ">", at) ?? text.len()
+        let end = std.text.find_from(text, "</$name>", open) ?? text.len()
+        if end >= text.len() { break }
+        out.push(heparin.guide.plain(text[open + 1..end].clone()).trim())
+        at = end
+    }
+    out
+}
+
+/// The year in `Title (1985)`, and the title without it.
+fn dated(name: str) -> (str, u64) {
+    let n = name.len()
+    if n > 7 && name.ends_with(")") && name.byte(n - 6) == 40 && digits(name, n - 5) == 4 { (name[..n - 6].clone().trim(), std.num.parse_u64(name[n - 5..n - 1].clone()) ?? 0) } else { (name.clone(), 0) }
+}
+
+/// Adds what an `.nfo` file says, if it's there.
+fn Title.read(mut t: Title, path: str) -> bool needs { std.sys.Fs } {
+    let size = try { std.sys.Fs.stat(path)?.len } catch { std.sys.IoError { .. } => 0 }
+    if size == 0 || size > 2097152 { return false }
+    let text = try { heparin.guide.text_of(std.sys.Fs.read(path)?) } catch { std.sys.IoError { .. } => "" }
+    for g in inside(text, "genre") { put_genre(mut t.genres, g) }
+    for g in inside(text, "tag") { put(mut t.lists, g) }
+    if t.network == "" { for s in inside(text, "studio") { if s != "" { t.network = s.clone(); break } } }
+    for tag in ["year", "premiered"] { for y in inside(text, tag) { if t.year == 0 && digits(y, 0) >= 4 { t.year = std.num.parse_u64(y[..4].clone()) ?? 0 } } }
+    text != ""
+}
+
+/// Whether there's a folder at a path, where a link leads, too.
+fn is_folder(path: str, e: std.sys.DirEntry) -> bool needs { std.sys.Fs } {
+    if e.kind == .Dir { return true }
+    if e.kind != .Symlink { return false }
+    try { std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?.kind == .Dir } catch { std.sys.IoError { .. } => false }
+}
+
+/// Finds the films and shows in a folder and those in it. Says whether the folder can be read.
+fn walk(dir: str, depth: u64, mut been: Set<str>, mut out: Vec<Title>) -> bool needs { std.sys.Fs } {
+    let all: Option<Vec<std.sys.DirEntry>> = try { let s = std.sys.Fs.stat(std.sys.Fs.resolve(dir)?)?; if been.insert("${s.dev}/${s.inode}") { .Some(std.sys.Fs.list(dir)?) } else { .Some([]) } } catch { std.sys.IoError { .. } => .None }
+    let .Some(all) = all else { return false }
+    let (films, folders): (Vec<str>, Vec<str>) = ([], [])
+    let (episodes, seasons): (u64, u64) = (0, 0)
+    let told = false
+    for e in all {
+        if e.name.starts_with(".") { continue }
+        if is_film(e.name) {
+            let low = heparin.m3u.lower(e.name)
+            if low.starts_with("sample.") || low.contains("-sample.") || low.contains(".sample.") { continue }
+            if numbered(e.name) is .Some(_) { episodes += 1 }
+            films.push(e.name.clone())
+        } else if e.name == "tvshow.nfo" { told = true } else if is_folder("$dir/${e.name}", e) { folders.push(e.name.clone()); if is_season(e.name) { seasons += 1 } }
+    }
+    // Those of a film are also in folders with such names.
+    if told || (seasons > 0 && films.len() == 0) || (films.len() > 0 && episodes * 2 >= films.len()) {
+        // Several shows can be in one folder, without any of their own.
+        let names = Set.new<str>()
+        for f in films { if titled(f).2 != "" { names.insert(heparin.m3u.lower(titled(f).0)) } }
+        if told || names.len() <= 1 {
+            let (name, year) = dated(pretty(last(dir)))
+            let t = Title { name: if name == "" { last(dir) } else { name }, year, show: true, paths: [dir.clone()] }
+            let _ = t.read("$dir/tvshow.nfo")
+            if out.len() < MOST_TITLES { out.push(t) }
+            return true
+        }
+    }
+    for f in films {
+        if out.len() >= MOST_TITLES || numbered(f) is .Some(_) { continue }
+        let stem = f[..f.len() - ending(f).len() - 1].clone()
+        let (name, year) = dated(pretty(stem))
+        let t = Title { name: if name == "" { stem.clone() } else { name }, year, paths: ["$dir/$f"] }
+        if films.len() == 1 {
+            // The folder often says it better than the file.
+            let (other, year) = dated(pretty(last(dir)))
+            if year > 0 { t.name = other; t.year = year }
+        }
+        if !t.read("$dir/$stem.nfo") && films.len() == 1 { let _ = t.read("$dir/movie.nfo") }
+        out.push(t)
+    }
+    folders.sort_by { a, b => sorting(a).cmp(sorting(b)) }
+    for f in folders {
+        if depth == 0 || (films.len() > 0 && is_more(f)) { continue }
+        let _ = walk("$dir/$f", depth - 1, mut been, mut out)
+    }
+    true
+}
+
+/// Whether a folder next to a film has only what goes with it.
+fn is_more(name: str) -> bool {
+    let low = heparin.m3u.lower(name)
+    for w in ["featurettes", "behind the scenes", "deleted scenes", "interviews", "scenes", "shorts", "trailers", "extras", "other", "bonus", "specials", "sample", "subs", "subtitles"] { if low == w { return true } }
+    false
+}
+
+// What Plex says. Only what's of use here is named; the rest of its answers is passed over.
+@derive(std.Json)
+struct Tag { tag: str = "" }
+@derive(std.Json)
+struct Piece { file: str = "" }
+@derive(std.Json)
+struct Media { @std.Json(rename: "Part") pieces: Vec<Piece> = [] }
+@derive(std.Json)
+struct Meta {
+    @std.Json(rename: "ratingKey") key: str = "",
+    @std.Json(rename: "grandparentRatingKey") of: str = "",
+    title: str = "",
+    year: u64 = 0,
+    studio: str = "",
+    @std.Json(rename: "Genre") genres: Vec<Tag> = [],
+    @std.Json(rename: "Collection") lists: Vec<Tag> = [],
+    @std.Json(rename: "Media") media: Vec<Media> = [],
+}
+@derive(std.Json)
+struct Folded { key: str = "", title: str = "", @std.Json(rename: "type") kind: str = "" }
+@derive(std.Json)
+struct Box {
+    @std.Json(rename: "totalSize") all: u64 = 0,
+    @std.Json(rename: "Directory") folded: Vec<Folded> = [],
+    @std.Json(rename: "Metadata") found: Vec<Meta> = [],
+}
+@derive(std.Json)
+struct Answer { @std.Json(rename: "MediaContainer") box: Box = Box {} }
+
+struct Plex { base: str, token: str, folder: str }
+struct Refused { why: str }
+
+/// Asks Plex. The token goes in through a pipe, as others on this computer can see a program's arguments, and to no other address.
+fn Plex.ask(p: Plex, path: str) -> Box needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let url = try { relay.Url.parse("${p.base}$path")? } catch { relay.Malformed { why } => fail Refused { why } }
+    let to = "${p.folder}/plex.${std.sys.Process.pid()}"
+    let cmd = std.sys.command("/usr/bin/curl")
+    cmd.args = ["-q", "--silent", "--globoff", "--compressed", "--proto", "=http,https", "--connect-timeout", "8", "--max-time", "120", "--max-filesize", "300000000", "--user-agent", "heparin", "--write-out", "%{http_code}", "--output", to.clone(), "--config", "-"]
+    let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: false, reset_sigpipe: true }
+    let said = std.bytes.Bytes.new()
+    let code = try {
+        let c = std.sys.spawn_io(cmd, options)?
+        let told = "${url.curl_line()}header = \"X-Plex-Token: ${p.token}\"\nheader = \"X-Plex-Client-Identifier: heparin\"\nheader = \"Accept: application/json\"\n"
+        try { std.sys.IoChild.write_all(mut c, told)? } catch { std.sys.IoError { .. } => () }
+        std.sys.IoChild.close_stdin(mut c)
+        while (try { std.sys.IoChild.read_stdout_within(mut c, mut said, 130000000000)? } catch { std.sys.IoError { .. } => 0 }) > 0 {}
+        match std.sys.IoChild.wait(move c)? { .Code(code) => code, _ => 2 }
+    } catch { std.sys.IoError { .. } => 2 }
+    let status = said.to_str() ?? ""
+    let text = try { std.sys.Fs.read_text(to)? } catch { _ => "" }
+    std.sys.Fs.remove(to) ?? ()
+    if status == "401" || status == "403" { fail Refused { why: "Plex doesn't accept the token" } }
+    if code != 0 { fail Refused { why: "Plex can't be reached: ${relay.curl_says(code)}" } }
+    if status != "200" { fail Refused { why: "Plex answered with the error $status" } }
+    try { std.json.decode<Answer>(text)?.box } catch { _ => fail Refused { why: "Plex gave an answer that Heparin can't read" } }
+}
+
+/// All there is of a list, a page at a time.
+fn Plex.all(p: Plex, path: str) -> Vec<Meta> needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let out: Vec<Meta> = []
+    for _ in 0..PAGES {
+        let b = p.ask("$path&X-Plex-Container-Start=${out.len()}&X-Plex-Container-Size=$PAGE")?
+        let n = b.found.len()
+        for m in b.found { out.push(m.clone()) }
+        if n == 0 || out.len() >= b.all { break }
+    }
+    out
+}
+
+/// The folder of the show that an episode belongs to.
+fn show_folder(file: str) -> str {
+    let all = parts(file)
+    let n = if all.len() > 0 { all.len() - 1 } else { 0 }
+    while n > 1 && is_season(all[n - 1]) { n -= 1 }
+    let some: Vec<str> = []
+    for i in 0..n { some.push(all[i].clone()) }
+    "/${std.text.join(some, "/")}"
+}
+
+/// All that Plex has, with the paths as Plex sees them.
+fn Plex.titles(p: Plex, mut notes: Vec<str>) -> Vec<Title> needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let out: Vec<Title> = []
+    for s in p.ask("/library/sections")?.folded {
+        if s.kind != "movie" && s.kind != "show" { continue }
+        let show = s.kind == "show"
+        let n: u64 = if show { 2 } else { 1 }
+        let at = "/library/sections/${s.key}"
+        let places = Map.new<str, u64>()
+        let first = out.len()
+        for m in p.all("$at/all?type=$n")? {
+            if out.len() >= MOST_TITLES { break }
+            let t = Title { name: m.title.clone(), year: m.year, show, network: m.studio.clone() }
+            for g in m.genres { put_genre(mut t.genres, g.tag) }
+            for g in m.lists { put(mut t.lists, g.tag) }
+            for x in m.media { for f in x.pieces { put(mut t.paths, f.file.replace("\\", "/")) } }
+            places.insert(m.key.clone(), out.len())
+            out.push(t)
+        }
+        // A list may only have the first genres of each. Going by genre gets all of them.
+        let genres = try { p.ask("$at/genre?type=$n")?.folded.clone() } catch { Refused { .. } => [] }
+        let whole = out.len() - first
+        let same: u64 = 0
+        for g in genres {
+            if g.title == "" || g.key == "" { continue }
+            let path = if g.key.starts_with("/") { "${g.key}${if g.key.contains("?") { "" } else { "?type=$n" }}" } else { "$at/all?type=$n&genre=${g.key}" }
+            let these: Vec<Meta> = try { p.all(path)? } catch { Refused { .. } => [] }
+            // One that doesn't know about genres gives everything for each.
+            if these.len() == whole && whole > 5 { same += 1; if same > 1 { notes.push("Plex can't sort “${s.title}” by genre, so only the first genres of each are known."); break } }
+            if these.len() == whole && whole > 5 { continue }
+            for m in these { if places.lookup(m.key) is .Some(i) { put_genre(mut out[i].genres, g.title) } }
+        }
+        if show {
+            for m in p.all("$at/all?type=4&excludeElements=Genre,Director,Writer,Role,Image,UltraBlurColors&excludeFields=summary,tagline")? {
+                let .Some(i) = places.lookup(m.of) else { continue }
+                for x in m.media { for f in x.pieces { if f.file != "" { put(mut out[i].paths, show_folder(f.file.replace("\\", "/"))) } } }
+            }
+        }
+    }
+    out
+}
+
+/// By what a title from Plex can be told in the folders here.
+fn keys(t: Title) -> Vec<str> {
+    let kind = if t.show { "s" } else { "f" }
+    let name = heparin.m3u.lower(t.name)
+    let out: Vec<str> = []
+    for p in t.paths { out.push("$kind/${heparin.m3u.lower(last(p))}") }
+    if t.year > 0 { out.push("$kind|$name|${t.year}") }
+    out.push("$kind|$name")
+    out
+}
+
+/// Adds what Plex knows to what's in the folders here. What isn't in them counts if it's at the same path on this computer.
+/// Returns how many aren't to be found.
+fn merge(mut here: Vec<Title>, theirs: Vec<Title>, there: Set<str>) -> u64 {
+    let known = Map.new<str, u64>()
+    for i in 0..here.len() { for k in keys(here[i]) { if !known.contains(k) { known.insert(k.clone(), i) } } }
+    let missing: u64 = 0
+    for t in theirs {
+        let at: Option<u64> = .None
+        for k in keys(t) { if known.lookup(k) is .Some(i) {
+            // The same name, but another year, is another film.
+            if t.year > 0 && here[i].year > 0 && t.year > here[i].year + 1 { continue }
+            if t.year > 0 && here[i].year > t.year + 1 { continue }
+            at = .Some(i); break
+        } }
+        if at is .Some(i) {
+            for g in t.genres { put_genre(mut here[i].genres, g) }
+            for g in t.lists { put(mut here[i].lists, g) }
+            if here[i].year == 0 { here[i].year = t.year }
+            if here[i].network == "" { here[i].network = t.network.clone() }
+            here[i].name = t.name.clone()
+            continue
+        }
+        let paths: Vec<str> = []
+        for p in t.paths { if there.contains(p) { paths.push(p.clone()) } }
+        if paths.len() == 0 { missing += 1; continue }
+        let own = t.clone()
+        // One film can be there in several versions.
+        own.paths = if t.show { paths } else { [paths[0].clone()] }
+        here.push(own)
+    }
+    missing
+}
+
+fn add(mut names: Vec<(str, Vec<u64>)>, mut at: Map<str, u64>, name: str, i: u64) {
+    let low = heparin.m3u.lower(name)
+    let k = at.lookup(low) ?? names.len()
+    if k == names.len() { at.insert(low, k); names.push((name.clone(), [])) }
+    names[k].1.push(i)
+}
+
+/// `80s`, or `2000s`.
+fn decade(year: u64) -> str { if year < 1900 || year > 2100 { "" } else if year < 2000 { "${two(year % 100 / 10 * 10)}s" } else { "${year / 10 * 10}s" } }
+
+/// What goes together, with the largest first. Two that have the same in them are only there once.
+fn group(titles: Vec<Title>) -> Vec<Idea> {
+    let out: Vec<Idea> = []
+    let been = Set.new<str>()
+    for show in [true, false] {
+        for kind in ["genre", "list", "network", "years", "both"] {
+            let names: Vec<(str, Vec<u64>)> = []
+            let at = Map.new<str, u64>()
+            for i in 0..titles.len() {
+                let t = titles[i].clone()
+                if t.show != show || t.paths.len() == 0 { continue }
+                let d = decade(t.year)
+                match kind {
+                    "genre" => for g in t.genres { add(mut names, mut at, g, i) },
+                    "list" => for g in t.lists { add(mut names, mut at, g, i) },
+                    // Who made a film says little about it.
+                    "network" => if show && t.network != "" { add(mut names, mut at, t.network, i) },
+                    "years" => if d != "" { add(mut names, mut at, d, i) },
+                    _ => if d != "" { for g in t.genres { add(mut names, mut at, "$d ${if g.len() > 1 && heparin.m3u.lower(g[1..].clone()) == g[1..] { heparin.m3u.lower(g) } else { g.clone() }}", i) } },
+                }
+            }
+            names.sort_by { a, b => b.1.len().cmp(a.1.len()) }
+            let n: u64 = 0
+            for (name, list) in names {
+                if list.len() < (if show { 2 } else { 3 }) || n >= MOST_IDEAS / 5 { continue }
+                let some = list.clone()
+                while some.len() > MOST_IN_IDEA { let _ = some.pop() ?? 0 }
+                if !been.insert(std.json.encode(some)) { continue }
+                n += 1
+                out.push(Idea { name: name.clone(), kind: kind.clone(), show, titles: some })
+            }
+        }
+    }
+    out
+}
+
+fn count(n: u64, one: str, more: str) -> str { if n == 1 { "1 $one" } else { "$n $more" } }
+
+/// Looks at everything and writes `ideas.json`. `home` stands for `~`.
+pub fn find_ideas(s: heparin.Settings, folder: str, home: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let l = Library { at: (std.sys.Clock.wall().ns / 1000000000).to_u64() }
+    let been = Set.new<str>()
+    // Ads aren't films.
+    for f in s.folders { if f.trailers != "" { try { let s = std.sys.Fs.stat(std.sys.Fs.resolve(heparin.at_home_in(home, f.trailers))?)?; let _ = been.insert("${s.dev}/${s.inode}") } catch { std.sys.IoError { .. } => () } } }
+    for p in s.library { if !walk(heparin.at_home_in(home, p), 5, mut been, mut l.titles) { l.notes.push("The folder $p isn't there, or it can't be read.") } }
+    if s.plex != "" {
+        try {
+            let theirs = Plex { base: s.plex.clone(), token: s.plex_token.clone(), folder: folder.clone() }.titles(mut l.notes)?
+            let there = Set.new<str>()
+            for t in theirs { for p in t.paths { if std.sys.Fs.exists(p) ?? false { there.insert(p.clone()) } } }
+            let missing = merge(mut l.titles, theirs, there)
+            if missing > 0 { l.notes.push("${count(missing, "title that Plex has isn't", "titles that Plex has aren't")} in folders this computer can get at.") }
+        } catch { Refused { why } => l.notes.push("$why.") }
+    }
+    let (shows, known): (u64, u64) = (0, 0)
+    for t in l.titles { if t.show { shows += 1 }; if t.genres.len() > 0 { known += 1 } }
+    l.ideas = group(l.titles)
+    let said = "found ${count(shows, "show", "shows")} and ${count(l.titles.len() - shows, "film", "films")}, $known of them with a genre, and ${count(l.ideas.len(), "idea", "ideas")} for channels"
+    try { std.sys.Fs.write_atomic("$folder/ideas.json", std.bytes.of_str(std.json.encode(l)))?; said } catch { std.sys.IoError { .. } => "the ideas for channels can't be saved in $folder" }
+}
+
+test "what an nfo file says" {
+    let text = "<tvshow><title>Taxi</title><genre>Comedy / Drama</genre><genre clear=\"true\">Sci-Fi</genre><genres>no</genres><studio>ABC &amp; more</studio></tvshow>"
+    assert inside(text, "genre") == ["Comedy / Drama", "Sci-Fi"] && inside(text, "studio") == ["ABC & more"] && inside("<genre>", "genre").len() == 0
+    let list: Vec<str> = []
+    for g in inside(text, "genre") { put_genre(mut list, g) }
+    put_genre(mut list, "comedy|Science Fiction")
+    assert list == ["Comedy", "Drama", "Science fiction"]
+    assert dated("Film (1985)") == ("Film", 1985) && dated("2010") == ("2010", 0) && dated("(1985)").1 == 0
+    assert decade(1985) == "80s" && decade(2004) == "2000s" && decade(1900) == "00s" && decade(0) == ""
+}
+
+test "Plex's answers" {
+    let a = std.json.decode<Answer>("{\"MediaContainer\":{\"size\":1,\"totalSize\":7,\"allowSync\":false,\"Metadata\":[{\"ratingKey\":\"12\",\"title\":\"Taxi\",\"rating\":7.5,\"year\":1978,\"x\":{\"y\":[1,{}]},\"Genre\":[{\"tag\":\"Comedy\"}],\"Media\":[{\"id\":3,\"Part\":[{\"file\":\"/a/b.mkv\",\"size\":5}]}]}]}}") ?? Answer {}
+    assert a.box.all == 7 && a.box.found.len() == 1 && a.box.found[0].key == "12" && a.box.found[0].genres[0].tag == "Comedy" && a.box.found[0].media[0].pieces[0].file == "/a/b.mkv"
+    assert show_folder("/tv/Taxi/Season 1/a.mkv") == "/tv/Taxi" && show_folder("/tv/Taxi/a.mkv") == "/tv/Taxi" && show_folder("a.mkv") == "/"
+}
+
+test "what goes together" {
+    let here: Vec<Title> = [Title { name: "Taxi", show: true, paths: ["/tv/Taxi"] }, Title { name: "Cheers", show: true, year: 1982, genres: ["Comedy"], paths: ["/tv/Cheers"] }, Title { name: "Dune", year: 1984, paths: ["/f/Dune.mkv"] }]
+    let theirs: Vec<Title> = [Title { name: "Taxi", show: true, year: 1978, genres: ["Comedy"], network: "ABC", paths: ["/data/tv/taxi"] }, Title { name: "Dune", year: 2021, paths: ["/data/Dune2.mkv"] }, Title { name: "Coach", year: 1989, show: true, genres: ["comedy", "Sport"], paths: ["/same/Coach"] }]
+    let there = Set.new<str>()
+    there.insert("/same/Coach")
+    assert merge(mut here, theirs, there) == 1
+    assert here.len() == 4 && here[0].year == 1978 && here[0].network == "ABC" && here[0].paths[0] == "/tv/Taxi" && here[2].year == 1984 && here[3].name == "Coach"
+    let g = group(here)
+    // Those of the 80s are the comedies of the 80s, so that's there once.
+    assert g.len() == 2 && g[0].name == "Comedy" && g[0].titles == [0u64, 1, 3] && g[0].show && g[1].name == "80s" && g[1].titles == [1u64, 3]
+}

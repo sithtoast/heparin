@@ -59,7 +59,9 @@ They're in [`tv.json`](tv.json). The Settings page changes them, or you can do i
 | `guide_channel` | `false` leaves out the guide channel |
 | `guide_music` | A folder with MP3 files to play on it. Without one it's silent |
 | `guide_picture` | `false` leaves out the live picture on it |
-| `folders` | Folders with films that are [channels](#channels-from-folders), each with `path`, `name`, `number`, and `shuffle` for no particular order. Also `more` folders, `slots` with times (`show`, `days`, `start` and `length` in minutes, `only`), `every` for round starting times, `trailers` for the folder with ads, `breaks` and `break_length` in minutes, `logo`, and `corner` to show that in the picture |
+| `folders` | Folders with films that are [channels](#channels-from-folders), each with `path`, `name`, `number`, `shuffle` for no particular order, and `turns` for shows that take turns. Also `more` folders, `slots` with times (`show`, `days`, `start` and `length` in minutes, `only`), `every` for round starting times, `trailers` for the folder with ads, `breaks` and `break_length` in minutes, `logo`, and `corner` to show that in the picture |
+| `library` | Folders with your films and shows, to look for [suggestions](#suggestions) |
+| `plex`, `plex_token` | The address and token of a Plex server that knows their genres |
 | `stay_awake` | `true` keeps the Mac from falling asleep while it records, and when something is planned within 24 hours |
 
 What it read is kept in a folder next to the settings, so it starts without the provider too. That folder and the settings can hold your password, so only you can open the folder, and the settings once the page has saved them. Players never get to see the provider's addresses.
@@ -81,17 +83,17 @@ The picture is drawn by `src/board.blood` with the letters in `src/letters.blood
 
 ## Channels from folders
 
-A folder with films or episodes becomes a channel that shows them one after the other, round the clock. Add it on the Settings page under "Your own films". It's in every player and in the guide, and can be paused and recorded like the others.
+A folder with films or episodes becomes a channel that shows them one after the other, round the clock. Make one on the page [My channels](http://127.0.0.1:8090/mine), which also shows what's coming up on all of them and the set times of the week. It's in every player and in the guide, and can be paused and recorded like the others.
 
 - **What it reads**: MKV, WebM, MP4 and MOV, with nearly all pictures and sound that are found in them, HDR and surround sound included. Not yet AVI, TS and older kinds, which means that Heparin's own recordings can't be used either. Files that can't be shown are left out, and the Settings page says why. Subtitles aren't shown.
-- **The order** is by name, folder by folder, with 2 before 10. With "In no particular order" it's shuffled, and still each one comes once before any comes again.
+- **The order** is by name, folder by folder, with 2 before 10. With "In no particular order" it's shuffled, and still each one comes once before any comes again. With "Shows take turns" there's one episode of each show, then the next one of each, and so on. A short show begins again while longer ones go on.
 - **Titles** come from the names of files and folders, such as `Show/Season 1/Show.S01E02.Name.mkv` or `Film (1999).mkv`.
 - **The plan** covers three days, or one when the films are very short, and it's kept. So the channel is always where the guide says, and starting the program again doesn't change it. New files are looked for every three hours, and when you press Read again on the Channels page. What's planned for the next three hours stays as it is.
 - **The video** is always the same: 1080p in H.264 at about 9 megabits a second, with stereo sound. Smaller and older films are made bigger, 4K smaller. Everything is converted for that, also files that players could show as they are, as many players stop or start over when the kind of video changes between two films. Each film keeps its own number of pictures a second.
 - This computer makes it, and only while someone watches. It doesn't count towards `streams`.
 - When a film can't be opened, as when its disk is away, the channel says so and tries again each minute.
 
-Under **More folders** a channel gets others besides its first, so with a folder for each show you choose what's on it. The parts of a schedule:
+Under **More folders** a channel gets others besides its first, so with a folder for each show you choose what's on it. A line there can also be a single film. The parts of a schedule:
 
 - **Times for shows**: a show, or a folder that ends with `/`, on certain days at a certain time. Without an end it's one film or episode, and the next one the next time. With an end it's a marathon, with as many as fit. "Only at its times" keeps it out of the rest of the day. When what's on before takes longer, the show begins right after it, up to three hours late; films that are too long for the time that's left are put off.
 - **Round starting times**: films begin on the hour, the half hour, or every 5, 10 or 15 minutes.
@@ -100,6 +102,15 @@ Under **More folders** a channel gets others besides its first, so with a folder
 - **A logo**: `logo.png` in the first folder, or another PNG file. Players show it with the channel, and it can also be in the corner of the picture, though not on ads.
 
 A changed schedule begins after what's on now. The log says what came of it, such as how many breaks and how much time without anything.
+
+### Suggestions
+
+**My channels** also suggests channels: your shows and films by genre, by network, by decade, by both genre and decade, and by the collections you made in Plex. You choose which titles to take, and can change the channel before saving it. It needs to know where to look:
+
+- **Folders with your films and shows.** Genres come from `.nfo` files next to them, as Kodi and others write them, and decades from years in the names.
+- **A Plex server**, if you have one, with its address and token. Heparin reads the genres, collections, networks and years of your titles there and matches them to your folders by name, as Plex may see other paths. It changes nothing in Plex, and sends the token to no other address.
+
+Nothing goes to any service outside your home. It looks again once a day when the page is opened. `src/library.blood` does this.
 
 `src/folders.blood` finds the files, `src/schedule.blood` plans, `src/breaks.blood` looks for places for breaks, and `src/own.blood` plays them, with [`films`](../films/README.md).
 
@@ -165,6 +176,7 @@ Some channels send several seconds at once, and then nothing for as long. The pr
 | `guide_test.py` | The guide channel: start, picture, sound, settings, recording it, and a crash |
 | `own_test.py [play or change]` | Channels from folders: films of all kinds one after the other, sound and picture together, new and missing files, and a crash |
 | `schedule_test.py [plan, play or guide]` | Times for shows, marathons, ads between and inside films, logos, and the live picture in the guide |
+| `library_test.py` | Suggestions from folders, `.nfo` files and a made-up Plex server, shows that take turns, and channels of single films |
 | `trouble_test.py` | Limits, channels that don't work, a provider that's gone, and a crash |
 | `live_test.py [keep, room, tight or taped]` | Going back in live TV, streams for phones, a full disk, making room for other channels, and recordings for phones |
 | `log_test.py` | What the log says about breaks, and what must not be in it |

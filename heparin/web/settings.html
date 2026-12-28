@@ -13,7 +13,7 @@
 <body class="manage">
 <header class="top">
   <span class="brand">Heparin</span>
-  <nav aria-label="Pages"><a href="/">Watch</a><a href="/recordings">Recordings</a><a href="/channels">Channels</a><a href="/settings" aria-current="page">Settings</a><a href="/log">Log</a></nav>
+  <nav aria-label="Pages"><a href="/">Watch</a><a href="/recordings">Recordings</a><a href="/channels">Channels</a><a href="/mine">My channels</a><a href="/settings" aria-current="page">Settings</a><a href="/log">Log</a></nav>
 </header>
 <main class="narrow">
   <p class="locked" id="locked" hidden>Settings can only be seen and changed on the computer that this program runs on, at an address that starts with <code>http://127.0.0.1</code>. They hold your provider's address, which often has your password in it.</p>
@@ -32,13 +32,6 @@
       <input id="streams" type="number" min="0" max="1000" step="1" required aria-describedby="streamshelp">
       <p id="streamshelp">How many your provider allows. 0 means no limit.</p>
       <p class="found-now" id="result" role="status"></p>
-    </section>
-    <section>
-      <h2>Your own films</h2>
-      <p>A folder with films or episodes becomes a channel that shows them one after the other, day and night. Folders inside it count, too. A channel can have several folders, times for certain shows, and ads. New files are found by themselves within three hours, or right away with <b>Read again</b> on the Channels page.</p>
-      <div id="folders"></div>
-      <button type="button" id="add">Add a folder</button>
-      <p>It reads MKV, MP4, MOV and WebM files. The channel is the same HD video whatever the files are, so that players don't stop between two of them.</p>
     </section>
     <section>
       <h2>Watching</h2>

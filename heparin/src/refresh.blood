@@ -305,7 +305,7 @@ pub fn run(s: heparin.Settings, folder: str, fresh: bool, home: str) -> Report n
         }
         let l = heparin.lineup.build(list.entries, s.groups, finder, load(folder))
         if l.channels.len() == 0 && list.entries.len() > 0 { r.notes.push("no channel is in one of the `groups` in the settings"); if !own { return r } }
-        for f in s.folders { stations.push_str("${if stations.len() == 1 { "" } else { ",\n" }}[${std.json.encode(heparin.folders.guide(f.path))},${std.json.encode(f.name)}]") }
+        for f in s.folders { stations.push_str("${if stations.len() == 1 { "" } else { ",\n" }}[${std.json.encode(heparin.folders.guide(f))},${std.json.encode(f.name)}]") }
         if s.guide_channel { stations.push_str("${if stations.len() == 1 { "" } else { ",\n" }}[${std.json.encode(heparin.board.GUIDE)},\"Guide\"]") }
         stations.push_str("]\n")
         save("$folder/stations.json", stations)?
@@ -406,7 +406,7 @@ pub fn run(s: heparin.Settings, folder: str, fresh: bool, home: str) -> Report n
             for i in 0..plans.len() {
                 // They aren't looked through for shows to record by name: those are there already.
                 let name = s.folders[i].name.clone()
-                let id = heparin.folders.guide(s.folders[i].path)
+                let id = heparin.folders.guide(s.folders[i])
                 if !wanted.contains(id) { continue }
                 let some = std.bytes.Bytes.new()
                 some.push_str("<channel id=\"$id\"><display-name>${heparin.guide.written(name)}</display-name></channel>\n")

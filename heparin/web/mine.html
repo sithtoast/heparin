@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>My channels – Heparin</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="manifest" href="/app.webmanifest">
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<meta name="apple-mobile-web-app-title" content="Heparin">
+</head>
+<body class="manage">
+<header class="top">
+  <span class="brand">Heparin</span>
+  <nav aria-label="Pages"><a href="/">Watch</a><a href="/recordings">Recordings</a><a href="/channels">Channels</a><a href="/mine" aria-current="page">My channels</a><a href="/settings">Settings</a><a href="/log">Log</a></nav>
+</header>
+<main class="mine">
+  <p class="locked" id="locked" hidden>Your own channels can only be changed on the computer that this program runs on, at an address that starts with <code>http://127.0.0.1</code>, as the page names folders on it.</p>
+  <form id="form" class="settings" hidden novalidate>
+    <div class="head"><h1>My channels</h1><button type="button" id="add">New channel</button></div>
+    <ul class="notes" id="notes" hidden></ul>
+    <p id="none" hidden>Turn your own films and shows into channels that run day and night, with a schedule and ads if you like. Start with a new channel, or let Heparin suggest some below.</p>
+    <section id="overview" aria-labelledby="overviewhead">
+      <div class="head"><h2 id="overviewhead">Schedule</h2>
+        <div class="views" role="group" aria-label="View"><button type="button" id="soon" aria-pressed="true">Coming up</button><button type="button" id="week" aria-pressed="false">Set times</button></div></div>
+      <div id="view"></div>
+    </section>
+    <section aria-labelledby="listhead">
+      <h2 id="listhead">Channels</h2>
+      <div id="folders"></div>
+    </section>
+    <section aria-labelledby="ideashead">
+      <div class="head"><h2 id="ideashead">Suggestions</h2><button type="button" id="seek">Look again</button></div>
+      <p>Films and shows of yours that would go together, by genre, network and decade. Nothing about them leaves your home.</p>
+      <p id="sought" role="status"></p>
+      <details id="sources">
+        <summary>Where to look</summary>
+        <label for="library">Folders with your films and shows</label>
+        <textarea id="library" rows="2" autocapitalize="none" spellcheck="false" placeholder="~/Movies" aria-describedby="libraryhelp"></textarea>
+        <p id="libraryhelp">One on each line. Genres come from <code>.nfo</code> files next to the films, if there are any, and decades from years in the names.</p>
+        <label for="plex">Address of your Plex server</label>
+        <input id="plex" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="url" placeholder="http://192.168.1.10:32400" aria-describedby="plexhelp">
+        <p id="plexhelp">Heparin only reads which genres, collections, networks and years Plex has for your titles.</p>
+        <label for="plex_token">Plex token</label>
+        <input id="plex_token" type="password" autocomplete="off" aria-describedby="tokenhelp">
+        <p id="tokenhelp">In Plex, open the menu of any film, then Get Info and View XML. The token is at the end of that page's address, after <code>X-Plex-Token=</code>. It's kept in the settings file on this computer.</p>
+      </details>
+      <div class="filters" id="filters" role="group" aria-label="Kind of suggestion" hidden></div>
+      <div class="ideas" id="ideas"></div>
+      <button type="button" id="moreideas" hidden>Show more</button>
+    </section>
+    <div class="save"><p id="says" role="status"></p><button type="button" id="undo" disabled>Undo</button><button class="main" id="save" disabled>Save</button></div>
+  </form>
+</main>
+<script src="/common.js"></script>
+<script src="/mine.js"></script>
+</body>
+</html>

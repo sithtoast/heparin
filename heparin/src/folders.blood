@@ -88,6 +88,7 @@ pub struct Plan {
 /// What came of a folder, for the settings page.
 @derive(std.Json)
 pub struct State {
+    id: str = "",
     path: str,
     films: u64 = 0,
     seconds: u64 = 0,
@@ -106,8 +107,8 @@ pub struct State {
     notes: Vec<str> = [],
 }
 
-pub fn id(path: str) -> str { "own-${heparin.lineup.mark(path)}" }
-pub fn guide(path: str) -> str { "heparin.${id(path)}" }
+pub fn id(f: heparin.Folder) -> str { "own-${if f.tag != "" { f.tag.clone() } else { heparin.lineup.mark(f.path) }}" }
+pub fn guide(f: heparin.Folder) -> str { "heparin.${id(f)}" }
 /// Whether this program makes a channel itself, so that the provider has nothing to do with it.
 pub fn is_made(id: str) -> bool { id == heparin.board.ID || id.starts_with("own-") }
 
@@ -141,7 +142,7 @@ pub fn load(folder: str, id: str) -> Plan needs { std.sys.Fs } {
 
 /// Adds the folders to the channels of the provider.
 pub fn join(mut l: heparin.lineup.Lineup, folders: Vec<heparin.Folder>) {
-    for f in folders { l.channels.push(heparin.lineup.Channel { id: id(f.path), number: "${f.number}", name: f.name.clone(), group: "Heparin", guide: guide(f.path), url: "" }) }
+    for f in folders { l.channels.push(heparin.lineup.Channel { id: id(f), number: "${f.number}", name: f.name.clone(), group: "Heparin", guide: guide(f), url: "" }) }
 }
 
 fn ending(name: str) -> str {
@@ -160,7 +161,7 @@ fn collect(root: str, inside: str, depth: u64, mut been: Set<str>, mut out: Vec<
         if e.name.starts_with(".") || out.len() >= MOST_FILES { continue }
         let path = if inside == "" { e.name.clone() } else { "$inside/${e.name}" }
         let kind = ending(e.name)
-        let good = among(" mkv mp4 m4v mov webm 3gp ", kind)
+        let good = among(FILMS, kind)
         if !good && e.kind == .File {
             if among(" avi ts m2ts mts mpg mpeg vob wmv flv asf ogv ogm rm rmvb divx m2v iso ", kind) { others += 1 }
             continue
@@ -412,14 +413,25 @@ pub fn Plan.path_of(p: Plan, a: Airing) -> str {
 }
 
 /// What of the settings the plan depends on.
-fn way(f: heparin.Folder) -> str { "${f.shuffle} ${f.every} ${f.trailers} ${f.breaks} ${f.break_length} ${std.json.encode(f.more)} ${std.json.encode(f.slots)}" }
+fn way(f: heparin.Folder) -> str { "${f.shuffle} ${f.turns} ${f.every} ${f.trailers} ${f.breaks} ${f.break_length} ${std.json.encode(f.more)} ${std.json.encode(f.slots)}" }
 
-/// Finds the films in `path`, and looks at those that are new. Returns whether any are new or gone, or nothing if the folder isn't
-/// there.
-fn scan(path: str, mut been: Set<str>, name: str, breaks: u64, mut files: Vec<File>, until: u64, mut state: State, mut news: Vec<str>) -> Option<bool> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+const FILMS: str = " mkv mp4 m4v mov webm 3gp "
+/// A path in a plan as people read it. A single film is only named once.
+fn readable(path: str) -> str { let at = path.find("//") ?? 0; if at > 0 && path[..at] == path[at + 2..] { path[..at].clone() } else { path.replace("//", "/") } }
+
+/// Whether a path is that of a single film, by its name, as its disk may not be there now.
+pub fn is_film(path: str) -> bool { among(FILMS, ending(last(path))) }
+/// The folder of what's in the settings: that itself, or the one that a single film is in.
+fn place_of(path: str) -> str { if is_film(path) && path.len() > last(path).len() + 1 { path[..path.len() - last(path).len() - 1].clone() } else { path.clone() } }
+
+/// Finds the films in `path`, or only the one that's called `single`, and looks at those that are new. Returns whether any are new
+/// or gone, or nothing if the folder isn't there.
+fn scan(path: str, single: str, mut been: Set<str>, name: str, breaks: u64, mut files: Vec<File>, until: u64, mut state: State, mut news: Vec<str>) -> Option<bool> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let now = std.sys.Clock.wall().ns / 1000000000
     let found: Vec<File> = []
-    let there = try { let s = std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?; let _ = been.insert("${s.dev}/${s.inode}"); collect(path, "", 8, mut been, mut found, mut state.others)?; true } catch { std.sys.IoError { .. } => false }
+    let there = if single != "" {
+        try { let s = std.sys.Fs.stat(std.sys.Fs.resolve("$path/$single")?)?; if s.kind == .File { found.push(File { path: single.clone(), size: s.len, changed: s.modified.ns / 1000000000 }) }; s.kind == .File } catch { std.sys.IoError { .. } => false }
+    } else { try { let s = std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?; let _ = been.insert("${s.dev}/${s.inode}"); collect(path, "", 8, mut been, mut found, mut state.others)?; true } catch { std.sys.IoError { .. } => false } }
     if !there { return .None }
     found.sort_by { a, b => sorting(a.path).cmp(sorting(b.path)) }
     let had = Map.new<str, u64>()
@@ -456,17 +468,20 @@ fn scan(path: str, mut been: Set<str>, name: str, breaks: u64, mut files: Vec<Fi
 
 /// Looks at a folder and goes on with its plan. What's new for the log goes into `news`. `home` stands for `~`.
 pub fn renew(folder: str, f: heparin.Folder, home: str, until: u64, mut news: Vec<str>) -> (Plan, State) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
-    let id = id(f.path)
-    let path = heparin.at_home_in(home, f.path)
+    let id = id(f)
+    let whole = heparin.at_home_in(home, f.path)
+    // A channel can begin with a single film, too.
+    let path = place_of(whole)
     let trailers = heparin.at_home_in(home, f.trailers)
     let p = load(folder, id)
-    let state = State { path: f.path.clone() }
+    let state = State { id: id.clone(), path: f.path.clone() }
     let now = std.sys.Clock.wall().ns / 1000000000
     // Another folder altogether.
     if p.folder != path { p = Plan { folder: path.clone() } }
     if p.trailers != trailers { p.extras.clear(); p.trailers = trailers.clone() }
     let keep: Option<i64> = .None
     let roots: Vec<Root> = [Root { name: "", path: path.clone() }]
+    let single: Vec<str> = [if is_film(whole) { last(whole) } else { "" }]
     for m in f.more {
         let at = heparin.at_home_in(home, m)
         let (name, n) = (last(at), 1u64)
@@ -478,14 +493,16 @@ pub fn renew(folder: str, f: heparin.Folder, home: str, until: u64, mut news: Ve
             n += 1
             name = "${last(at)} $n"
         }
-        roots.push(Root { name, path: at })
+        roots.push(Root { name, path: place_of(at) })
+        single.push(if is_film(at) { last(at) } else { "" })
     }
     let been = Set.new<str>()
     // The trailers can be in a folder inside that of the films, and aren't films then.
     if trailers != "" { try { let s = std.sys.Fs.stat(std.sys.Fs.resolve(trailers)?)?; let _ = been.insert("${s.dev}/${s.inode}") } catch { std.sys.IoError { .. } => () } }
     let breaks = if trailers == "" { 0 } else { f.breaks }
     let all: Vec<File> = []
-    for r in roots {
+    for k in 0..roots.len() {
+        let r = roots[k].clone()
         let front = if r.name == "" { "" } else { "${r.name}//" }
         let had: Vec<File> = []
         // A folder that has another one's name now is a new one.
@@ -493,7 +510,7 @@ pub fn renew(folder: str, f: heparin.Folder, home: str, until: u64, mut news: Ve
             for x in p.files { if if front == "" { !x.path.contains("//") } else { x.path.starts_with(front) } { let y = x.clone(); y.path = x.path[front.len()..].clone(); had.push(y) } }
         }
         let label = if r.name == "" { f.name.clone() } else { "${f.name}, ${r.name}" }
-        if scan(r.path, mut been, label, breaks, mut had, until, mut state, mut news) is .Some(changed) { if changed { keep = .Some(KEEP) } } else if roots.len() == 1 { state.why = "the folder isn't there, or it can't be read" } else { state.notes.push("The folder ${r.path} isn't there, or it can't be read.") }
+        if scan(r.path, single[k], mut been, label, breaks, mut had, until, mut state, mut news) is .Some(changed) { if changed { keep = .Some(KEEP) } } else if roots.len() == 1 { state.why = "the folder isn't there, or it can't be read" } else { state.notes.push(if single[k] != "" { "The film ${r.path}/${single[k]} isn't there, or it can't be read." } else { "The folder ${r.path} isn't there, or it can't be read." }) }
         for x in had { let y = x.clone(); y.path = "$front${x.path}"; all.push(y) }
     }
     all.sort_by { a, b => sorting(a.path).cmp(sorting(b.path)) }
@@ -502,7 +519,7 @@ pub fn renew(folder: str, f: heparin.Folder, home: str, until: u64, mut news: Ve
     p.more = move roots
     if trailers != "" {
         let there = State { path: trailers.clone() }
-        if scan(trailers, mut Set.new<str>(), "Ads and trailers for ${f.name}", 0, mut p.extras, until, mut there, mut news) is .Some(changed) { if changed { keep = .Some(KEEP) } } else { state.notes.push("The folder with ads or trailers isn't there, or it can't be read.") }
+        if scan(trailers, "", mut Set.new<str>(), "Ads and trailers for ${f.name}", 0, mut p.extras, until, mut there, mut news) is .Some(changed) { if changed { keep = .Some(KEEP) } } else { state.notes.push("The folder with ads or trailers isn't there, or it can't be read.") }
         state.left += there.left
         for x in p.extras { if x.why == "" && x.ms > 0 { state.extras += 1 } }
     }
@@ -518,14 +535,14 @@ pub fn renew(folder: str, f: heparin.Folder, home: str, until: u64, mut news: Ve
     for x in p.files {
         if x.why != "" {
             state.outs += 1
-            if state.out.len() < 50 { state.out.push("${x.path.replace("//", "/")}: ${x.why}") }
+            if state.out.len() < 50 { state.out.push("${readable(x.path)}: ${x.why}") }
         } else if x.ms > 0 {
             state.films += 1
             state.seconds += x.ms / 1000
             let (title, _, episode) = titled(x.path)
             if episode != "" && state.shows.len() < 500 && shows.insert(heparin.m3u.lower(title)) { state.shows.push(title) }
             let all = parts(x.path)
-            if all.len() > 1 { let at = "${all[0]}/"; if state.inside.len() < 500 && inside.insert(at.clone()) { state.inside.push(at) } }
+            if all.len() > 1 && !is_film(all[0]) { let at = "${all[0]}/"; if state.inside.len() < 500 && inside.insert(at.clone()) { state.inside.push(at) } }
         }
     }
     if state.why == "" && state.films == 0 && state.left == 0 { state.why = if p.files.len() == 0 && state.others == 0 { "there are no films in it" } else { "nothing in it can be shown" } }
@@ -637,4 +654,16 @@ test "in no order, but each once" {
     p.files[0].ms = 5000
     p.extend(0, .None, [], 0)
     assert p.airings.len() < 18000 && p.airings[p.airings.len() - 1].to >= DAY
+}
+
+test "shows take turns" {
+    let p = sample(["Taxi//S01E01.mkv", "Taxi//S01E02.mkv", "Taxi//S01E03.mkv", "Cheers//Cheers S01E01.mkv", "Cheers//Cheers S01E02.mkv", "Films//b.mkv", "Films//a.mkv", "Films//c.mkv", "Films//d.mkv"])
+    p.way.turns = true
+    p.extend(0, .None, [], 0)
+    let want = ["Cheers S01E01", "a", "S01E01", "Cheers S01E02", "b", "S01E02", "Cheers S01E01", "c", "S01E03", "Cheers S01E02", "d", "S01E01"]
+    for i in 0..want.len() { assert p.airings[i].file.ends_with("//${want[i]}.mkv") }
+    // It goes on there later, too.
+    p.extend(DAY, .None, [], 0)
+    for i in 1..p.airings.len() { assert p.airings[i].from == p.airings[i - 1].to && side(p.airings[i].file) != side(p.airings[i - 1].file) }
+    assert is_film("~/a/B.MKV") && !is_film("~/a/B") && place_of("/a/b.mkv") == "/a" && place_of("/a/b") == "/a/b"
 }

@@ -132,6 +132,9 @@ pub linear struct Front {
     /// The running refresh: one or none.
     job: Vec<std.sys.IoChild>,
     said: std.bytes.Bytes,
+    /// Looks for ideas for channels.
+    seeker: Vec<std.sys.IoChild>,
+    sought: std.bytes.Bytes,
     next_refresh: u64 = 0,
     /// The job only makes the guide again, and when the next such job is due (0: none is).
     quick: bool = false,
@@ -390,8 +393,10 @@ fn Front.setup(f: Front) -> str needs { std.sys.Fs, std.sys.Net } {
     let why = ""
     let at: Vec<str> = []
     if f.settings.network { for a in std.sys.Net.local_addrs() ?? [] { if a.octets()[0] != 127 { at.push("http://${a.text()}:${f.settings.port}") } } }
+    let own: Vec<str> = []
     let s = try { heparin.read_settings(f.path)? } catch { heparin.Wrong { why: w } => { why = w; f.settings.clone() } }
-    "{\"version\":${std.json.encode(f.version_text)},\"file\":${std.json.encode(std.sys.Fs.resolve(f.path) ?? f.path.clone())},\"mark\":\"${heparin.lineup.mark(text)}\",\"wrong\":${std.json.encode(why)},\"addresses\":${std.json.encode(at)},\"settings\":${std.json.encode(s)}}\n"
+    for x in s.folders { own.push(heparin.folders.id(x)) }
+    "{\"version\":${std.json.encode(f.version_text)},\"own\":${std.json.encode(own)},\"file\":${std.json.encode(std.sys.Fs.resolve(f.path) ?? f.path.clone())},\"mark\":\"${heparin.lineup.mark(text)}\",\"wrong\":${std.json.encode(why)},\"addresses\":${std.json.encode(at)},\"settings\":${std.json.encode(s)}}\n"
 }
 
 @derive(std.Json)
@@ -436,9 +441,16 @@ fn Front.set(mut f: Front, body: str, now: u64) -> str needs { std.sys.Fs, std.s
         let more: Vec<str> = []
         for m in s.folders[i].more { if m.trim() != "" { more.push(bare(m)) } }
         s.folders[i].more = move more
-        let path = s.folders[i].path.trim()
-        while path.len() > 1 && path.ends_with("/") { path = path[..path.len() - 1].clone() }
-        if s.folders[i].name.trim() == "" { s.folders[i].name = heparin.folders.last(path) }
+        s.folders[i].path = bare(s.folders[i].path)
+        s.folders[i].name = s.folders[i].name.trim()
+        if s.folders[i].name == "" { s.folders[i].name = heparin.folders.last(s.folders[i].path) }
+        // Two channels can begin with the same folder. They're the same only with the same name.
+        if s.folders[i].tag == "" {
+            let (same, twice) = (false, false)
+            for k in 0..s.folders.len() { if k != i && s.folders[k].path == s.folders[i].path { if k < i || s.folders[k].number > 0 { same = true }; if s.folders[k].name == s.folders[i].name { twice = true } } }
+            // One that's there already stays what it is.
+            if same && !twice && s.folders[i].number == 0 { s.folders[i].tag = heparin.lineup.mark("${s.folders[i].path}\n${s.folders[i].name}\n$now") }
+        }
     }
     let why = heparin.wrong(s)
     if why != "" { return why }
@@ -449,13 +461,26 @@ fn Front.set(mut f: Front, body: str, now: u64) -> str needs { std.sys.Fs, std.s
     if s.guide_music != "" && s.guide_music != f.settings.guide_music {
         if (std.sys.Fs.list(f.at_home_in(s.guide_music)) ?? []).len() == 0 { return "the folder with music for the guide isn't there, or it's empty" }
     }
+    let paths: Vec<str> = []
+    for p in s.library { if p.trim() != "" { paths.push(bare(p)) } }
+    s.library = move paths
+    for p in s.library {
+        let known = false
+        for x in f.settings.library { if x == p { known = true } }
+        let there = known || (try { let _ = std.sys.Fs.list(f.at_home_in(p))?; true } catch { std.sys.IoError { .. } => false })
+        if !there { return "the folder $p isn't there, or this program may not read it" }
+    }
+    s.plex = bare(s.plex)
+    s.plex_token = s.plex_token.trim()
+    if s.plex != "" {
+        if s.plex_token == "" { return "Plex needs a token, too" }
+        let w = try { let _ = relay.Url.parse(s.plex)?; "" } catch { relay.Malformed { why } => why }
+        if w != "" { return "the address of Plex: $w" }
+    }
     let used = Set.new<u64>()
     for x in s.folders { used.insert(x.number) }
     for i in 0..s.folders.len() {
-        let path = s.folders[i].path.trim()
-        while path.len() > 1 && path.ends_with("/") { path = path[..path.len() - 1].clone() }
-        s.folders[i].path = path.clone()
-        s.folders[i].name = s.folders[i].name.trim()
+        let path = s.folders[i].path.clone()
         let known = Set.new<str>()
         for x in f.settings.folders { known.insert(x.path.clone()); known.insert(x.trailers.clone()); for m in x.more { known.insert(m.clone()) } }
         let all: Vec<str> = [path.clone()]
@@ -464,8 +489,9 @@ fn Front.set(mut f: Front, body: str, now: u64) -> str needs { std.sys.Fs, std.s
         for one in all {
             // One that was there already may be on a disk that isn't there now.
             if known.contains(one) { continue }
-            let there = try { let _ = std.sys.Fs.list(f.at_home_in(one))?; true } catch { std.sys.IoError { .. } => false }
-            if !there { return "the folder $one isn't there, or this program may not read it" }
+            let film = heparin.folders.is_film(one) && (std.sys.Fs.exists(f.at_home_in(one)) ?? false)
+            let there = film || (try { let _ = std.sys.Fs.list(f.at_home_in(one))?; true } catch { std.sys.IoError { .. } => false })
+            if !there { return "$one isn't there, or this program may not read it" }
         }
         // It keeps its number, whatever happens to the others.
         if s.folders[i].number == 0 { let n = heparin.folders.FIRST; while !used.insert(n) { n += 1 }; s.folders[i].number = n }
@@ -480,6 +506,7 @@ fn Front.set(mut f: Front, body: str, now: u64) -> str needs { std.sys.Fs, std.s
     if !ok { return "the settings can't be saved in ${f.path}" }
     let old = f.settings.clone()
     f.settings = s
+    if std.json.encode(old.library) != std.json.encode(f.settings.library) || old.plex != f.settings.plex || old.plex_token != f.settings.plex_token { f.seek(true) }
     f.shelf.plan_at = 0
     f.shelf.df_at = 0
     if old.port != f.settings.port || old.network != f.settings.network { f.was = .Some((old.port, old.network)) }
@@ -498,6 +525,33 @@ fn Front.set(mut f: Front, body: str, now: u64) -> str needs { std.sys.Fs, std.s
         }
     }
     ""
+}
+
+/// Looks for ideas for channels, in a program of its own. With `again` what's being looked for already isn't wanted any more.
+fn Front.seek(mut f: Front, again: bool) needs { std.sys.Fs, std.sys.Process } {
+    if f.seeker.len() > 0 {
+        if !again { return }
+        if f.take_seeker() is .Some(c) { std.sys.IoChild.abort(move c) }
+    }
+    if f.settings.library.len() == 0 && f.settings.plex == "" { std.sys.Fs.remove("${f.folder}/ideas.json") ?? (); return }
+    f.sought.clear()
+    if start(f.program, ["_ideas", f.path.clone()], "") is .Some(c) { f.seeker.push(move c) }
+}
+
+fn Front.take_seeker(mut f: Front) -> Option<std.sys.IoChild> { try { .Some(f.seeker.pop_linear()?) } catch { std.NotFound {} => .None } }
+
+/// Sees whether that's done.
+fn Front.sought(mut f: Front) needs { std.sys.Process } {
+    if f.seeker.len() == 0 || !hear(mut f.seeker[0], mut f.sought) { return }
+    if f.take_seeker() is .Some(c) { std.sys.IoChild.abort(move c) }
+    let said = (f.sought.to_str() ?? "").trim()
+    f.log.add(said == "", "", if said == "" { "looking for ideas for channels broke off" } else { said })
+}
+
+/// The ideas, for the page.
+fn Front.ideas(f: Front) -> str needs { std.sys.Fs } {
+    let text = try { std.sys.Fs.read_text("${f.folder}/ideas.json")? } catch { _ => "" }
+    "{\"busy\":${f.seeker.len() > 0},\"found\":${if text == "" { "null" } else { text }}}\n"
 }
 
 /// How a channel is going, for the page while it waits.
@@ -540,6 +594,10 @@ fn Front.reply(mut f: Front, mut c: Client, now: u64) needs { std.sys.Fs, std.sy
             return
         }
         if sets && !c.own { answer(mut c, "403 Forbidden", "text/plain", "only the computer that this runs on may change the settings\n", false); return }
+        if words[1] == "/api/ideas" {
+            if c.own { f.seek(false); answer(mut c, "200 OK", "application/json", "{}\n", false) } else { answer(mut c, "403 Forbidden", "text/plain", "only the computer that this runs on may do that\n", false) }
+            return
+        }
         if !f.may_change(c) { answer(mut c, "403 Forbidden", "text/plain", "only the computer that this runs on may change channels and recordings\n", false); return }
         let why = if sets { f.set(body, now) } else if about_recordings(words[1]) { f.shelve(words[1], body, now) } else { f.take(words[1], body, now) }
         if why == "" { answer(mut c, "200 OK", "application/json", "{\"version\":${f.version}}\n", false) } else { answer(mut c, "400 Bad Request", "text/plain; charset=utf-8", why, false) }
@@ -556,6 +614,10 @@ fn Front.reply(mut f: Front, mut c: Client, now: u64) needs { std.sys.Fs, std.sy
         page(mut c, "text/html", heparin.web.WATCH, head_only)
     } else if path == "/channels" {
         page(mut c, "text/html", heparin.web.MANAGE, head_only)
+    } else if path == "/mine" {
+        page(mut c, "text/html", heparin.web.MINE, head_only)
+    } else if path == "/mine.js" {
+        page(mut c, "text/javascript", heparin.web.MINE_JS, head_only)
     } else if path == "/settings" {
         page(mut c, "text/html", heparin.web.SETTINGS, head_only)
     } else if path == "/recordings" {
@@ -590,6 +652,8 @@ fn Front.reply(mut f: Front, mut c: Client, now: u64) needs { std.sys.Fs, std.sy
         answer(mut c, "200 OK", "application/json", f.list(c, query == "all" && f.may_change(c), here), head_only)
     } else if path == "/api/settings" {
         if c.own { answer(mut c, "200 OK", "application/json", f.setup(), head_only) } else { answer(mut c, "403 Forbidden", "text/plain", "only the computer that this runs on may see the settings\n", head_only) }
+    } else if path == "/api/ideas" {
+        if c.own { answer(mut c, "200 OK", "application/json", f.ideas(), head_only) } else { answer(mut c, "403 Forbidden", "text/plain", "only the computer that this runs on may see that\n", head_only) }
     } else if path == "/api/log" {
         // It says what was watched when.
         if c.own { f.give_log(mut c, query, head_only) } else { answer(mut c, "403 Forbidden", "text/plain", "only the computer that this runs on may see the log\n", head_only) }
@@ -1117,6 +1181,7 @@ fn Front.turn(mut f: Front, mut poll: std.sys.Poller, mut ready: Vec<std.sys.Pol
     f.look(now)
     f.connect(mut poll, now)
     f.refresh(now)
+    f.sought()
     f.tell()
     for fd in f.clients.keys_view().to_vec() {
         let late = if f.clients.get_view(fd) is .Some(c) { c.stage == .Asking && now >= c.since + PATIENCE * MS } else { false }
@@ -1127,7 +1192,8 @@ fn Front.turn(mut f: Front, mut poll: std.sys.Poller, mut ready: Vec<std.sys.Pol
 
 /// Stops the channels, too.
 pub fn Front.close(move f: Front) needs { std.sys.Process } {
-    let Front { runs, job, shelf, keepers, bell, .. } = move f
+    let Front { runs, job, seeker, shelf, keepers, bell, .. } = move f
+    Vec.drain_with(move seeker) { move c => std.sys.IoChild.abort(move c) }
     Vec.drain_with(move keepers) { move k => close_keeper(move k) }
     Vec.drain_with(move bell) { move c => std.sys.IoChild.abort(move c) }
     Shelf.close(move shelf)
@@ -1192,7 +1258,7 @@ pub fn run(path: str, settings: heparin.Settings, home: str) needs { std.sys.Pro
     let f = Front {
         path: path.clone(), folder: heparin.folder(path), settings: settings.clone(), program: program.clone(), version_text: heparin.version(program),
         base: heparin.lineup.Lineup {}, edits: heparin.edits.Edits {}, rows: [], places: Map.new<str, u64>(), clients: Map.new<i32, Client>(), ups: Map.new<i32, i32>(),
-        runs: [], job: [], said: std.bytes.Bytes.new(), report: heparin.refresh.Report {},
+        runs: [], job: [], said: std.bytes.Bytes.new(), seeker: [], sought: std.bytes.Bytes.new(), report: heparin.refresh.Report {},
         shelf: Shelf.new(home), keepers: [], bell: [],
         log: heparin.log.Log { folder: heparin.folder(path) },
         paces: try { std.json.decode<Paces>(std.sys.Fs.read_text("${heparin.folder(path)}/pace.json")?)? } catch { _ => Paces {} },

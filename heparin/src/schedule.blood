@@ -21,7 +21,7 @@ pub struct Mark { key: str, round: u64 = 0, file: str = "", early: Vec<str> = []
 /// The key of the trailers. A `/` can't be the first letter of anything inside a folder.
 const EXTRAS: str = "/"
 
-struct Line { mark: Mark, shuffle: bool, picks: Vec<u64>, row: Vec<(str, u64)> = [], next: u64 = 0, last: str = "" }
+struct Line { mark: Mark, shuffle: bool, turns: bool = false, picks: Vec<u64>, row: Vec<(str, u64)> = [], next: u64 = 0, last: str = "" }
 
 /// Whether a time in the settings is for a file: a folder ends with `/`, a show has only its name, and nothing means anything.
 fn wanted(show: str, path: str, title: str) -> bool {
@@ -40,10 +40,35 @@ fn note(mut marks: Vec<Mark>, a: Airing) {
 
 fn Line.key(l: Line, path: str) -> str { if l.shuffle { heparin.lineup.mark("${l.mark.round}/$path") } else { sorting(path) } }
 
+/// What a file takes turns with: the show it's an episode of, or the folder it's in.
+fn side(path: str) -> str {
+    let (title, _, episode) = titled(path)
+    if episode != "" { return "/${heparin.m3u.lower(title)}" }
+    path[..path.find("//") ?? 0].clone()
+}
+
+/// Those that are on in a round when shows take turns: the next one of each. A short show begins again while others go on.
+fn Line.in_turn(l: Line, files: Vec<File>) -> Vec<u64> {
+    let shows = Map.new<str, u64>()
+    let all: Vec<Vec<(str, u64)>> = []
+    for i in l.picks {
+        let s = side(files[i].path)
+        let at = shows.lookup(s) ?? all.len()
+        if at == all.len() { shows.insert(s, at); all.push([]) }
+        all[at].push((sorting(files[i].path), i))
+    }
+    let out: Vec<u64> = []
+    for k in 0..all.len() {
+        all[k].sort_by { a, b => a.0.cmp(b.0) }
+        out.push(all[k][l.mark.round % all[k].len()].1)
+    }
+    out
+}
+
 /// Puts the files in the order of the round.
 fn Line.arrange(mut l: Line, files: Vec<File>) {
     let row: Vec<(str, u64)> = []
-    for i in l.picks { row.push((l.key(files[i].path), i)) }
+    for i in if l.turns { l.in_turn(files) } else { l.picks.clone() } { row.push((l.key(files[i].path), i)) }
     row.sort_by { a, b => a.0.cmp(b.0) }
     l.row = move row
     l.next = 0
@@ -89,8 +114,8 @@ fn Line.again(mut l: Line, files: Vec<File>, spans: Vec<i64>, room: i64) -> Opti
     .None
 }
 
-fn line(key: str, shuffle: bool, picks: Vec<u64>, files: Vec<File>, marks: Vec<Mark>) -> Line {
-    let l = Line { mark: Mark { key: key.clone() }, shuffle, picks: picks.clone() }
+fn line(key: str, shuffle: bool, turns: bool, picks: Vec<u64>, files: Vec<File>, marks: Vec<Mark>) -> Line {
+    let l = Line { mark: Mark { key: key.clone() }, shuffle, turns, picks: picks.clone() }
     for m in marks { if m.key == key { l.mark = m.clone(); l.last = m.file.clone() } }
     l.arrange(files)
     l
@@ -198,16 +223,16 @@ pub fn Plan.extend(mut p: Plan, now: i64, keep: Option<i64>, blocks: Vec<Block>,
     for s in slots {
         let picks: Vec<u64> = []
         for i in 0..p.files.len() { if good.contains(p.files[i].path) && wanted(s.show, p.files[i].path, names[i].0) { picks.push(i); if s.only && s.show != "" { bound.insert(i) } } }
-        lines.push(line(s.show, p.way.shuffle && (s.show == "" || s.show.ends_with("/")), picks, p.files, marks))
+        lines.push(line(s.show, p.way.shuffle && (s.show == "" || s.show.ends_with("/")), p.way.turns && s.show == "", picks, p.files, marks))
     }
     let rest: Vec<u64> = []
     for i in 0..p.files.len() { if good.contains(p.files[i].path) && !bound.contains(i) { rest.push(i) } }
     if rest.len() == 0 { for i in 0..p.files.len() { if good.contains(p.files[i].path) { rest.push(i) } } }
     let main = lines.len()
-    lines.push(line("", p.way.shuffle, rest, p.files, marks))
+    lines.push(line("", p.way.shuffle, p.way.turns, rest, p.files, marks))
     let between: Vec<u64> = []
     for i in 0..p.extras.len() { if short.contains(p.extras[i].path) { between.push(i) } }
-    let extras = line(EXTRAS, true, between, p.extras, marks)
+    let extras = line(EXTRAS, true, false, between, p.extras, marks)
     let way = p.way.clone()
     if between.len() == 0 { way.breaks = 0 }
     let (spans, extra_spans): (Vec<i64>, Vec<i64>) = ([], [])

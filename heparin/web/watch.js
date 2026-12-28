@@ -494,7 +494,7 @@ async function load() {
   try {
     const got = await get("/api/channels");
     channels = got.channels; for (const c of channels) c.plain = plain(c.name);
-    $("manage").hidden = $("record").hidden = !got.may_change; $("settings").hidden = $("log").hidden = !got.may_set; setUp = got.set_up; maySet = got.may_set; rewind = got.rewind || 0;
+    $("manage").hidden = $("record").hidden = !got.may_change; $("settings").hidden = $("mine").hidden = $("log").hidden = !got.may_set; setUp = got.set_up; maySet = got.may_set; rewind = got.rewind || 0;
     groups($("group"), channels);
     if (playing) playing = channels.find(c => c.id === playing.id) || playing;
     if (!channels.length && got.reading) setTimeout(load, 1500);
