@@ -5,7 +5,7 @@ Reads films and gives their pictures and sound, whatever they're stored as, in B
 | | |
 |---|---|
 | Files | MKV, WebM, MP4, MOV |
-| Pictures | H.264, H.265 and MPEG-2 on the video chip, by [`angiogram`](https://github.com/sithtoast/angiogram). VP8, VP9, AV1 and HDR in H.265 without it |
+| Pictures | H.264, H.265 and MPEG-2 on the video chip, and MPEG-4 (DivX and Xvid) without it, by [`angiogram`](https://github.com/sithtoast/angiogram). VP8, VP9, AV1 and HDR in H.265 without it |
 | Sound | AAC, AC-3, E-AC-3, FLAC, MP2, MP3, Opus and Vorbis by [`korotkoff`](../korotkoff/README.md), DTS and TrueHD by [`korotkoff_lgpl`](../korotkoff-lgpl/README.md) |
 
 - `films.pictures` gives the pictures in the order they're shown, from any moment on. Interlaced ones are made whole.

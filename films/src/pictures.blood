@@ -1,6 +1,6 @@
 /// The pictures of a film, whole and in the order they're shown, whatever they're stored as.
 ///
-/// The video chip decodes H.264, H.265 and MPEG-2. VP8, VP9, AV1 and HDR films in H.265 are decoded here, which also brings
+/// The video chip decodes H.264 and H.265, macOS decodes MPEG-2, and `angiogram` decodes MPEG-4. VP8, VP9, AV1 and HDR films in H.265 are decoded here, which also brings
 /// HDR down to what a common screen shows.
 namespace films.pictures
 
@@ -97,6 +97,7 @@ pub fn open(path: str) -> Pictures needs { std.sys.Fs, angiogram.Mac } fails { k
             if p.h265.is_wide() || films.h265.needs_shades(curve, matrix) { p.kind = .H265 }
         },
         "V_MPEG2" => { p.heads.push_bytes(t.setup); p.codec = .Mpeg2 },
+        "V_MPEG4/ISO/ASP" => { p.heads.push_bytes(t.setup); p.codec = .Mpeg4 },
         "V_VP8" => p.kind = .Vp8,
         "V_VP9" => { p.vp9 = films.vp9.decoder(curve); p.kind = .Vp9 },
         _ => { p.av1 = films.av1.decoder(curve, matrix); p.kind = .Av1 },
@@ -129,6 +130,7 @@ priv fn Pictures.is_key(p: Pictures, d: [u8]) -> bool {
         .Chip => match p.codec {
             .H264 => angiogram.h264.is_key(d, p.size),
             .Hevc => films.h265.is_key(d, p.size),
+            .Mpeg4 => angiogram.mpeg4.is_key(d),
             // It says what kind of picture comes before each group that can be started with.
             .Mpeg2 => std.bytes.find(d, 0, std.num.min(d.len(), 64), [0, 0, 1, 179]) < d.len(),
         },

@@ -53,7 +53,7 @@ pub fn is_film(d: [u8]) -> bool { films.reader.is_film(d) }
 pub fn named(codec: str) -> str {
     match codec {
         "V_VP8" => "VP8", "V_VP9" => "VP9", "V_AV1" => "AV1", "V_MPEG4/ISO/AVC" => "H.264", "V_MPEGH/ISO/HEVC" => "H.265",
-        "V_MPEG2" => "MPEG-2", "A_VORBIS" => "Vorbis", "A_OPUS" => "Opus", "A_FLAC" => "FLAC", "A_MPEG/L3" => "MP3", "A_EAC3" => "E-AC-3", "A_TRUEHD" => "TrueHD", "A_MLP" => "MLP", "A_MPEG/L2" => "MP2",
+        "V_MPEG2" => "MPEG-2", "V_MPEG4/ISO/ASP" => "MPEG-4", "A_VORBIS" => "Vorbis", "A_OPUS" => "Opus", "A_FLAC" => "FLAC", "A_MPEG/L3" => "MP3", "A_EAC3" => "E-AC-3", "A_TRUEHD" => "TrueHD", "A_MLP" => "MLP", "A_MPEG/L2" => "MP2",
         _ => if codec.starts_with("A_AAC") { "AAC" } else if codec.starts_with("A_DTS") { "DTS" } else if codec.starts_with("A_AC3") { "AC-3" } else { codec.clone() },
     }
 }
@@ -124,6 +124,14 @@ pub fn shape(t: films.webm.Track) -> Option<Shape> {
     } else if t.codec == "V_VP9" || t.codec == "V_AV1" {
         if films.h265.needs_shades(t.curve.to_u32(), matrix.to_u32()) { matrix = 1; full = false }
         if matrix == 2 && h >= 720 { matrix = 1 }
+    } else if t.codec == "V_MPEG4/ISO/ASP" {
+        let d: angiogram.mpeg4.Decoder = angiogram.mpeg4.decoder()
+        d.header(t.setup)
+        let .Some(l) = d.look() else { return .None }
+        w = l.w
+        h = l.h
+        if matrix == 2 && h >= 720 { matrix = 1 }
+        if l.wide != l.high { wide = w * l.wide.to_u64(); high = h * l.high.to_u64() }
     } else if t.codec != "V_VP8" && t.codec != "V_MPEG2" { return .None }
     if w == 0 || h == 0 { return .None }
     let s: Shape = Shape { w, h, full, recipe: if matrix == 1 { 709 } else { 601 }, of: if t.codec == "V_VP9" || t.codec == "V_AV1" { [w, h] } else { [0u64; 2] } }

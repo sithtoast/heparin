@@ -578,6 +578,9 @@ fn scan(path: str, single: str, mut been: Set<str>, name: str, breaks: u64, mut 
             let again = ((old.why == BROKE || old.why == TOO_SLOW) && now > old.looked + AGAIN) || (old.why == AWAY && now > old.looked + SOON) || (old.at != "" && (old.why == UNREAD || old.why == TOO_SLOW))
                 // Up to 0.11.1 MP2 couldn't be played.
                 || old.why.ends_with("MP2 sound that can't be played yet") || old.why == "its sound is mp2, which can't be played yet"
+                // Up to 0.11.2 MPEG-4 (DivX and Xvid) couldn't be shown.
+                || old.why == "its pictures are mpeg4, which can't be shown yet" || old.why == "its pictures are MPEG-4 (DivX or Xvid), which can't be shown yet"
+                || old.why.contains("MPEG-4 video pictures that can't be shown yet")
             if old.size == found[i].size && old.changed == found[i].changed && old.at == found[i].at && old.looked > 0 && !again {
                 // Its breaks may still have to be found.
                 let cut = breaks == 0 || old.cut_for == breaks || old.why != ""

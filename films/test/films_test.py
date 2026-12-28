@@ -11,6 +11,7 @@ ALL = {  # Name: size, rate, filter, codecs, channels
     "h265-ten-eac3.mkv": ("1920x1080", "24", "scale=out_color_matrix=bt709,format=yuv420p10le", f"-c:v libx265 -preset ultrafast -x265-params log-level=0:colormatrix=bt709 {BT} -c:a eac3", 6), "vp9-opus.webm": ("1280x720", "30", HD, f"{V} {BT} -c:a libopus", 2),
     "vp8-vorbis.webm": ("720x576", "25", SD, f"-c:v libvpx -deadline realtime -cpu-used 8 -b:v 6M {A}vorbis", 2), "av1-flac.mkv": ("1280x720", "30", HD, f"-c:v libsvtav1 -preset 11 -crf 25 {BT} -c:a flac", 6), "mpeg2-ac3.mkv": ("720x480", "30000/1001", SD, "-c:v mpeg2video -b:v 8M -colorspace smpte170m -c:a ac3", 2),
     "h264-mp2.mkv": ("1280x720", "25", HD, f"{X} {BT} -c:a mp2", 2), "h264-mp2.mp4": ("1280x720", "25", HD, f"{X} {BT} -c:a mp2", 1), "h265-mp2.mkv": ("1280x720", "25", HD, f"-c:v libx265 -preset ultrafast -x265-params log-level=0:colormatrix=bt709 {BT} -c:a mp2", 2),
+    "mpeg4-aac.mp4": ("720x480", "24000/1001", SD, "-c:v mpeg4 -bf 2 -flags +mv4+qpel -q:v 2 -colorspace smpte170m -c:a aac", 2), "mpeg4-mp3.mkv": ("640x352", "25", SD, "-c:v mpeg4 -bf 2 -q:v 2 -colorspace smpte170m -c:a mp3", 2),
     "silent.mkv": ("640x360", "30", HD, f"{X} {BT}", 0), "hdr.mkv": ("1920x1080", "24", "scale=out_color_matrix=bt2020,format=yuv420p10le", "-c:v libx265 -preset ultrafast -x265-params log-level=0:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc -c:a aac", 2)}
 def run(*a): return subprocess.run(a, capture_output=True)
 def one(item):
