@@ -36,9 +36,11 @@
       <p id="sought" role="status"></p>
       <details id="sources">
         <summary>Where to look</summary>
-        <label for="library">Folders with your films and shows</label>
-        <textarea id="library" rows="2" autocapitalize="none" spellcheck="false" placeholder="~/Movies" aria-describedby="libraryhelp"></textarea>
-        <p id="libraryhelp">One on each line. Genres come from <code>.nfo</code> files next to the films, if there are any, and decades from years in the names.</p>
+        <h3 id="libraryhead">Folders on this computer</h3>
+        <ul class="places" id="library" aria-labelledby="libraryhead"></ul>
+        <div class="withbutton"><label for="newplace">Folder with films or shows<input id="newplace" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="~/Movies" aria-describedby="libraryhelp"></label><button type="button" id="lookthere">Look there now</button></div>
+        <p class="wrong" id="placewrong" role="alert"></p>
+        <p id="libraryhelp">Genres come from <code>.nfo</code> files next to the films, if there are any, and decades from years in the names.</p>
         <h3 id="plexhead">Plex</h3>
         <p id="plexsays" role="status"></p>
         <div class="buttons" role="group" aria-labelledby="plexhead"><button type="button" id="signin">Sign in with Plex</button><a class="button" id="signpage" target="_blank" rel="noopener noreferrer" hidden>Open Plex's page</a><button type="button" id="signstop" hidden>Cancel</button><button type="button" id="forget" hidden>Disconnect</button></div>
@@ -56,17 +58,22 @@
           <label for="plex_token">Plex token</label>
           <input id="plex_token" type="password" autocomplete="off" aria-describedby="tokenhelp">
           <p id="tokenhelp">In Plex, open the menu of any film, then Get Info and View XML. The token is at the end of that page's address, after <code>X-Plex-Token=</code>. It's kept in the settings file on this computer.</p>
+          <button type="button" id="connect">Connect</button>
+          <p class="wrong" id="connectwrong" role="alert"></p>
         </details>
       </details>
       <div class="progress" id="progress" hidden><progress id="bar" max="1000" aria-labelledby="barsays"></progress><p id="barsays"></p></div>
+      <div class="bar" id="findbar" hidden><input type="search" id="findidea" placeholder="Find a category" aria-label="Find a category" autocomplete="off"><a class="button" href="/category#all">All films and shows</a></div>
       <div class="filters" id="filters" role="group" aria-label="Kind of suggestion" hidden></div>
       <div class="ideas" id="ideas"></div>
       <button type="button" id="moreideas" hidden>Show more</button>
     </section>
-    <div class="save"><p id="says" role="status"></p><button type="button" id="undo" disabled>Undo</button><button class="main" id="save" disabled>Save</button></div>
+    <div class="save" id="savebar" hidden><p id="says" role="status"></p><button type="button" id="undo">Undo</button><button class="main" id="save">Save all</button></div>
   </form>
 </main>
+<div class="toast" id="toast" role="status"></div>
 <script src="/common.js"></script>
+<script src="/titles.js"></script>
 <script src="/mine.js"></script>
 </body>
 </html>

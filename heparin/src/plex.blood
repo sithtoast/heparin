@@ -96,8 +96,8 @@ pub fn is_lent(path: str) -> bool { is_far(path) && !path.starts_with("$START/li
 /// Where a file is, by what the server calls it.
 pub fn part_of(server: str, at: str) -> str { if server == "" { "$START$at" } else { "$START/$server$at" } }
 
-fn is_number(s: str) -> bool { if s == "" || s.len() > 18 { return false }; for b in std.bytes.of_str(s) { if b < 48 || b > 57 { return false } }; true }
-fn is_plain(s: str) -> bool { if s == "" || s.len() > 100 { return false }; for b in std.bytes.of_str(s) { if !(b >= 48 && b <= 57) && !(b | 32 >= 97 && b | 32 <= 122) && b != 45 { return false } }; true }
+pub fn is_number(s: str) -> bool { if s == "" || s.len() > 18 { return false }; for b in std.bytes.of_str(s) { if b < 48 || b > 57 { return false } }; true }
+pub fn is_plain(s: str) -> bool { if s == "" || s.len() > 100 { return false }; for b in std.bytes.of_str(s) { if !(b >= 48 && b <= 57) && !(b | 32 >= 97 && b | 32 <= 122) && b != 45 { return false } }; true }
 
 /// One show or film on a server.
 @derive(Eq)
@@ -171,6 +171,24 @@ fn fetch(url: str, lines: str, connect: u64, seconds: u64, most: u64) -> Said ne
     Said { status, head, body: move b }
 }
 
+/// Fetches pictures, several at once. Each is where it is on the server and the file that it goes into. The server makes them small,
+/// so that they come soon and don't take up much.
+pub fn Door.pictures(d: Door, all: Vec<(str, str)>) needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/curl")
+    cmd.args = ["-q", "--parallel", "--parallel-max", "6", "--config", "-"]
+    let lines: Vec<str> = []
+    for (at, file) in all {
+        let one = try { relay.Url.parse("${d.base}/photo/:/transcode?width=240&height=360&minSize=1&upscale=0&url=${at.replace("/", "%2F")}")? } catch { relay.Malformed { .. } => continue }
+        lines.push("silent\ngloboff\nfail\nproto = \"=http,https\"\nconnect-timeout = 4\nmax-time = 12\nmax-filesize = 2000000\nuser-agent = \"heparin\"\n${one.curl_line()}output = ${std.json.encode(file)}\n${header("X-Plex-Token", d.token)}${header("X-Plex-Client-Identifier", "heparin")}${header("Accept", "image/jpeg")}")
+    }
+    try {
+        let c = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true })?
+        try { std.sys.IoChild.write_all(mut c, std.text.join(lines, "next\n"))? } catch { std.sys.IoError { .. } => () }
+        std.sys.IoChild.close_stdin(mut c)
+        let _ = std.sys.IoChild.wait(move c)?
+    } catch { std.sys.IoError { .. } => () }
+}
+
 fn header(name: str, value: str) -> str { "header = \"$name: $value\"\n" }
 
 /// Asks the server for something in JSON.
@@ -217,8 +235,7 @@ pub struct State {
     /// What someone needs now, and what's on its way.
     needs: Vec<(u64, u64)> = [],
     busy: Vec<Want> = [],
-    /// When the waiting began, and when it was over, for who plays and for who gets the next film ready. Several short waits in a
-    /// row are as bad as a long one.
+    /// When the waiting began, and when it was over, for who plays and for who gets the next film ready.
     since: [u64; 2] = [0u64; 2],
     until: [u64; 2] = [0u64; 2],
     trouble: str = "",
@@ -406,7 +423,8 @@ fn bring(state: std.sync.Shared<std.sync.Mutex<State>>, file: u64, at: u64, who:
             let bad = s.stop || s.files[file].door.base == "" || (s.files[file].never && s.files[file].rest > now)
             if !there && !bad && now < s.since[who] + patience * MS { return .None }
             s.needs.retain { n => n.0 != file || n.1 != k }
-            s.until[who] = now
+            // For who plays, several short waits in a row are as bad as a long one. Nobody else is in such a hurry.
+            s.until[who] = if patience >= LATER { 0 } else { now }
             if !there && who == 0 { s.trouble = s.why(file) }
             .Some(there)
         }

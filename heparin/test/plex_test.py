@@ -1,11 +1,13 @@
 """Tests signing in to Plex and playing from the user's own server, with a made-up plex.tv and made-up servers: one at home, one
 that's off, one that only claims to be it, and one that someone else shares. Then the server drops out while a channel is watched.
 `share` uses a library of someone else, whose server is slow and must never be asked more than it has to, and in `away` that drops
-out and moves. It needs FFmpeg. The parts are `play`, `drop`, `share` and `away`. Nothing here ever asks the real Plex. With `stay` it goes on, to look at the page."""
+out and moves. It needs FFmpeg. In `slow` the server takes its time, which must
+never be blamed on a film. The parts are `play`, `drop`, `share`, `away`, `slow` and `refused`,
+where someone else's server can't send one of its files. Nothing here ever asks the real Plex. With `stay` it goes on, to look at the page."""
 import json, os, re, shutil, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-if not {"play", "drop", "share", "away", "stay"} & set(sys.argv):
-    both = [subprocess.Popen([sys.executable, __file__, x], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for x in ("play", "drop", "share", "away")]
+if not {"play", "drop", "share", "away", "slow", "refused", "stay"} & set(sys.argv):
+    both = [subprocess.Popen([sys.executable, __file__, x], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for x in ("play", "drop", "share", "away", "slow", "refused")]
     for b in both: print(b.communicate()[0], end="")
     ok = not any(b.returncode for b in both); print("PASS" if ok else "FAIL"); sys.exit(not ok)
 part = sys.argv[1]; bad = []; ACCOUNT, TOKEN = "acc-Ount_1", "ser-Ver_9.x"
@@ -43,7 +45,7 @@ def serve(kind): w = Server(("127.0.0.1", 0), kind); threading.Thread(target=w.s
 # The servers.
 show = lambda k, n, y, g: {"ratingKey": str(k), "title": n, "year": y, "studio": "NBC", "Genre": [{"tag": x} for x in g]}
 def media(name, key): return [{"id": 1, "Part": [{"id": key, "key": f"/library/parts/{key}/17/file.{name.rsplit('.', 1)[1]}", "file": f"/data/{key}/{name}", "size": len(files.get(name, b""))}]}]
-home = {"mode": "", "asked": [], "tokens": set(), "ranges": 0, "wait": 0, "token": TOKEN, "id": "AAAA1111bbbb"}
+home = {"mode": "", "pictures": 0, "asked": [], "tokens": set(), "ranges": 0, "wait": 0, "token": TOKEN, "id": "AAAA1111bbbb"}
 class Home(Web):
     me = home
     def do_GET(self):
@@ -53,10 +55,13 @@ class Home(Web):
         if p == "/identity": return self.say(200, {"MediaContainer": {"machineIdentifier": home["id"], "claimed": True}})
         home["tokens"].add(self.headers.get("X-Plex-Token"))
         if self.headers.get("X-Plex-Token") != home["token"]: return self.say(401)
+        if p == "/photo/:/transcode": home["pictures"] += 1; return self.say(200, face(int(self.path.split("%2F")[3]))) if "stay" in sys.argv else self.say(404)
         m = re.fullmatch(r"/library/parts/(\d+)/17/file\.(\w+)", p)
         if m:
             d = files[{"30": "long.mkv", "40": "far.mkv"}.get(m[1], f"short.{m[2]}")]; r = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
             if not r or home["mode"] == "whole": return self.say(200, d)
+            if home["mode"] == "broken" and m[1] == "40": return self.say(500, b"<h1>500</h1>")
+            if home["mode"] == "slow": time.sleep(1.6 if m[1] != "2003" else 30)
             a = int(r[1]); b = min(int(r[2] or len(d) - 1), len(d) - 1); home["ranges"] += 1; time.sleep((b - a) / home.get("speed", 1e12))
             return self.say(416) if a >= len(d) else self.say(206, d[a:b + 1], Content_Range=f"bytes {a}-{b}/{len(d)}")
         q = dict(urllib.parse.parse_qsl(u.query)); kind = q.get("type")
@@ -71,6 +76,10 @@ class Home(Web):
             if not found: return self.say(404)
             a = int(q.get("X-Plex-Container-Start", 0)); box = {"totalSize": len(found), "Metadata": found[a:a + 3]}
         self.say(200, {"MediaContainer": box})
+def face(key):
+    f = f"{D}/face{key}.jpg"
+    if not os.path.exists(f): subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"gradients=s=240x360:c0=0x{key * 7919 % 0xffffff:06x}:c1=0x{key * 104729 % 0xffffff:06x}:n=2:d=1", "-frames:v", "1", f])
+    return open(f, "rb").read()
 other = []
 class Impostor(Web):
     def do_GET(self): other.append((self.path, self.headers.get("X-Plex-Token"))); self.say(200, {"MediaContainer": {"machineIdentifier": "someoneelse"}})
@@ -94,7 +103,7 @@ class Tv(Web):
             return self.say(200, [{"name": "TV set", "provides": "player", "owned": True, "clientIdentifier": "p", "accessToken": None, "connections": []}, *mine,
                 {"name": "A friend's", "provides": "server", "owned": False, "sourceTitle": "anna", "home": False, "clientIdentifier": "ffff2222", "accessToken": "fri-End_7", "connections": [way(R, local=False, relay=True), way(I, local=False), way(tv["friend"], local=False)]}])
         self.say(401)
-friend = {"mode": "", "asked": [], "tokens": set(), "ranges": 0, "wait": 0.1, "speed": 6e6, "token": "fri-End_7", "id": "ffff2222"}; shared = friend["asked"]; relayed = []
+friend = {"mode": "", "pictures": 0, "asked": [], "tokens": set(), "ranges": 0, "wait": 0.1, "speed": 6e6, "token": "fri-End_7", "id": "ffff2222"}; shared = friend["asked"]; relayed = []
 class Friend(Home): me = friend
 class Relay(Web):
     def do_GET(self): relayed.append(self.path); self.say(200, {"MediaContainer": {"machineIdentifier": "AAAA1111bbbb"}})
@@ -128,7 +137,7 @@ try:
     EPISODES = [{"ratingKey": str(100 * k + e), "grandparentRatingKey": str(k), "grandparentTitle": n, "parentIndex": 1, "index": e, "title": t, "Media": media(f, 100 * k + e)} for k, n, e, t, f in [(10, "Taxi", 1, "Like/Father", "short.mkv"), (10, "Taxi", 2, "Blind Date", "short.mp4"), (11, "Cheers", 1, "Pilot", "short.mkv"), (12, "Old AVIs", 1, "One", "one.avi")]]
     FILMS = [{**show(20 + k, n, y, ["Science Fiction"]), "Media": media(f, 20 + k if n != "Long" else 30)} for k, (n, y, f) in enumerate([("Dune", 1984, "short.mkv"), ("Tron", 1982, "short.mp4"), ("Long", 1985, "long.mkv"), ("Lost", 1990, "lost.avi")])]
     home.update(films=FILMS, shows=SHOWS, episodes=EPISODES)
-    if part in ("share", "away", "stay"):
+    if part in ("share", "away", "refused", "stay"):
         film("far.mkv", 30, "-b:v", "9M", "-minrate", "9M", "-maxrate", "9M", "-bufsize", "9M", "-x264-params", "nal-hrd=cbr")
         about = lambda f, key, ms, video="h264": [{**media(f, key)[0], "duration": ms, "bitrate": 9000, "videoCodec": video, "audioCodec": "aac"}]
         friend.update(films=[{**show(40, "Ran", 1985, ["Drama"]), "Media": about("far.mkv", 40, 30000)}, {**show(41, "Dune", 1984, ["Drama"]), "Media": about("short.mkv", 41, 40000)}, {**show(42, "Odd", 1986, ["Drama"]), "Media": about("odd.mkv", 42, 40000, "vc1")}],
@@ -161,6 +170,26 @@ try:
     check(any("2 titles that Plex has are left out" in n for n in i["notes"]) and any("5 of them are played from your Plex server" in n for n in i["notes"]), "it says what can't be read", i["notes"])
 
     FRESH = {"shuffle": False, "number": 0}
+    if part == "slow":
+        # A show whose files each need several answers. All of them together take much longer than one may.
+        about = lambda k, video="h264": [{**media("short.mkv", 2000 + k)[0], "duration": 40000, "videoCodec": video, "audioCodec": "aac"}]
+        home["shows"] = [show(60, "Slow", 1990, ["Drama"])]; home["episodes"] = [{"ratingKey": str(2000 + k), "grandparentRatingKey": "60", "grandparentTitle": "Slow", "parentIndex": 1, "index": k, "title": f"Part {k}", "Media": about(k, "vc1" if k == 9 else "h264")} for k in range(1, 13)]
+        home["mode"] = "slow"; n = home["ranges"]; code, why = settings(folders=[{**FRESH, "path": "plex:/aaaa1111/show/60/Slow (1990)", "name": "Slow"}]); begun = time.time()
+        check(code == 200 and wait(lambda: folders() and folders()[0]["films"], 75), "a channel is there", why); f = folders()[0]; check(f["films"] == 11 and f["all"] == 12 and [(x["n"], "VC-1" in x["why"]) for x in f["whys"]] == [(1, True)], "with all that can be shown, by what Plex says, before each file was looked into", f)
+        check(wait(lambda: folders() and not folders()[0]["left"], 150), "all are looked into in the end", f"{time.time() - begun:.0f} s"); f = folders()[0]
+        check(f["films"] == 11 and f["outs"] == 1 and home["ranges"] - n > 20, "and a slow server isn't blamed on them", (f, home["ranges"] - n)); raise SystemExit
+    if part == "refused":
+        friend["mode"] = "broken"; do("look", server="ffff2222"); wait(lambda: not state()["busy"]); do("share", server="ffff2222", libraries=["1"]); time.sleep(0.5); wait(lambda: not ideas()["busy"], 30)
+        code, why = settings(folders=[{**FRESH, "path": of["Dune"][0], "more": ["plex:/ffff2222-1/film/40/Ran (1985).mkv", of["Tron"][0]], "name": "Mix"}]); check(code == 200 and wait(lambda: folders() and folders()[0]["films"] == 3 and not s.status()["refreshing"], 40), "a channel with something shared", (why, folders()))
+        own = got()["own"][0]; plan = lambda: json.load(open(f"{D}/tv-data/{own}.json"))["airings"]; ran = next(a for a in plan() if a["title"].startswith("Ran") and a["from"] > time.time() + 1)
+        # Someone comes while it should be on.
+        time.sleep(max(0, ran["from"] + 1 - time.time())); v = Viewer(s, s.ids()["Mix"], 60, f"{D}/r.ts")
+        check(wait(lambda: any(a["from"] == ran["from"] and not a["title"].startswith("Ran") for a in plan()), 20), "the plan says what's shown instead", [(a["title"], a["from"] - ran["from"]) for a in plan()][:4]); now = time.time()
+        on = next(x for x in json.loads(s.get(f"/api/shows/{own}")[1]) if x[1] > now); check(not on[2].startswith("Ran") and on[0] == ran["from"], "and so does the guide", (on, ran["title"]))
+        p = plan(); check(not any(a["title"].startswith("Ran") and a["to"] > now for a in p) and all(a["to"] == b["from"] for a, b in zip(p, p[1:])) and folders()[0]["whys"] == [{"why": "the server that it's on can't send it", "n": 1}], "it's left out from then on", folders()[0])
+        v.join(); x = seen_of(f"{D}/r.ts", 57); check(x == ([1920], 0, [], []), "it plays without a gap", x); n = sum("/parts/40/" in a for a in shared); check(0 < n < 20, "and isn't asked for again and again", n)
+        f = json.load(open(f"{D}/tv-data/refused.json")); f["all"][0]["at"] -= 90000; json.dump(f, open(f"{D}/tv-data/refused.json", "w")); friend["mode"] = ""; g = got()["settings"]["folders"]; g[0]["name"] = "Mixed"; settings(folders=g)
+        check(wait(lambda: folders()[0]["films"] == 3, 30), "a day later it gets another chance", folders()[0]); raise SystemExit
     if part in ("share", "away"):
         # Nothing of others is used until it's chosen, and then only that.
         check(not shared and do("look", server="nobody")[0] == 400 and do("look", server="ffff2222")[0] == 200 and state()["asking"] == "ffff2222" and wait(lambda: not state()["busy"]), "someone else's server is asked once the user wants to know")
@@ -237,8 +266,8 @@ try:
         home["mode"] = "off"; renew(); f = folders()
         check(all("still starting" in x["why"] + str(x["notes"]) for x in f) and f[0]["films"] == 3 and len(json.load(open(f"{D}/tv-data/{ids[0]}.json"))["airings"]) > 100, "without Plex the plans stay", [(x["why"], x["notes"]) for x in f][:2])
         home["mode"] = ""; home["id"] = "bbbb2222"; renew(); check("another Plex server" in folders()[0]["why"] + str(folders()[0]["notes"]), "another server isn't taken for it", folders()[0]["notes"]); home["id"] = "AAAA1111bbbb"
-        home["mode"] = "whole"; out = subprocess.run([HEPARIN, "_look"], input=json.dumps({"files": ["plex:/library/parts/30/17/file.mkv", "plex:/other"], "plex": {"base": P, "token": TOKEN}}).encode(), capture_output=True, timeout=30).stdout.decode().splitlines(); home["mode"] = ""
-        check(len(out) == 2 and all("can't be read" in x for x in out), "a server that only gives whole files is left soon", out)
+        home["mode"] = "whole"; t0 = time.time(); out = subprocess.run([HEPARIN, "_look"], input=json.dumps({"files": ["plex:/library/parts/30/17/file.mkv", "plex:/other"], "plex": {"base": P, "token": TOKEN}}).encode(), capture_output=True, timeout=30).stdout.decode().splitlines(); home["mode"] = ""
+        took = time.time() - t0; check(len(out) == 2 and all("couldn't send it" in x for x in out) and took < 5, "a server that only gives whole files is left soon, and the files aren't blamed", (out, round(took, 1)))
 
         check(do("forget")[0] == 200 and got()["settings"]["plex"] == "" and got()["settings"]["plex_token"] == "" and len(got()["settings"]["folders"]) == 3, "disconnecting leaves the channels")
         renew(); check("isn't connected" in folders()[2]["why"], "and they say why they have nothing", folders()[2]["why"])

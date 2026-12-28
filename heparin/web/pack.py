@@ -2,7 +2,7 @@
 import base64, os
 here = os.path.dirname(os.path.abspath(__file__))
 out = ["/// The pages. `web/pack.py` makes this file from those in `web`, so change them there.", "namespace heparin.web", ""]
-for name, file in (("WATCH", "watch.html"), ("MANAGE", "channels.html"), ("SETTINGS", "settings.html"), ("MINE", "mine.html"), ("LOG", "log.html"), ("RECORDINGS", "recordings.html"), ("COMMON_JS", "common.js"), ("WATCH_JS", "watch.js"), ("MANAGE_JS", "channels.js"), ("SETTINGS_JS", "settings.js"), ("MINE_JS", "mine.js"), ("LOG_JS", "log.js"), ("RECORDINGS_JS", "recordings.js"), ("STYLE", "style.css"), ("MANIFEST", "app.webmanifest")):
+for name, file in (("WATCH", "watch.html"), ("MANAGE", "channels.html"), ("SETTINGS", "settings.html"), ("MINE", "mine.html"), ("CATEGORY", "category.html"), ("CATEGORY_JS", "category.js"), ("TITLES_JS", "titles.js"), ("LOG", "log.html"), ("RECORDINGS", "recordings.html"), ("COMMON_JS", "common.js"), ("WATCH_JS", "watch.js"), ("MANAGE_JS", "channels.js"), ("SETTINGS_JS", "settings.js"), ("MINE_JS", "mine.js"), ("LOG_JS", "log.js"), ("RECORDINGS_JS", "recordings.js"), ("STYLE", "style.css"), ("MANIFEST", "app.webmanifest")):
     text = open(os.path.join(here, file), encoding="utf-8").read()
     assert '"##' not in text, file
     out += [f'pub const {name}: str = r##"{text}"##', ""]

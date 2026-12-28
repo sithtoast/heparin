@@ -1,0 +1,29 @@
+/// Pictures of films and shows, from the user's Plex server and from those that others share. They're kept, so each is only asked for
+/// once.
+namespace heparin.folders
+
+/// Fetches those of `wanted` that can be had, each named `server/film/picture`. They have to be from one server.
+pub fn paint(s: heparin.Settings, folder: str, wanted: Vec<str>) needs { std.sys.Fs, std.sys.Process } {
+    std.sys.Fs.create_dir_mode("$folder/art", 448) ?? ()
+    let door = door_of(s)
+    let all: Vec<(str, str)> = []
+    for a in wanted {
+        let file = art_file(a)
+        if file == "" { continue }
+        let p = a.split("/")
+        // Libraries that others share have a line in what stands for them.
+        if p[0].contains("-") {
+            door = heparin.plex.Door {}
+            for k in heparin.plex.keys(s.shared) { if k.server == p[0] { door = k.door.clone() } }
+        }
+        if door.base != "" { all.push(("/library/metadata/${p[1]}/thumb/${p[2]}", "$folder/$file.part")) }
+    }
+    door.pictures(all)
+    for (_, part) in all {
+        // Only what's really a JPEG picture is handed to a browser.
+        try {
+            let d = std.sys.Fs.read(part)?
+            if d.len() > 100 && d[0] == 255 && d[1] == 216 && d[2] == 255 { std.sys.Fs.rename(part, part[..part.len() - 5].clone())? } else { std.sys.Fs.remove(part)? }
+        } catch { std.sys.IoError { .. } => () }
+    }
+}

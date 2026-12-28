@@ -302,9 +302,11 @@ pub const MINE: str = r##"<!DOCTYPE html>
       <p id="sought" role="status"></p>
       <details id="sources">
         <summary>Where to look</summary>
-        <label for="library">Folders with your films and shows</label>
-        <textarea id="library" rows="2" autocapitalize="none" spellcheck="false" placeholder="~/Movies" aria-describedby="libraryhelp"></textarea>
-        <p id="libraryhelp">One on each line. Genres come from <code>.nfo</code> files next to the films, if there are any, and decades from years in the names.</p>
+        <h3 id="libraryhead">Folders on this computer</h3>
+        <ul class="places" id="library" aria-labelledby="libraryhead"></ul>
+        <div class="withbutton"><label for="newplace">Folder with films or shows<input id="newplace" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="~/Movies" aria-describedby="libraryhelp"></label><button type="button" id="lookthere">Look there now</button></div>
+        <p class="wrong" id="placewrong" role="alert"></p>
+        <p id="libraryhelp">Genres come from <code>.nfo</code> files next to the films, if there are any, and decades from years in the names.</p>
         <h3 id="plexhead">Plex</h3>
         <p id="plexsays" role="status"></p>
         <div class="buttons" role="group" aria-labelledby="plexhead"><button type="button" id="signin">Sign in with Plex</button><a class="button" id="signpage" target="_blank" rel="noopener noreferrer" hidden>Open Plex's page</a><button type="button" id="signstop" hidden>Cancel</button><button type="button" id="forget" hidden>Disconnect</button></div>
@@ -322,20 +324,287 @@ pub const MINE: str = r##"<!DOCTYPE html>
           <label for="plex_token">Plex token</label>
           <input id="plex_token" type="password" autocomplete="off" aria-describedby="tokenhelp">
           <p id="tokenhelp">In Plex, open the menu of any film, then Get Info and View XML. The token is at the end of that page's address, after <code>X-Plex-Token=</code>. It's kept in the settings file on this computer.</p>
+          <button type="button" id="connect">Connect</button>
+          <p class="wrong" id="connectwrong" role="alert"></p>
         </details>
       </details>
       <div class="progress" id="progress" hidden><progress id="bar" max="1000" aria-labelledby="barsays"></progress><p id="barsays"></p></div>
+      <div class="bar" id="findbar" hidden><input type="search" id="findidea" placeholder="Find a category" aria-label="Find a category" autocomplete="off"><a class="button" href="/category#all">All films and shows</a></div>
       <div class="filters" id="filters" role="group" aria-label="Kind of suggestion" hidden></div>
       <div class="ideas" id="ideas"></div>
       <button type="button" id="moreideas" hidden>Show more</button>
     </section>
-    <div class="save"><p id="says" role="status"></p><button type="button" id="undo" disabled>Undo</button><button class="main" id="save" disabled>Save</button></div>
+    <div class="save" id="savebar" hidden><p id="says" role="status"></p><button type="button" id="undo">Undo</button><button class="main" id="save">Save all</button></div>
   </form>
 </main>
+<div class="toast" id="toast" role="status"></div>
 <script src="/common.js"></script>
+<script src="/titles.js"></script>
 <script src="/mine.js"></script>
 </body>
 </html>
+"##
+
+pub const CATEGORY: str = r##"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Films and shows – Heparin</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="manifest" href="/app.webmanifest">
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<meta name="apple-mobile-web-app-title" content="Heparin">
+</head>
+<body class="manage">
+<header class="top">
+  <span class="brand">Heparin</span>
+  <nav aria-label="Pages"><a href="/">Watch</a><a href="/recordings">Recordings</a><a href="/channels">Channels</a><a href="/mine" aria-current="true">My channels</a><a href="/settings">Settings</a><a href="/log">Log</a></nav>
+</header>
+<main class="category">
+  <p class="locked" id="locked" hidden>Your films and shows can only be seen on the computer that this program runs on, at an address that starts with <code>http://127.0.0.1</code>.</p>
+  <div id="all" hidden>
+    <a class="back" href="/mine">All suggestions</a>
+    <div class="head"><div><h1 id="name" tabindex="-1"></h1><p id="count" role="status"></p></div><button type="button" id="into">Add something</button></div>
+    <div class="bar">
+      <input type="search" id="search" placeholder="Search by name" aria-label="Search by name" autocomplete="off">
+      <select id="kind" aria-label="Shows or films"><option value="all">Shows and films</option><option value="shows">Shows</option><option value="films">Films</option></select>
+      <select id="whose" aria-label="Whose they are"><option value="">Yours and shared</option><option value="mine">Yours</option><option value="shared">Shared with you</option></select>
+      <select id="sort" aria-label="Order"><option value="name">By name</option><option value="new">Newest first</option><option value="old">Oldest first</option></select>
+    </div>
+    <div class="tagbar" id="tags" role="group" aria-label="Only those with these tags"></div>
+    <ul class="posters" id="posters"></ul>
+    <button type="button" id="more" hidden>Show more</button>
+    <p id="nothing" hidden></p>
+    <div class="acts" id="acts">
+      <p id="chosen" role="status"></p>
+      <button type="button" id="none" hidden>Choose none</button>
+      <button type="button" id="tagthem">Tags</button>
+      <button type="button" id="addto">Add to a channel</button>
+      <button type="button" class="main" id="make">Make a channel</button>
+    </div>
+  </div>
+</main>
+<dialog id="one" aria-labelledby="onename"><form method="dialog" id="oneform"></form></dialog>
+<div class="toast" id="toast" role="status"></div>
+<script src="/common.js"></script>
+<script src="/titles.js"></script>
+<script src="/category.js"></script>
+</body>
+</html>
+"##
+
+pub const CATEGORY_JS: str = r##""use strict";
+/** All titles, the tags that those on the page have in common, and which ones are ticked. */
+let titles = [], tags = [], ticked = new Set(), shown = 120, found = [], moreTags = false, settings = null;
+const SOME = 120, words = (n, one, more) => `${n.toLocaleString()} ${n === 1 ? one : more}`;
+const nouns = list => { const s = list.filter(t => t.show).length, f = list.length - s; return [s && words(s, "show", "shows"), f && words(f, "film", "films")].filter(Boolean).join(" and ") || "Nothing"; };
+
+/** What's in the address: shows, films or all, and then the tags. */
+function read() {
+  const [kind, ...rest] = location.hash.slice(1).split("/").filter(Boolean).map(x => { try { return decodeURIComponent(x); } catch { return x; } });
+  $("kind").value = ["shows", "films"].includes(kind) ? kind : "all"; tags = rest;
+}
+/** Goes to other tags or another kind. The browser's way back leads to those from before. */
+function go(next, kind = $("kind").value) {
+  history.pushState(null, "", pageOf(next, kind === "all" ? undefined : kind === "shows")); read(); shown = SOME; draw();
+}
+const nameOf = () => tags.map((t, k) => k && !/^\d/.test(tags[k - 1]) ? `& ${t}` : t).join(" ");
+/** Those that the buttons are for: the ticked ones, or all that are found. */
+const meant = () => ticked.size ? titles.filter(t => ticked.has(t)) : found;
+
+function draw() {
+  const q = plain($("search").value.trim()), kind = $("kind").value, whose = $("whose").value, sort = $("sort").value;
+  const fits = titles.filter(t => (kind === "all" || t.show === (kind === "shows")) && (!whose || !!t.by === (whose === "shared")) && tags.every(x => tagsOf(t).has(low(x))));
+  found = q ? fits.filter(t => plain(t.name).includes(q)) : fits;
+  const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
+  found.sort(sort === "new" ? (a, b) => b.year - a.year || byName(a, b) : sort === "old" ? (a, b) => (a.year || 9999) - (b.year || 9999) || byName(a, b) : byName);
+  const name = nameOf() || "All films and shows";
+  $("name").textContent = name; document.title = `${name} \u2013 Heparin`;
+  $("count").textContent = `${nouns(found)}.`;
+  $("into").hidden = tags.length !== 1 || /^\d+s$/.test(tags[0]);
+  $("into").textContent = `Add something to ${tags[0] || ""}`;
+  drawTags(fits);
+  $("posters").replaceChildren(...found.slice(0, shown).map(card));
+  $("more").hidden = found.length <= shown; $("nothing").hidden = !!found.length;
+  $("nothing").textContent = titles.length ? "Nothing fits all of that. Take a tag away, or search for something else." : "Nothing is known about your films and shows yet. Say where they are under My channels.";
+  acts();
+}
+
+/** The tags to go on with, those that most have first. */
+function drawTags(fits) {
+  const all = new Map(), on = new Set(tags.map(low));
+  for (const t of fits) for (const [k, x] of tagsOf(t)) if (!on.has(k)) { const e = all.get(k) || { ...x, n: 0 }; e.n++; all.set(k, e); }
+  const list = [...all.values()].filter(x => x.n < fits.length || x.kind === "tag").sort((a, b) => (b.kind === "tag") - (a.kind === "tag") || b.n - a.n), at = document.activeElement && document.activeElement.dataset.tag;
+  const some = moreTags ? list : list.slice(0, 14);
+  $("tags").replaceChildren(
+    ...tags.map(t => make("button", { type: "button", "aria-pressed": "true", "data-tag": low(t), "aria-label": `${t}, take away`, onclick: () => go(tags.filter(x => x !== t)) }, make("span", { text: t }), make("span", { class: "x", "aria-hidden": "true", text: "\u00d7" }))),
+    ...some.map(x => make("button", { type: "button", "aria-pressed": "false", "data-tag": low(x.text), "aria-label": `Only those with ${x.text}, ${x.n}`, onclick: () => go([...tags, x.text]) }, make("span", { text: x.text }), make("small", { text: x.n.toLocaleString() }))),
+    list.length > 14 && make("button", { type: "button", class: "plain", "data-tag": "/more", "aria-expanded": String(moreTags), text: moreTags ? "Fewer tags" : `${list.length - 14} more tags`, onclick: () => { moreTags = !moreTags; draw(); } }) || "");
+  if (at) { const e = [...$("tags").children].find(e => e.dataset.tag === at) || $("tags").firstElementChild; if (e) e.focus({ preventScroll: true }); }
+}
+
+function card(t) {
+  const tick = make("input", { type: "checkbox", "aria-label": `Choose ${t.name}`, onchange: () => { if (tick.checked) ticked.add(t); else ticked.delete(t); acts(); } }); tick.checked = ticked.has(t);
+  return make("li", {}, make("label", { class: "tickbox" }, tick), make("button", { type: "button", "aria-label": `About ${t.name}`, onclick: () => about(t) }, poster(t), make("strong", { text: t.name }), make("small", { text: [t.year || "", t.by && `shared by ${t.by}`].filter(Boolean).join(" \u00b7 ") })));
+}
+
+function acts() {
+  const m = meant();
+  $("chosen").textContent = ticked.size ? `${nouns(m)} chosen` : `All ${words(found.length, "title", "titles")}. Tick some to choose only those.`;
+  $("none").hidden = !ticked.size; $("acts").hidden = !m.length;
+}
+
+/** Shows a window with some fields. `done` does the work when its button is pressed, and says what to tell. */
+function ask(title, button, inside, done) {
+  const wrong = make("p", { class: "wrong", role: "alert" }), ok = button && make("button", { class: "main", text: button });
+  $("oneform").replaceChildren(make("h2", { id: "onename", text: title }), ...inside, wrong, make("div", { class: "buttons" }, make("button", { type: "button", text: button ? "Cancel" : "Close", onclick: () => $("one").close() }), ok));
+  $("oneform").onsubmit = async e => {
+    e.preventDefault(); if (!ok || ok.disabled) return;
+    ok.disabled = true; wrong.textContent = "";
+    try { const said = await done(); $("one").close(); if (said) toast(said); } catch (x) { wrong.textContent = x.message[0].toUpperCase() + x.message.slice(1); ok.disabled = false; }
+  };
+  $("one").showModal();
+}
+const field = (id, label, input, help) => { input.id = id; return make("label", { for: id }, document.createTextNode(label), input, help && make("small", { text: help })); };
+
+/** The tags of some titles, as buttons that take one away, and a field for a new one. */
+function tagger(list) {
+  const known = [...new Map(titles.flatMap(t => [...tagsOf(t)]).filter(x => x[1].kind !== "years").map(([k, x]) => [k, x.text])).values()].sort((a, b) => a.localeCompare(b));
+  const add = new Map(), not = new Map(), box = make("div", { class: "tagbar" }), fresh = make("input", { autocomplete: "off", maxlength: 100, list: "knowntags", placeholder: "Animation, Saturday morning\u2026" });
+  const drawBox = () => {
+    // Of several, only what all of them have can be taken away here.
+    const has = [...tagsOf(list[0]).values()].filter(x => x.kind !== "years" && list.every(t => tagsOf(t).has(low(x.text))) && !not.has(low(x.text))).map(x => x.text);
+    const all = [...has, ...[...add.values()].filter(x => !has.some(y => low(y) === low(x)))];
+    box.replaceChildren(...all.map(x => make("button", { type: "button", "aria-label": `Take ${x} away`, onclick: () => { if (!add.delete(low(x))) not.set(low(x), x); drawBox(); fresh.focus(); } }, make("span", { text: x }), make("span", { class: "x", "aria-hidden": "true", text: "\u00d7" }))));
+    if (!all.length) box.append(make("p", { text: list.length > 1 ? "They have no tag in common." : "It has no tags yet." }));
+  };
+  const take = () => { for (const x of fresh.value.split(",").map(s => s.trim()).filter(Boolean)) { not.delete(low(x)); add.set(low(x), x); } fresh.value = ""; drawBox(); };
+  fresh.addEventListener("keydown", e => { if (e.key === "Enter" && fresh.value.trim()) { e.preventDefault(); take(); } });
+  drawBox();
+  return { parts: [box, make("datalist", { id: "knowntags" }, ...known.map(x => make("option", { value: x }))), make("div", { class: "withbutton" }, field("newtag", "New tag", fresh), make("button", { type: "button", text: "Add", onclick: () => { take(); fresh.focus(); } }))], save: () => { take(); return retag(list.map(t => t.paths[0]), [...add.values()], [...not.values()]); } };
+}
+/** Notes that all in `paths` get some tags and lose others. */
+async function retag(paths, add, not) {
+  if (!add.length && !not.length) return;
+  await change(s => {
+    const at = new Map(s.tags.map(t => [t.path, t]));
+    for (const p of paths) {
+      let t = at.get(p); if (!t) { t = { path: p, add: [], not: [] }; at.set(p, t); s.tags.push(t); }
+      const without = (l, x) => l.filter(y => !x.some(z => low(z) === low(y)));
+      t.add = [...without(t.add, [...add, ...not]), ...add]; t.not = [...without(t.not, [...add, ...not]), ...not];
+    }
+  });
+  await load();
+}
+
+function about(t) {
+  const g = tagger([t]), facts = [t.show ? "Show" : "Film", t.year || "", t.show && t.network, t.by && `shared by ${t.by}`].filter(Boolean).join(" \u00b7 ");
+  ask(t.name, "Save tags", [make("div", { class: "facts" }, poster(t), make("div", {}, make("p", { text: facts }), make("p", { text: t.about || "" }), t.paths.some(p => !p.startsWith("plex:")) && make("p", { class: "path", text: t.paths.filter(p => !p.startsWith("plex:")).join(", ") }))), ...g.parts],
+    async () => { await g.save(); return "Saved."; });
+}
+
+$("tagthem").addEventListener("click", () => { const m = meant(), g = tagger(m); ask(`Tags of ${m.length === 1 ? m[0].name : nouns(m)}`, "Save tags", g.parts, async () => { await g.save(); return "Saved."; }); });
+$("into").addEventListener("click", () => {
+  const tag = tags[0], title = make("input", { autocomplete: "off", list: "names", placeholder: "One that's known already" }), path = make("input", { autocomplete: "off", autocapitalize: "none", spellcheck: "false", placeholder: "~/Movies/Cartoons" });
+  const called = t => `${t.name}${t.year ? ` (${t.year})` : ""}`, rest = titles.filter(t => !tagsOf(t).has(low(tag)));
+  ask(`Add to ${tag}`, "Add", [field("title", "A film or show", title), make("datalist", { id: "names" }, ...rest.map(t => make("option", { value: called(t) }))), field("folder", "Or a folder or film file on this computer", path, "Everything in the folder gets the tag. A folder that's new here counts as one show.")], async () => {
+    const name = title.value.trim(), p = path.value.trim();
+    if (!name && !p) throw new Error("name a film, a show or a folder");
+    const one = name && (rest.find(t => called(t) === name) || rest.find(t => low(t.name) === low(name)));
+    if (name && !one) throw new Error(`there's nothing called \u201c${name}\u201d that isn't in ${tag} already`);
+    if (p && !p.startsWith("/") && !p.startsWith("~/")) throw new Error("the folder has to be a whole path that begins with / or ~/");
+    await retag([one && one.paths[0], p].filter(Boolean), [tag], []); return `It's in ${tag} now.`;
+  });
+});
+$("make").addEventListener("click", () => {
+  const m = meant(), name = make("input", { autocomplete: "off", maxlength: 100, required: true }); name.value = `${nameOf() || "My channel"}${m.length && m.every(t => !t.show) ? " films" : ""}`;
+  ask("Make a channel", "Make channel", [make("p", { text: `With ${nouns(m)}. ${m.some(t => t.show) ? "Shows take turns, an episode of each." : "The films come in no particular order."} You can change that, and give it a schedule or ads, afterwards.` }), field("channelname", "Name", name)], async () => {
+    if (!name.value.trim()) throw new Error("the channel needs a name");
+    const got = await change(s => { s.folders.push(channelOf(m, name.value.trim())); });
+    location.href = `/mine#channel=${got.settings.folders[got.settings.folders.length - 1].number}`;
+  });
+  name.select();
+});
+$("addto").addEventListener("click", async () => {
+  try { settings = (await get("/api/settings")).settings; } catch (e) { toast(e.message, true); return; }
+  if (!settings.folders.length) { $("make").click(); return; }
+  const m = meant(), which = make("select", {}, ...settings.folders.map(f => make("option", { value: f.number, text: `${f.number} ${f.name}` })));
+  ask("Add to a channel", "Add", [make("p", { text: `${nouns(m)} will be shown there, too.` }), field("whichchannel", "Channel", which)], async () => {
+    let n = 0, name = "";
+    await change(s => { const f = s.folders.find(f => f.number === +which.value); if (!f) throw new Error("that channel isn't there any more"); name = f.name; const has = new Set([f.path, ...f.more]), add = [...new Set(m.flatMap(t => t.paths))].filter(p => !has.has(p)); n = add.length; f.more.push(...add); if (f.more.length > 1000) throw new Error("a channel can't have more than 1001 folders and films"); });
+    ticked.clear(); draw(); return n ? `${words(n, "title is", "titles are")} new on ${name}.` : `${name} has all of them already.`;
+  });
+});
+$("none").addEventListener("click", () => { ticked.clear(); draw(); });
+$("more").addEventListener("click", () => { shown += SOME; draw(); });
+$("search").addEventListener("input", () => { shown = SOME; draw(); });
+$("kind").addEventListener("change", () => go(tags, $("kind").value));
+for (const id of ["whose", "sort"]) $(id).addEventListener("change", () => { shown = SOME; draw(); });
+for (const e of ["popstate", "hashchange"]) window.addEventListener(e, () => { read(); shown = SOME; draw(); });
+
+async function load() {
+  let got;
+  try {
+    const r = await fetch("/api/ideas");
+    if (r.status === 403) { $("locked").hidden = false; return; }
+    if (!r.ok) throw new Error(`the server said ${r.status}`);
+    got = await r.json();
+  } catch (e) { $("all").hidden = false; $("count").textContent = `Your films and shows can't be loaded: ${e.message}`; setTimeout(load, 5000); return; }
+  const was = new Set([...ticked].map(t => t.paths[0]));
+  titles = got.found ? got.found.titles.filter(t => t.paths.length) : [];
+  ticked = new Set(titles.filter(t => was.has(t.paths[0])));
+  $("all").hidden = false; draw();
+}
+read(); load();
+"##
+
+pub const TITLES_JS: str = r##""use strict";
+/* Films and shows, their tags and pictures, for the pages that make channels of them. */
+const FRESH = { path: "", name: "", shuffle: false, turns: false, run: 1, number: 0, every: 0, trailers: "", breaks: 0, break_length: 2, more: [], slots: [], logo: "", corner: false, tag: "" };
+
+/** Changes the settings at once. `how` gets them as they are now and changes them. Returns what the server has then. */
+async function change(how) {
+  const got = await get("/api/settings");
+  if (got.wrong) throw new Error(`the settings file has a mistake: ${got.wrong}`);
+  how(got.settings);
+  await send("/api/settings", { mark: got.mark, settings: got.settings });
+  return get("/api/settings");
+}
+
+const low = s => s.toLowerCase();
+/** `80s`, or `2000s`. */
+const decade = y => y < 1900 || y > 2100 ? "" : y < 2000 ? `${String(Math.floor(y % 100 / 10) * 10).padStart(2, "0")}s` : `${Math.floor(y / 10) * 10}s`;
+/** All that a title can be found by: how it's written, and what kind of tag it is. */
+function tagsOf(t) {
+  if (t.all) return t.all;
+  const all = new Map(), put = (x, kind) => { if (x && !all.has(low(x))) all.set(low(x), { text: x, kind }); };
+  for (const x of t.genres) put(x, "genre");
+  for (const x of t.lists) put(x, "list");
+  if (t.show) put(t.network, "network");
+  put(decade(t.year), "years");
+  for (const x of t.own) put(x, "tag");
+  return t.all = all;
+}
+/** The tags that a suggestion stands for: one for a genre of some years has two. */
+const tagsIn = idea => { const k = idea.name.indexOf(" "); return idea.kind === "both" ? [idea.name.slice(0, k), idea.name[k + 1].toUpperCase() + idea.name.slice(k + 2)] : [idea.name]; };
+/** Where the page is for what has all these tags. */
+const pageOf = (tags, show) => `/category#${show === undefined ? "all" : show ? "shows" : "films"}${tags.map(t => `/${encodeURIComponent(t)}`).join("")}`;
+
+/** The picture of a title, or its name while there's none. */
+function poster(t) {
+  const box = make("span", { class: "poster", "aria-hidden": "true" });
+  const name = () => box.replaceChildren(make("span", { text: t.name }));
+  if (t.art) box.append(make("img", { src: `/art/${t.art}.jpg`, alt: "", loading: "lazy", decoding: "async", width: 160, height: 240, onerror: name })); else name();
+  return box;
+}
+
+/** A channel made of titles. Shows take turns, as nobody wants all of one first. Films come in any order. */
+function channelOf(titles, name) {
+  const paths = [...new Set(titles.flatMap(t => t.paths))].slice(0, 1001), shows = titles.filter(t => t.show).length;
+  return { ...FRESH, path: paths[0], more: paths.slice(1), name, turns: shows > 0, shuffle: shows === 0 };
+}
 "##
 
 pub const LOG: str = r##"<!DOCTYPE html>
@@ -1497,7 +1766,7 @@ pub const MINE_JS: str = r##""use strict";
 /** What was saved, what the server says about each channel, and what's planned for it. */
 let kept = null, mark = "", state = new Map(), plans = new Map(), view = "soon", library = null, kind = "", shownIdeas = 12;
 const lines = text => text.split("\n").map(s => s.trim()).filter(Boolean);
-const COLORS = 8, FRESH = { path: "", name: "", shuffle: false, turns: false, number: 0, every: 0, trailers: "", breaks: 0, break_length: 2, more: [], slots: [], logo: "", corner: false, tag: "" };
+const COLORS = 8;
 let nextColor = 0;
 
 const two = n => String(n).padStart(2, "0"), onClock = m => `${two(Math.floor(m / 60) % 24)}:${two(m % 60)}`, minutes = t => +t.slice(0, 2) * 60 + +t.slice(3);
@@ -1510,39 +1779,78 @@ function choice(id, options, value) {
   e.append(...options.map(([v, text]) => make("option", { value: v, text })));
   e.value = value; return e;
 }
-/** Something with a time of its own. */
-function slot(list, t = { show: "", days: 127, start: 1200, length: 0, only: true }) {
-  const n = slot.count = (slot.count || 0) + 1, box = make("fieldset", { class: "slot" });
-  const show = make("input", { id: `show${n}`, list, autocomplete: "off", placeholder: "Whatever is next" }); show.value = t.show;
+/** The orders that shows can come in. The first is only for a whole channel. */
+const ORDERS = [["name", "One after the other, by name"], ["turns", "Shows take turns"], ["mixed", "Shows take turns, in another order each round"], ["shuffle", "In no particular order"]];
+const orders = id => make("select", { id }, ...ORDERS.map(([v, text]) => make("option", { value: v, text })));
+/** How many episodes of a show come in a row. It only matters when shows take turns. */
+function rows(id, value, order) {
+  const e = make("input", { type: "number", id, min: 1, max: 50, required: true }), box = make("div", { class: "rows" }, make("label", { for: id, text: "Episodes of each show in a row" }), e); e.value = value;
+  const see = () => { box.hidden = !order.value || !["turns", "mixed"].includes(order.value); }; order.addEventListener("input", see); see();
+  box.count = () => box.hidden ? 1 : Math.min(50, Math.max(1, Math.round(+e.value) || 1)); box.see = see; return box;
+}
+/** A programming block: some shows with a time of their own. `card` is the channel that it's on. */
+function slot(card, list, t = { show: "", shows: [], name: "", order: "", run: 1, days: 127, start: 1200, length: 120, only: true }) {
+  const n = slot.count = (slot.count || 0) + 1, box = make("fieldset", { class: "slot" }), picked = [...(t.shows.length ? t.shows : t.show ? [t.show] : [])];
+  const name = make("input", { id: `block${n}`, autocomplete: "off", maxlength: 100, placeholder: "Saturday morning cartoons" }); name.value = t.name;
+  const show = make("input", { id: `show${n}`, list, autocomplete: "off", placeholder: "Add a show or folder" }), chips = make("div", { class: "tagbar", role: "group", "aria-label": "Shows in this block" });
+  const byTag = make("select", { id: `bytag${n}`, "aria-label": "Add all with a tag" });
   const from = make("input", { type: "time", id: `from${n}`, required: true }); from.value = onClock(t.start);
   const to = make("input", { type: "time", id: `to${n}` }); to.value = t.length ? onClock(t.start + t.length) : "";
   const only = make("input", { type: "checkbox" }); only.checked = t.only;
+  const order = orders(`blockorder${n}`); order.value = t.order || "turns"; const run = rows(`blockrun${n}`, t.run, order);
   const days = WEEK.map((d, k) => { const e = make("input", { type: "checkbox", value: 1 << k }); e.checked = !!(t.days >> k & 1); return e; });
   const day = () => days.reduce((s, e) => s + (e.checked ? +e.value : 0), 0);
   const check = () => days[0].setCustomValidity(day() ? "" : "Choose at least one day.");
-  box.append(make("legend", { text: t.show || "New time" }), make("label", { for: show.id, text: "Show or folder" }), show,
+  const legend = make("legend"), several = make("div", { class: "several" }, make("label", { for: order.id, text: "Order" }), order, run);
+  const drawChips = () => {
+    chips.replaceChildren(...picked.map(x => make("button", { type: "button", "aria-label": `Take ${x.replace(/\/$/, "")} out`, onclick: () => { picked.splice(picked.indexOf(x), 1); drawChips(); changed(); show.focus(); } }, make("span", { text: x.replace(/\/$/, "") }), make("span", { class: "x", "aria-hidden": "true", text: "\u00d7" }))));
+    if (!picked.length) chips.append(make("p", { text: "Whatever is next on the channel." }));
+    several.hidden = picked.length < 2; legend.textContent = nameOf(box.value());
+  };
+  const take = () => { const v = show.value.trim(); if (!v) return false; if (!picked.includes(v)) picked.push(v); show.value = ""; drawChips(); changed(); return true; };
+  show.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); take(); } });
+  // Choosing one from the list is enough.
+  show.addEventListener("input", e => { if (card.knows(show.value) && (!e.inputType || e.inputType === "insertReplacementText")) take(); });
+  show.addEventListener("change", take);
+  box.tags = () => {
+    const all = card.tags(), was = byTag.value;
+    byTag.replaceChildren(make("option", { value: "", text: "Add all with a tag\u2026" }), ...all.map(([k, x]) => make("option", { value: k, text: `${x.text} (${x.names.length})` }))); byTag.value = was; byTag.hidden = !all.length;
+  };
+  byTag.addEventListener("input", e => { e.stopPropagation(); const x = card.tags().find(x => x[0] === byTag.value); if (!x) return; for (const v of x[1].names) if (!picked.includes(v)) picked.push(v); if (!name.value.trim()) name.value = x[1].text; byTag.value = ""; drawChips(); changed(); });
+  box.append(legend, make("label", { for: name.id, text: "Name of the block" }), name, make("label", { for: show.id, text: "What's in it" }), chips, make("div", { class: "adds" }, show, byTag), several,
     make("div", { class: "days", role: "group", "aria-label": "Days" }, ...days.map((e, k) => make("label", {}, e, make("span", { text: dayName.format(WEEK[k]) })))),
     make("div", { class: "times" }, make("label", {}, document.createTextNode("From "), from), make("label", {}, document.createTextNode("Until "), to)),
-    make("p", { text: "Without an end it's one film or episode. With one, it's as many as fit, for a marathon." }),
-    make("label", { class: "check" }, only, document.createTextNode(" Only at its times")),
-    make("button", { type: "button", text: "Remove this time", onclick: () => { const next = box.parentNode.nextElementSibling; box.remove(); changed(); next.focus(); } }));
+    make("p", { text: "With an end it's as many episodes as fit. Without one it's a single film or episode." }),
+    make("label", { class: "check" }, only, document.createTextNode(" Only at its times, and not in between")),
+    make("button", { type: "button", text: "Remove this block", onclick: () => { const next = box.parentNode.nextElementSibling; box.remove(); changed(); next.focus(); } }));
   box.addEventListener("input", check);
-  box.value = () => ({ show: show.value.trim(), days: day(), start: minutes(from.value || "00:00"), length: to.value ? (minutes(to.value) - minutes(from.value || "00:00") + 1440) % 1440 || 1440 : 0, only: only.checked });
-  return box;
+  box.value = () => {
+    const left = show.value.trim(), all = left && !picked.includes(left) ? [...picked, left] : picked, title = name.value.trim(), single = all.length < 2 && !(title && all.length);
+    return { show: single ? all[0] || "" : "", shows: single ? [] : [...all], name: title, order: all.length > 1 ? order.value : "", run: all.length > 1 ? run.count() : 1, days: day(), start: minutes(from.value || "00:00"), length: to.value ? (minutes(to.value) - minutes(from.value || "00:00") + 1440) % 1440 || 1440 : 0, only: only.checked };
+  };
+  drawChips(); box.tags(); return box;
 }
 
 /** One channel: what it is in short, and its fields once it's opened. */
-function folder(f = FRESH, open = false) {
+function folder(f = FRESH, open = false, instead = null) {
   const n = folder.count = (folder.count || 0) + 1, box = make("fieldset", { class: "folder" }), card = make("article", { class: "own", "aria-labelledby": `title${n}` });
-  card.color = nextColor++ % COLORS;
+  card.color = instead ? instead.color : nextColor++ % COLORS;
   const path = make("input", { id: `path${n}`, autocomplete: "off", autocapitalize: "none", spellcheck: "false", placeholder: "~/Movies/Films", required: true }); path.value = f.path;
   const name = make("input", { id: `name${n}`, autocomplete: "off", placeholder: "The folder's name", maxlength: 100 }); name.value = f.name;
-  const order = make("select", { id: `order${n}` }, ...[["name", "One after the other, by name"], ["turns", "Shows take turns, an episode of each"], ["shuffle", "In no particular order"]].map(([v, text]) => make("option", { value: v, text }))); order.value = f.shuffle ? "shuffle" : f.turns ? "turns" : "name";
+  const order = orders(`order${n}`); order.value = f.turns ? f.shuffle ? "mixed" : "turns" : f.shuffle ? "shuffle" : "name";
+  const run = rows(`run${n}`, f.run, order);
   const legend = make("legend", { text: "Channel" });
-  box.append(legend, make("label", { for: path.id, text: "Folder" }), path, make("label", { for: name.id, text: "Name of the channel" }), name,
-    make("label", { for: order.id, text: "Order" }), order);
+  box.append(legend, make("label", { for: path.id, text: "Folder" }), path, !f.number && byPath().size ? make("p", {}, document.createTextNode("Or "), make("a", { href: "/category#all", text: "tick what you want among all your films and shows" }), document.createTextNode(" and make a channel of that.")) : "", make("label", { for: name.id, text: "Name of the channel" }), name,
+    make("label", { for: order.id, text: "Order" }), order, run);
   const more = make("textarea", { id: `more${n}`, rows: Math.min(8, Math.max(2, f.more.length + 1)), autocapitalize: "none", spellcheck: "false", placeholder: "~/Movies/Another show" }); more.value = f.more.join("\n");
-  const names = make("datalist", { id: `names${n}` }), times = make("div", { class: "slots" }, ...f.slots.map(t => slot(names.id, t)));
+  const names = make("datalist", { id: `names${n}` }), times = make("div", { class: "slots" }, );
+  card.knows = v => !!names.known && names.known.has(v);
+  /** The tags of the shows on this channel, each with what they're called here. */
+  card.tags = () => {
+    const all = new Map(), paths = [path.value.trim(), ...lines(more.value)], at = byPath();
+    for (const [k, p] of paths.entries()) { const t = at.get(p); if (!t || !t.show) continue; for (const [low, x] of tagsOf(t)) { const e = all.get(low) || { text: x.text, names: [] }; e.names.push(k ? `${last(p)}/` : t.name); all.set(low, e); } }
+    return [...all].filter(x => x[1].names.length > 1 || x[1].names.length === paths.length).sort((a, b) => b[1].names.length - a[1].names.length || a[1].text.localeCompare(b[1].text));
+  };
   const every = choice(`every${n}`, [[0, "Right after the one before"], [5, "Every 5 minutes"], [10, "Every 10 minutes"], [15, "Every quarter of an hour"], [30, "On the hour and half hour"], [60, "On the hour"]], f.every);
   const ads = make("input", { id: `ads${n}`, autocomplete: "off", autocapitalize: "none", spellcheck: "false", placeholder: "~/Movies/Retro ads" }); ads.value = f.trailers;
   const breaks = choice(`breaks${n}`, [[0, "Never"], ...[8, 10, 12, 15, 20, 30, 45].map(x => [x, `About every ${x} minutes`])], f.breaks);
@@ -1553,17 +1861,19 @@ function folder(f = FRESH, open = false) {
   ads.addEventListener("input", free); breaks.addEventListener("input", free); free();
   box.append(
     make("details", { open: f.more.length > 0 }, make("summary", { text: "More folders" }), make("label", { for: more.id, text: "Folders and films that are shown on this channel, too" }), more, make("p", { text: "One on each line. With a folder for each show you choose what's on the channel. It can also be a single film file." })),
-    make("details", { open: f.slots.length > 0 || f.every > 0 }, make("summary", { text: "Schedule" }), make("label", { for: every.id, text: "Films and episodes begin" }), every,
-      names, times, make("button", { type: "button", text: "Add a time", onclick: () => { const t = slot(names.id); times.append(t); t.querySelector("input").focus(); changed(); } }),
-      make("p", { text: "Shows go on with the next episode each time. Around the times, the channel shows everything else." })),
+    make("details", { open: f.slots.length > 0 || f.every > 0 }, make("summary", { text: "Schedule and blocks" }), make("label", { for: every.id, text: "Films and episodes begin" }), every,
+      names, times, make("button", { type: "button", text: "Add a programming block", onclick: () => { const t = slot(card, names.id); times.append(t); t.querySelector("input").focus(); changed(); } }),
+      make("p", { text: "Shows go on with the next episode each time. Around its blocks, the channel shows everything else." })),
     make("details", { open: f.trailers !== "" }, make("summary", { text: "Ads and trailers" }), make("label", { for: ads.id, text: "Folder with ads or trailers" }), ads, make("p", { text: "They fill the time until the next film when that begins at a set time." }),
       make("label", { for: breaks.id, text: "Interrupt films and episodes" }), breaks, make("label", { for: long.id, text: "Each break" }), long, make("p", { text: "It looks for a quiet, dark moment near each break." })),
     make("details", { open: f.logo !== "" || f.corner }, make("summary", { text: "Logo" }), make("label", { for: logo.id, text: "Picture file" }), logo, make("p", { text: "A PNG file. Without one it takes logo.png from the folder." }),
       make("label", { class: "check" }, corner, document.createTextNode(" Also in the corner of the picture"))),
-    make("button", { type: "button", text: "Remove channel", "aria-label": `Remove ${f.name || "this channel"}`, onclick: () => { card.remove(); changed(); $("add").focus(); } }));
-  card.value = () => ({ ...f, path: path.value.trim(), name: name.value.trim(), shuffle: order.value === "shuffle", turns: order.value === "turns", every: +every.value, trailers: ads.value.trim(), breaks: ads.value.trim() ? +breaks.value : 0, break_length: +long.value, more: lines(more.value), slots: [...times.children].map(t => t.value()), logo: logo.value.trim(), corner: corner.checked });
+    make("div", { class: "fieldsend" }, make("button", { type: "button", class: "main", text: "Save channel", onclick: () => saveOne(card) }), make("button", { type: "button", text: "Cancel", onclick: () => { if (f.number) { const c = folder(f, false, card); films(c, state.get(c.id_), true); c.querySelector(".short button").focus(); } else { card.remove(); $("add").focus(); } changed(); } }),
+      make("button", { type: "button", text: "Remove channel", "aria-label": `Remove ${f.name || "this channel"}`, onclick: () => { card.remove(); changed(); say(f.number ? `${card.name} is taken away once you save.` : ""); $("add").focus(); } }), make("p", { class: "wrong", role: "alert" })));
+  card.number = f.number;
+  card.value = () => ({ ...f, path: path.value.trim(), name: name.value.trim(), shuffle: ["shuffle", "mixed"].includes(order.value), turns: ["turns", "mixed"].includes(order.value), run: run.count(), every: +every.value, trailers: ads.value.trim(), breaks: ads.value.trim() ? +breaks.value : 0, break_length: +long.value, more: lines(more.value), slots: [...times.children].map(t => t.value()), logo: logo.value.trim(), corner: corner.checked });
   // Named once it's known what's in the folders.
-  card.offer = r => { const all = [...r.shows, ...r.inside]; if (all.join("\n") !== names.all) { names.all = all.join("\n"); names.replaceChildren(...all.map(v => make("option", { value: v }))); } };
+  card.offer = r => { const all = [...r.shows, ...r.inside]; if (all.join("\n") !== names.all) { names.all = all.join("\n"); names.known = new Set(all); names.replaceChildren(...all.map(v => make("option", { value: v }))); } };
   const title = make("h3", { id: `title${n}` }), when = make("p", { class: "when" }), now = make("p", { class: "now" });
   const edit = make("button", { type: "button", "aria-expanded": "false", "aria-controls": `fields${n}`, onclick: () => card.open(box.hidden) });
   box.id = `fields${n}`;
@@ -1576,13 +1886,17 @@ function folder(f = FRESH, open = false) {
     const v = card.value(), id = f.number ? idOf(v) : "", p = plans.get(id) || [], at = Date.now() / 1000, coming = p.filter(a => a[1] > at);
     title.textContent = v.name || last(v.path) || "New channel"; card.name = title.textContent;
     edit.setAttribute("aria-label", `${box.hidden ? "Edit" : "Close"} ${title.textContent}`);
-    when.textContent = [v.slots.length ? v.slots.map(inWords).join("; ") + "." : v.turns ? "Shows take turns, day and night." : v.shuffle ? "In no particular order, day and night." : "One after the other, day and night.", v.breaks ? `Ads about every ${v.breaks} minutes.` : v.trailers ? "Ads between shows." : ""].filter(Boolean).join(" ");
+    when.textContent = [v.slots.length ? v.slots.map(inWords).join("; ") + "." : v.turns ? `Shows take turns${v.run > 1 ? `, ${v.run} episodes of each` : ""}, day and night.` : v.shuffle ? "In no particular order, day and night." : "One after the other, day and night.", v.breaks ? `Ads about every ${v.breaks} minutes.` : v.trailers ? "Ads between shows." : ""].filter(Boolean).join(" ");
     now.textContent = coming.length && coming[0][0] <= at ? `On now: ${called(coming[0])}, until ${time(coming[0][1])}.${coming[1] ? ` Then ${called(coming[1])}.` : ""}` : "";
     now.hidden = !now.textContent;
   };
   card.dataset.color = card.color; card.id_ = f.number ? idOf(f) : "";
   card.append(make("div", { class: "short" }, make("span", { class: "number", text: f.number || "New" }), make("div", { class: "sums" }, title, now, when, make("div", { class: "state", role: "status" })), edit), box);
-  $("folders").append(card); card.tell(); card.open(open);
+  times.append(...f.slots.map(t => slot(card, names.id, t)));
+  card.retag = () => { for (const t of times.children) t.tags(); };
+  more.addEventListener("change", card.retag); path.addEventListener("change", card.retag);
+  if (instead) instead.replaceWith(card); else $("folders").append(card);
+  card.tell(); card.open(open);
   card.first = path;
   return card;
 }
@@ -1595,13 +1909,16 @@ function films(card, f, busy) {
   card.offer(f);
   const n = x => x.toLocaleString(), hours = Math.round(f.seconds / 3600), text = [];
   if (f.films) text.push(`${n(f.films)} ${f.films === 1 ? "film or episode" : "films and episodes"}, ${hours ? `${n(hours)} ${hours === 1 ? "hour" : "hours"}` : `${Math.max(1, Math.round(f.seconds / 60))} min`}.`);
-  if (f.left) text.push(`${n(f.left)} more to look at.`);
+  if (f.left) text.push(f.films ? `It's on already, while ${n(f.left)} ${f.left === 1 ? "is" : "are"} still being checked.` : `${n(f.left)} to look at.`);
   if (f.why) text.push(f.why[0].toUpperCase() + f.why.slice(1) + ".");
   if (f.others) text.push(`${n(f.others)} of a kind that can't be read, such as AVI or TS.`);
   if (f.extras) text.push(`${n(f.extras)} ${f.extras === 1 ? "ad or trailer" : "ads and trailers"}.`);
   text.push(...f.notes);
-  const open = !!box.querySelector("details[open]"), seen = f.films + f.outs, bar = f.left ? make("progress", { max: seen + f.left, value: seen, "aria-label": "Files looked at" }) : "";
-  box.replaceChildren(make("span", { text: text.join(" ") }), bar, f.outs ? make("details", { open }, make("summary", { text: `${n(f.outs)} can't be shown` }), make("ul", {}, ...f.out.map(t => make("li", { text: t })), f.outs > f.out.length ? make("li", { text: `and ${n(f.outs - f.out.length)} more` }) : null)) : "");
+  const open = [...box.querySelectorAll("details")].map(d => d.open), bar = f.left ? make("progress", { max: Math.max(f.all, f.left), value: Math.max(0, f.all - f.left), "aria-label": "Files checked" }) : "";
+  // The reasons come first, as there can be thousands of files.
+  const why = x => { const t = x.why.replace(/, which can't be (shown|played) yet$/, ", which Heparin can't $1 yet"); return `${n(x.n)}: ${t}`; };
+  box.replaceChildren(make("span", { text: text.join(" ") }), bar, f.outs ? make("details", { open: open[0] }, make("summary", { text: `${n(f.outs)} can't be shown` }), make("ul", {}, ...[...f.whys].sort((a, b) => b.n - a.n).map(x => make("li", { text: why(x) }))),
+    make("details", { open: open[1] }, make("summary", { text: "Which files" }), make("ul", {}, ...f.out.map(t => make("li", { text: t })), f.outs > f.out.length ? make("li", { text: `and ${n(f.outs - f.out.length)} more` }) : null))) : "");
 }
 
 const last = path => path.split("/").filter(Boolean).pop() || "";
@@ -1617,7 +1934,13 @@ function daysOf(t) {
   return WEEK.filter((_, k) => t.days >> k & 1).map(d => dayName.format(d)).join(", ") || "No day";
 }
 const atClock = m => clock.format(new Date(2024, 0, 1, Math.floor(m / 60) % 24, m % 60));
-const nameOf = t => t.show.replace(/\/$/, "") || "Whatever is next";
+const nameOf = t => { const all = t.shows.length ? t.shows : t.show ? [t.show] : []; return t.name || (all.length ? all.slice(0, 2).map(x => x.replace(/\/$/, "")).join(", ") + (all.length > 2 ? ` and ${all.length - 2} more` : "") : "Whatever is next"); };
+/** Which title each folder or film is. */
+function byPath() {
+  const found = library && library.found; if (!found) return new Map();
+  if (!found.at_) found.at_ = new Map(found.titles.flatMap(t => t.paths.map(p => [p, t])));
+  return found.at_;
+}
 const inWords = t => `${daysOf(t)} at ${atClock(t.start)}${t.length ? `\u2013${atClock(t.start + t.length)}` : ""}: ${nameOf(t)}`;
 
 /** Which of the lanes next to each other each block gets, so that none hides another. */
@@ -1646,7 +1969,7 @@ function drawWeek() {
     days[d].push({ ...one, from: t.start, to: t.start + Math.max(30, long) });
   }
   const all = days.flat();
-  if (!all.length) return make("p", { class: "empty", text: "No show has a time of its own yet. Add one under Edit \u2192 Schedule." });
+  if (!all.length) return make("p", { class: "empty", text: "There are no programming blocks yet. Add one under Edit \u2192 Schedule and blocks." });
   let first = Math.floor(Math.min(...all.map(b => b.from)) / 60), end = Math.ceil(Math.max(...all.map(b => b.to)) / 60);
   while (end - first < 8) { if (first > 0) first--; if (end - first < 8) end++; }
   const hours = make("div", { class: "hours", "aria-hidden": "true" }, ...[...Array(end - first)].map((_, k) => { const e = make("span", { text: atClock((first + k) * 60) }); e.style.top = `${k * TALL}px`; return e; }));
@@ -1691,7 +2014,7 @@ function draw() {
   const next = $("view").querySelector(".strip"); if (next) next.scrollLeft = at;
 }
 
-const KINDS = { genre: "Genres", both: "Genres by decade", network: "Networks", years: "Decades", list: "Collections and tags" };
+const KINDS = { genre: "Genres", both: "Genres by decade", network: "Networks", years: "Decades", list: "Collections and tags", tag: "Your tags" };
 /** How far looking is. It's below the places to look in, also when those are folded away. */
 function drawProgress() {
   const busy = !!(library && library.busy); $("progress").hidden = !busy;
@@ -1700,7 +2023,7 @@ function drawProgress() {
 }
 /** What some of the user's titles would make, as cards. */
 function drawIdeas() {
-  const found = library && library.found, all = found ? found.ideas : [], set = lines($("library").value).length || $("plex").value.trim() || kept.shared.length, text = [];
+  const found = library && library.found, all = found ? found.ideas : [], set = kept.library.length || kept.plex || kept.shared.length, text = [], q = plain($("findidea").value.trim());
   $("seek").disabled = !library || library.busy || !(kept.library.length || kept.plex || kept.shared.length);
   if (library && library.busy) text.push("Looking through your films and shows\u2026");
   else if (found) {
@@ -1714,37 +2037,84 @@ function drawIdeas() {
   if (!kinds.includes(kind)) kind = "";
   $("filters").hidden = kinds.length < 2;
   $("filters").replaceChildren(...["", ...kinds].map(k => make("button", { type: "button", "aria-pressed": String(k === kind), text: k ? KINDS[k] : "All", onclick: () => { kind = k; shownIdeas = 12; drawIdeas(); $("filters").querySelector("[aria-pressed=true]").focus(); } })));
-  const some = all.filter(i => !kind || i.kind === kind), made = folders().map(c => { const v = c.value(); return new Set([v.path, ...v.more]); });
+  $("findbar").hidden = !found || !found.titles.length;
+  const some = all.filter(i => (!kind || i.kind === kind) && (!q || plain(i.name).includes(q))), made = folders().map(c => { const v = c.value(); return new Set([v.path, ...v.more]); });
   $("ideas").replaceChildren(...some.slice(0, shownIdeas).map((idea, n) => ideaCard(idea, found.titles, made, n)));
   $("moreideas").hidden = some.length <= shownIdeas;
 }
 function ideaCard(idea, titles, made, n) {
-  const mine = idea.titles.map(i => titles[i]), name = idea.show ? idea.name : `${idea.name} films`, count = `${mine.length} ${idea.show ? "shows" : "films"}`;
+  const mine = idea.titles.map(i => titles[i]), name = idea.show ? idea.name : `${idea.name} films`, count = `${mine.length} ${idea.show ? "show" : "film"}${mine.length === 1 ? "" : "s"}`;
   const here = new Set(mine.flatMap(t => t.paths)), there = made.some(m => m.size === here.size && [...here].every(p => m.has(p)));
-  const boxes = mine.map(t => { const e = make("input", { type: "checkbox" }); e.checked = true; return e; });
-  const go = make("button", { type: "button", text: there ? "Already a channel" : "Make channel", disabled: there, "aria-label": `${there ? "Already a channel" : "Make a channel"}: ${name}`, onclick: () => {
-    const paths = [...new Set(mine.filter((_, k) => boxes[k].checked).flatMap(t => t.paths))].slice(0, 1001);
-    if (!paths.length) return;
-    // Shows take turns, as nobody wants all of one first. Films come in any order.
-    const card = folder({ ...FRESH, path: paths[0], more: paths.slice(1), name, turns: idea.show, shuffle: !idea.show }, true);
-    changed(); drawIdeas(); card.scrollIntoView({ block: "start" }); card.querySelector("input").focus({ preventScroll: true });
-    say(`${name} is ready to save. Give it a schedule or ads if you like.`);
+  const go = make("button", { type: "button", text: there ? "Already a channel" : "Make channel", disabled: there, "aria-label": `${there ? "Already a channel" : "Make a channel"}: ${name}`, onclick: async () => {
+    go.disabled = true;
+    // It's on at once. What's in other fields stays as it is.
+    let card; try { await apply(s => { s.folders.push(channelOf(mine, name)); }); card = addNew(); } catch (e) { toast(`That didn't work: ${e.message}`, true); go.disabled = false; return; }
+    drawIdeas(); card.scrollIntoView({ block: "start" }); card.querySelector(".short button").focus({ preventScroll: true }); toast(`${name} is channel ${card.number}.`);
   } });
-  const sync = () => { if (!there) go.disabled = !boxes.some(b => b.checked); };
-  return make("article", { class: "idea", "aria-labelledby": `idea${n}` }, make("h3", { id: `idea${n}`, text: name }),
-    make("p", { text: `${count}: ${mine.slice(0, 4).map(t => t.name).join(", ")}${mine.length > 4 ? "\u2026" : ""}` }),
-    make("details", {}, make("summary", { text: "Choose which" }), make("ul", { onchange: sync }, ...mine.map((t, k) => make("li", {}, make("label", {}, boxes[k], make("span", { text: `${t.name}${t.year ? ` (${t.year})` : ""}${t.by ? ` \u00b7 shared by ${t.by}` : ""}` })))))), go);
+  // Those with a picture say more.
+  const faces = [...mine.filter(t => t.art), ...mine.filter(t => !t.art)].slice(0, 4), to = pageOf(tagsIn(idea), idea.show);
+  return make("article", { class: "idea", "aria-labelledby": `idea${n}` }, make("a", { class: "faces", href: to, tabindex: "-1", "aria-hidden": "true" }, ...faces.map(poster)), make("h3", { id: `idea${n}` }, make("a", { href: to, text: name })),
+    make("p", { text: `${count}: ${mine.slice(0, 3).map(t => t.name).join(", ")}${mine.length > 3 ? "\u2026" : ""}` }), make("div", { class: "buttons" }, make("a", { class: "button", href: to, text: "Open", "aria-label": `Open ${name}` }), go));
+}
+
+/** Saves one thing at once, and leaves everything that's still in the fields alone. */
+async function apply(how) {
+  const got = await change(how);
+  mark = got.mark; kept = got.settings; ids = got.own; changed(); drawPlaces(); return got;
+}
+/** Shows a channel that was just saved for the first time. */
+function addNew(instead) {
+  const f = kept.folders[kept.folders.length - 1], card = folder(f, false, instead);
+  films(card, null, true); changed(); follow(); return card;
+}
+/** The first field that isn't right, brought in sight, or nothing. */
+function wrongIn(box) {
+  for (const e of box.querySelectorAll("input, select, textarea")) if (!e.checkValidity()) {
+    // It could be in a part that's folded away.
+    const c = e.closest(".own"); if (c) c.open(true);
+    for (let d = e.closest("details"); d; d = d.parentNode.closest("details")) d.open = true;
+    e.reportValidity(); return e;
+  }
+  return null;
+}
+async function saveOne(card) {
+  if (wrongIn(card)) return;
+  const v = card.value(), buttons = card.querySelectorAll(".fieldsend button"), wrong = card.querySelector(".fieldsend .wrong");
+  for (const b of buttons) b.disabled = true; wrong.textContent = "";
+  try { await apply(s => { const k = s.folders.findIndex(f => f.number === v.number); if (v.number && k < 0) throw new Error("the channel isn't there any more"); if (v.number) s.folders[k] = v; else s.folders.push(v); }); }
+  catch (e) { wrong.textContent = `Not saved: ${e.message}`; for (const b of buttons) b.disabled = false; return; }
+  const f = v.number ? kept.folders.find(f => f.number === v.number) : null, next = f ? folder(f, false, card) : addNew(card);
+  if (f) films(next, state.get(next.id_), true);
+  changed(); drawIdeas(); follow(); next.querySelector(".short button").focus(); toast(`${next.name} is saved.`);
+}
+
+/** The folders to look in for suggestions. */
+function drawPlaces() {
+  $("library").replaceChildren(...kept.library.map(p => make("li", {}, make("span", { text: p }), make("button", { type: "button", text: "Remove", "aria-label": `Don't look in ${p}`, onclick: async e => {
+    e.target.disabled = true; try { await apply(s => { s.library = s.library.filter(x => x !== p); }); ideas(); $("newplace").focus(); } catch (x) { $("placewrong").textContent = `That didn't work: ${x.message}.`; e.target.disabled = false; }
+  } }))));
+}
+async function lookThere() {
+  const p = $("newplace").value.trim(); if (!p) { $("newplace").focus(); return; }
+  $("lookthere").disabled = true; $("placewrong").textContent = "";
+  try { await apply(s => { if (!s.library.includes(p)) s.library.push(p); }); $("newplace").value = ""; ideas(); } catch (e) { $("placewrong").textContent = `That didn't work: ${e.message}.`; }
+  $("lookthere").disabled = false;
+}
+async function connect() {
+  $("connect").disabled = true; $("connectwrong").textContent = "";
+  try { await apply(s => { s.plex = $("plex").value.trim(); s.plex_token = $("plex_token").value.trim(); }); drawPlex(); ideas(); } catch (e) { $("connectwrong").textContent = `That didn't work: ${e.message}.`; }
+  $("connect").disabled = false;
 }
 
 /** What's in the fields. The other settings stay as they are. */
-const read = () => ({ ...kept, folders: folders().map(c => c.value()), library: lines($("library").value), plex: $("plex").value.trim(), plex_token: $("plex_token").value.trim() });
+const read = () => ({ ...kept, folders: folders().map(c => c.value()) });
 // The server gives these in another order than the page.
 const text = v => JSON.stringify(v, (_, x) => x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort((a, b) => a[0] < b[0] ? -1 : 1)) : x);
 const dirty = () => kept !== null && text(read()) !== text(kept);
 function changed() {
   const d = dirty();
-  $("save").disabled = $("undo").disabled = !d;
-  if (d) say("");
+  $("savebar").hidden = !d;
+  if (d) say("There are changes that aren't saved yet.");
   for (const c of folders()) c.tell();
   draw();
 }
@@ -1753,7 +2123,7 @@ function fill(s) {
   const open = new Set(folders().filter(c => c.id_ && !c.querySelector(".folder").hidden).map(c => c.id_));
   $("folders").replaceChildren(); nextColor = 0;
   for (const f of s.folders) folder(f, open.has(idOf(f)));
-  $("library").value = s.library.join("\n"); $("library").rows = Math.min(8, Math.max(2, s.library.length + 1)); $("plex").value = s.plex; $("plex_token").value = s.plex_token;
+  drawPlaces(); $("plex").value = s.plex; $("plex_token").value = s.plex_token;
   for (const c of folders()) films(c, state.get(c.id_), true);
   changed(); drawIdeas(); drawPlex();
 }
@@ -1765,11 +2135,13 @@ async function load() {
     if (r.status === 403) { $("locked").hidden = false; return; }
     if (!r.ok) throw new Error(`the server said ${r.status}`);
     got = await r.json();
-  } catch (e) { $("form").hidden = false; say(`Your channels can't be loaded: ${e.message}`, true); setTimeout(load, 5000); return; }
+  } catch (e) { $("form").hidden = false; $("savebar").hidden = false; $("save").hidden = $("undo").hidden = true; say(`Your channels can't be loaded: ${e.message}`, true); setTimeout(load, 5000); return; }
   mark = got.mark; kept = got.settings; ids = got.own;
-  $("form").hidden = false; $("notes").hidden = !got.wrong;
+  $("save").hidden = $("undo").hidden = false; $("form").hidden = false; $("notes").hidden = !got.wrong;
   if (got.wrong) $("notes").replaceChildren(make("li", { text: `The settings file has a mistake: ${got.wrong}. These are the settings from before; saving puts them in its place.` }));
-  fill(kept); say("");
+  fill(kept);
+  const at = /^#channel=(\d+)$/.exec(location.hash), card = at && folders().find(c => c.number === +at[1]);
+  if (card) { history.replaceState(null, "", "/mine"); card.open(true); card.scrollIntoView({ block: "start" }); }
   $("sources").open = !kept.library.length && !kept.plex && !kept.shared.length;
   follow(); ideas(true);
   // Someone may have loaded this page again while signing in.
@@ -1801,9 +2173,9 @@ async function ideas(first) {
     const now = library ? await get("/api/ideas?brief") : null;
     library = now && now.busy ? { ...library, ...now } : await get("/api/ideas");
   } catch { ideas.timer = setTimeout(ideas, 5000); return; }
-  if (was && library.busy) drawProgress(); else drawIdeas();
+  if (was && library.busy) drawProgress(); else { drawIdeas(); for (const c of folders()) c.retag(); }
   if (library.busy) ideas.timer = setTimeout(ideas, 500);
-  else if (first && (kept.library.length || kept.plex || kept.shared.length) && (!library.found || library.found.at < Date.now() / 1000 - 86400)) seek();
+  else if (first && (kept.library.length || kept.plex || kept.shared.length) && (!library.found || library.found.at < Date.now() / 1000 - 86400 || library.found.form < 2)) seek();
 }
 async function seek() {
   $("seek").disabled = true;
@@ -1883,19 +2255,14 @@ async function heard() {
 }
 
 async function save() {
-  for (const e of $("form").elements) if (!e.checkValidity()) {
-    // It could be in a part that's folded away.
-    const c = e.closest(".own"); if (c) c.open(true);
-    const d = e.closest("details"); if (d) d.open = true;
-    e.reportValidity(); return;
-  }
+  if (wrongIn($("form"))) return;
   const s = read();
   $("save").disabled = $("undo").disabled = true; say("Saving\u2026");
   try {
     const r = await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mark, settings: s }) });
     if (!r.ok) throw new Error((await r.text()).trim() || `the server said ${r.status}`);
-  } catch (e) { changed(); say(`Not saved: ${e.message}`, true); return; }
-  await load(); say("Saved.");
+  } catch (e) { say(`Not saved: ${e.message}`, true); return; } finally { $("save").disabled = $("undo").disabled = false; }
+  await load(); toast("Saved.");
 }
 
 $("add").addEventListener("click", () => { const c = folder(FRESH, true); changed(); c.first.focus(); c.scrollIntoView({ block: "start" }); });
@@ -1906,9 +2273,15 @@ $("seek").addEventListener("click", seek);
 $("signin").addEventListener("click", () => { page = window.open("", "_blank"); if (page) page.opener = null; plexDo({ what: "sign" }); });
 $("signstop").addEventListener("click", () => plexDo({ what: "stop" }));
 $("forget").addEventListener("click", () => plexDo({ what: "forget" }));
-$("form").addEventListener("input", e => { if (!e.target.closest(".idea, .lenders")) changed(); });
+$("form").addEventListener("input", e => { if (e.target.closest(".own")) changed(); });
 $("form").addEventListener("submit", e => { e.preventDefault(); if (dirty()) save(); });
 $("undo").addEventListener("click", () => fill(kept));
+$("lookthere").addEventListener("click", lookThere);
+$("newplace").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); lookThere(); } });
+$("connect").addEventListener("click", connect);
+$("findidea").addEventListener("input", () => { shownIdeas = 12; drawIdeas(); });
+// Channels can be made on a category's page in the meantime.
+window.addEventListener("focus", async () => { if (!kept || dirty()) return; try { const got = await get("/api/settings"); if (got.mark !== mark && !dirty()) load(); } catch { /* It's noticed when saving. */ } });
 window.addEventListener("beforeunload", e => { if (dirty()) e.preventDefault(); });
 load();
 "##
@@ -2688,6 +3061,76 @@ progress::-moz-progress-bar { background: var(--main); border-radius: 4px; }
   .top nav { overflow-x: auto; }
   .top nav a { white-space: nowrap; }
 }
+
+/* Categories, their pictures and tags. */
+.mine .settings .save, .save { z-index: 3; }
+.mine #savebar { border-top: 1px solid var(--line); }
+.save[hidden] { display: none; }
+.withbutton { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.withbutton > label { flex: 1 1 240px; min-width: 0; }
+.withbutton input { width: 100%; margin-top: 4px; }
+.places { list-style: none; margin: 8px 0; padding: 0; }
+.places:empty { display: none; }
+.places li { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.mine p.wrong, .category p.wrong { color: var(--main); }
+p.wrong:empty { display: none; }
+.fieldsend { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+.fieldsend > :nth-child(3) { margin-left: auto; }
+.fieldsend p { flex: 1 0 100%; }
+.rows[hidden], .several[hidden] { display: none; }
+.rows, .several { display: grid; gap: 6px; }
+.rows input { width: 88px !important; }
+.adds { display: flex; flex-wrap: wrap; gap: 8px; }
+.adds input { flex: 1 1 200px; width: auto !important; min-width: 0; }
+.adds select { flex: 0 1 220px; min-width: 0; }
+.tagbar { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0; }
+.tagbar button { display: inline-flex; gap: 8px; align-items: center; min-height: 34px; border-radius: 17px; padding: 0 14px; max-width: 100%; }
+.tagbar button > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.tagbar small { color: var(--soft); font-variant-numeric: tabular-nums; }
+.tagbar .x { color: var(--soft); }
+.tagbar .plain { border-color: transparent; background: none; color: var(--main); }
+.tagbar p { margin: 0; color: var(--soft); }
+.idea h3 a { color: inherit; text-decoration: none; }
+@media (hover: hover) { .idea h3 a:hover { text-decoration: underline; } }
+.settings .idea .buttons { margin-top: 0; }
+.settings .idea a.button { color: inherit; }
+.faces { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.poster { display: block; position: relative; aspect-ratio: 2 / 3; border-radius: 6px; overflow: hidden; background: var(--press); }
+.poster img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.poster span { position: absolute; inset: 0; display: grid; place-items: center; padding: 6px; text-align: center; font-size: .75rem; line-height: 1.25; color: var(--soft); overflow: hidden; overflow-wrap: anywhere; }
+main.category { max-width: 1240px; margin: 0 auto; padding: 20px max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left)); }
+.category .back { color: var(--main); display: inline-block; padding: 6px 0; }
+.category .head { flex-wrap: wrap; margin-top: 4px; }
+.category h1 { overflow-wrap: anywhere; }
+.category #count { color: var(--soft); }
+.category .bar { margin: 16px 0 12px; }
+.category .bar select { min-height: 40px; }
+.posters { list-style: none; margin: 16px 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 20px 14px; }
+.posters li { position: relative; min-width: 0; }
+.posters li > button { display: block; width: 100%; min-height: 0; padding: 0; border: 0; background: none; text-align: left; white-space: normal; border-radius: 6px; }
+.posters strong { display: block; margin-top: 8px; font-size: .9375rem; line-height: 1.3; overflow-wrap: anywhere; }
+.posters small { display: block; color: var(--soft); }
+.posters .tickbox { position: absolute; z-index: 1; top: 0; left: 0; padding: 8px 14px 14px 8px; cursor: pointer; }
+.posters .tickbox input { display: block; width: 24px; height: 24px; box-shadow: 0 0 0 2px var(--page); border-radius: 4px; }
+.posters li:has(input:checked) .poster { outline: 3px solid var(--main); outline-offset: 2px; }
+.category #nothing { padding: 24px 0; color: var(--soft); }
+.acts { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 0 max(12px, env(safe-area-inset-bottom)); background: var(--back); border-top: 1px solid var(--line); }
+.acts[hidden] { display: none; }
+.acts p { flex: 1 1 220px; color: var(--soft); }
+#one form { display: grid; gap: 14px; padding: 20px; }
+#one h2 { margin: 0; overflow-wrap: anywhere; }
+#one p { margin: 0; }
+#one select { width: 100%; font-size: 1rem; color: var(--text); }
+#one .buttons { display: flex; justify-content: flex-end; gap: 8px; }
+.facts { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 16px; align-items: start; }
+.facts > div { display: grid; gap: 8px; }
+.facts .path { color: var(--soft); font-size: .8125rem; overflow-wrap: anywhere; }
+@media (max-width: 480px) { .posters { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 16px 10px; } .facts { grid-template-columns: 84px minmax(0, 1fr); } .fieldsend > :nth-child(3) { margin-left: 0; } }
+.toast { z-index: 6; }
+main.category ~ .toast, .mine ~ .toast { bottom: 84px; }
+.settings .slot .tagbar, .settings .slot .adds, .settings .fieldsend { display: flex; }
+/* A long choice in a menu doesn't make the form wider than a phone. */
+.settings .own .folder, .settings .own details, .settings .own .slots, .settings .own .slot { grid-template-columns: minmax(0, 1fr); }
 "##
 
 pub const MANIFEST: str = r##"{ "name": "Heparin", "short_name": "Heparin", "start_url": "/", "display": "standalone", "background_color": "#101216", "theme_color": "#101216", "icons": [{ "src": "/icon.png", "sizes": "180x180", "type": "image/png" }] }

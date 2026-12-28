@@ -378,3 +378,73 @@ progress::-moz-progress-bar { background: var(--main); border-radius: 4px; }
   .top nav { overflow-x: auto; }
   .top nav a { white-space: nowrap; }
 }
+
+/* Categories, their pictures and tags. */
+.mine .settings .save, .save { z-index: 3; }
+.mine #savebar { border-top: 1px solid var(--line); }
+.save[hidden] { display: none; }
+.withbutton { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.withbutton > label { flex: 1 1 240px; min-width: 0; }
+.withbutton input { width: 100%; margin-top: 4px; }
+.places { list-style: none; margin: 8px 0; padding: 0; }
+.places:empty { display: none; }
+.places li { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.mine p.wrong, .category p.wrong { color: var(--main); }
+p.wrong:empty { display: none; }
+.fieldsend { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+.fieldsend > :nth-child(3) { margin-left: auto; }
+.fieldsend p { flex: 1 0 100%; }
+.rows[hidden], .several[hidden] { display: none; }
+.rows, .several { display: grid; gap: 6px; }
+.rows input { width: 88px !important; }
+.adds { display: flex; flex-wrap: wrap; gap: 8px; }
+.adds input { flex: 1 1 200px; width: auto !important; min-width: 0; }
+.adds select { flex: 0 1 220px; min-width: 0; }
+.tagbar { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0; }
+.tagbar button { display: inline-flex; gap: 8px; align-items: center; min-height: 34px; border-radius: 17px; padding: 0 14px; max-width: 100%; }
+.tagbar button > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.tagbar small { color: var(--soft); font-variant-numeric: tabular-nums; }
+.tagbar .x { color: var(--soft); }
+.tagbar .plain { border-color: transparent; background: none; color: var(--main); }
+.tagbar p { margin: 0; color: var(--soft); }
+.idea h3 a { color: inherit; text-decoration: none; }
+@media (hover: hover) { .idea h3 a:hover { text-decoration: underline; } }
+.settings .idea .buttons { margin-top: 0; }
+.settings .idea a.button { color: inherit; }
+.faces { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.poster { display: block; position: relative; aspect-ratio: 2 / 3; border-radius: 6px; overflow: hidden; background: var(--press); }
+.poster img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.poster span { position: absolute; inset: 0; display: grid; place-items: center; padding: 6px; text-align: center; font-size: .75rem; line-height: 1.25; color: var(--soft); overflow: hidden; overflow-wrap: anywhere; }
+main.category { max-width: 1240px; margin: 0 auto; padding: 20px max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left)); }
+.category .back { color: var(--main); display: inline-block; padding: 6px 0; }
+.category .head { flex-wrap: wrap; margin-top: 4px; }
+.category h1 { overflow-wrap: anywhere; }
+.category #count { color: var(--soft); }
+.category .bar { margin: 16px 0 12px; }
+.category .bar select { min-height: 40px; }
+.posters { list-style: none; margin: 16px 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 20px 14px; }
+.posters li { position: relative; min-width: 0; }
+.posters li > button { display: block; width: 100%; min-height: 0; padding: 0; border: 0; background: none; text-align: left; white-space: normal; border-radius: 6px; }
+.posters strong { display: block; margin-top: 8px; font-size: .9375rem; line-height: 1.3; overflow-wrap: anywhere; }
+.posters small { display: block; color: var(--soft); }
+.posters .tickbox { position: absolute; z-index: 1; top: 0; left: 0; padding: 8px 14px 14px 8px; cursor: pointer; }
+.posters .tickbox input { display: block; width: 24px; height: 24px; box-shadow: 0 0 0 2px var(--page); border-radius: 4px; }
+.posters li:has(input:checked) .poster { outline: 3px solid var(--main); outline-offset: 2px; }
+.category #nothing { padding: 24px 0; color: var(--soft); }
+.acts { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 0 max(12px, env(safe-area-inset-bottom)); background: var(--back); border-top: 1px solid var(--line); }
+.acts[hidden] { display: none; }
+.acts p { flex: 1 1 220px; color: var(--soft); }
+#one form { display: grid; gap: 14px; padding: 20px; }
+#one h2 { margin: 0; overflow-wrap: anywhere; }
+#one p { margin: 0; }
+#one select { width: 100%; font-size: 1rem; color: var(--text); }
+#one .buttons { display: flex; justify-content: flex-end; gap: 8px; }
+.facts { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 16px; align-items: start; }
+.facts > div { display: grid; gap: 8px; }
+.facts .path { color: var(--soft); font-size: .8125rem; overflow-wrap: anywhere; }
+@media (max-width: 480px) { .posters { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 16px 10px; } .facts { grid-template-columns: 84px minmax(0, 1fr); } .fieldsend > :nth-child(3) { margin-left: 0; } }
+.toast { z-index: 6; }
+main.category ~ .toast, .mine ~ .toast { bottom: 84px; }
+.settings .slot .tagbar, .settings .slot .adds, .settings .fieldsend { display: flex; }
+/* A long choice in a menu doesn't make the form wider than a phone. */
+.settings .own .folder, .settings .own details, .settings .own .slots, .settings .own .slot { grid-template-columns: minmax(0, 1fr); }

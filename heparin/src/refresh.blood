@@ -275,6 +275,11 @@ pub fn run(s: heparin.Settings, folder: str, fresh: bool, home: str) -> Report n
     let plans: Vec<heparin.folders.Plan> = []
     let until = std.sys.Clock.now() + heparin.folders.LOOK * 1000000
     let plexes = heparin.folders.plexes_of(s)
+    for r in heparin.folders.refusals(folder) {
+        for i in 0..plexes.len() { plexes[i].refused.insert(r.path.clone()) }
+        // Someone may be waiting for the new plan.
+        if std.sys.Clock.wall().ns / 1000000000 < r.at + 60 { until = 0 }
+    }
     for f in s.folders {
         let (plan, state) = heparin.folders.renew(folder, f, home, until, mut plexes, mut r.news)
         plans.push(plan)

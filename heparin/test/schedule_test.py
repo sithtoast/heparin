@@ -67,7 +67,13 @@ try:
         p = [a for a in plan() if a["from"] > time.time() + 1]; starts = [a for a in p if a["kind"] == ""]; off = (time.localtime().tm_gmtoff)
         check(all((a["from"] + off) % 900 == 0 for a in starts[1:]), "films begin on the quarter of an hour", len(starts)); ads = [a["file"] for a in p if a["kind"] == "extra"]
         check(sum(a["to"] - a["from"] for a in p if a["kind"] == "gap") < 0.05 * (p[-1]["to"] - p[0]["from"]) and max(ads.count(x) for x in set(ads)) <= min(ads.count(x) for x in set(ads)) * 1.3, "ads fill the time until then, all as often", sorted(ads.count(x) for x in set(ads)))
-        no = {"breaks": 5, "trailers": ""}, {"breaks": 2}, {"every": 7}, {"more": ["Films"]}, {"more": [D + "/nowhere"]}, {"more": [D + "/Films"]}, {"slots": [{"days": 0}]}, {"slots": [{"start": 1440}]}, {"trailers": D + "/Films"}, {"logo": "x.png"}
+        # A programming block with two shows, two episodes of each in a row.
+        block = {"name": "Late laughs", "shows": ["Taxi", "Cheers/"], "order": "turns", "run": 2, "start": minute(at), "length": 60}
+        check(settings(folders=[{**one, "breaks": 0, "slots": [block]}])[0] == 200 and calm() and wait(lambda: any(a["slot"] for a in plan())), "a block can be set")
+        p = plan(); b = [a["title"][0] + a["episode"][-1] for a in p if a["slot"] == at and a["kind"] == ""]
+        check(b[:8] in (["C1", "C2", "T1", "T2", "C1", "C2", "T3"], ["C1", "C2", "T1", "T2", "C1", "C2", "T3", "C1"]) or b[:6] == ["C1", "C2", "T1", "T2", "C1", "C2"], "its shows take turns, two episodes each", b)
+        check(all(a["title"] not in ("Taxi", "Cheers") for a in p if not a["slot"] and a["from"] > now + 5 and a["to"] < at), "and are on at no other time")
+        no = {"slots": [{**block, "order": "x"}]}, {"slots": [{**block, "run": 0}]}, {"slots": [{**block, "shows": [""]}]}, {"run": 0}, {"breaks": 5, "trailers": ""}, {"breaks": 2}, {"every": 7}, {"more": ["Films"]}, {"more": [D + "/nowhere"]}, {"more": [D + "/Films"]}, {"slots": [{"days": 0}]}, {"slots": [{"start": 1440}]}, {"trailers": D + "/Films"}, {"logo": "x.png"}
         codes = [settings(folders=[{**one, **n}])[0] for n in no]; check(codes == [400] * len(no), "settings that can't work are refused", codes)
         # Logos.
         wrong = []

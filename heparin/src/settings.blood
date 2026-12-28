@@ -1,6 +1,10 @@
 /// The settings file, and where things are kept.
 namespace heparin
 
+/// Tags that the user gave a title or a folder, and those from elsewhere that don't fit. They count for all that's in a folder.
+@derive(std.Json)
+pub struct Tagged { path: str = "", add: Vec<str> = [], not: Vec<str> = [] }
+
 /// Something in a folder that has a time of its own.
 @derive(std.Json)
 pub struct Slot {
@@ -13,6 +17,13 @@ pub struct Slot {
     length: u64 = 0,
     /// It isn't shown at other times.
     only: bool = true,
+    /// A programming block has several of them instead of `show`, and can have a name.
+    shows: Vec<str> = [],
+    name: str = "",
+    /// How a block goes: `turns`, `mixed` for turns in another order each time, `name` or `shuffle`.
+    order: str = "",
+    /// So many episodes of each show in a row.
+    run: u64 = 1,
 }
 
 /// A folder with films that's a channel.
@@ -23,7 +34,10 @@ pub struct Folder {
     /// In no particular order, instead of by name.
     shuffle: bool = false,
     /// One episode of each show in turn, with those of a show in their order. Films in one folder take turns like a show.
+    /// With `shuffle`, too, they do so in another order each time.
     turns: bool = false,
+    /// So many episodes of each in a row.
+    run: u64 = 1,
     number: u64 = 0,
     /// Films begin only at so many minutes of the hour, or at any time with 0.
     every: u64 = 0,
@@ -92,6 +106,8 @@ pub struct Settings {
     plex_token: str = "",
     /// Plex servers of others, with the libraries of them that the user chose.
     shared: Vec<heparin.plex.Friend> = [],
+    /// The user's own tags for films and shows.
+    tags: Vec<Tagged> = [],
 }
 
 pub struct Wrong { why: str }
@@ -138,7 +154,7 @@ pub fn wrong(s: Settings) -> str {
         if f.break_length < 1 || f.break_length > 15 { return "a break in ${f.name} can take 1 to 15 minutes" }
         if f.breaks > 0 && f.trailers == "" { return "breaks in ${f.name} need a folder with ads or trailers" }
         if f.more.len() > 1000 { return "${f.name} can't have more than 1000 folders and films" }
-        if f.shuffle && f.turns { return "${f.name} can have its shows take turns or be in no order, not both" }
+        if f.run < 1 || f.run > 50 { return "${f.name} can have 1 to 50 episodes of a show in a row" }
         for b in std.bytes.of_str(f.tag) { if !(b >= 48 && b <= 57) && !(b >= 97 && b <= 122) { return "the `tag` of ${f.name} can only have small letters and digits" } }
         if f.tag.len() > 40 { return "the `tag` of ${f.name} is too long" }
         for m in 0..f.more.len() {
@@ -151,9 +167,19 @@ pub fn wrong(s: Settings) -> str {
         for t in f.slots {
             if t.days == 0 || t.days > 127 { return "a time for ${f.name} needs at least one day" }
             if t.start > 1439 || t.length > 1440 { return "a time for ${f.name} isn't a time of the day" }
-            if t.show.len() > 500 { return "a name in the times for ${f.name} is too long" }
+            if t.show.len() > 500 || t.name.len() > 200 { return "a name in the times for ${f.name} is too long" }
+            if t.shows.len() > 1000 { return "a block of ${f.name} can't have more than 1000 shows" }
+            for x in t.shows { if x == "" || x.len() > 500 { return "a block of ${f.name} has a show without a right name" } }
+            if t.order != "" && t.order != "turns" && t.order != "mixed" && t.order != "name" && t.order != "shuffle" { return "the `order` of a block of ${f.name} is `turns`, `mixed`, `name` or `shuffle`" }
+            if t.run < 1 || t.run > 50 { return "a block of ${f.name} can have 1 to 50 episodes of a show in a row" }
         }
         for k in 0..i { if heparin.folders.id(s.folders[k]) == heparin.folders.id(f) { return "the folder ${f.path} is there twice" } }
+    }
+    if s.tags.len() > 20000 { return "there can't be more than 20000 `tags`" }
+    for t in s.tags {
+        if !t.path.starts_with("/") && !t.path.starts_with("~/") && heparin.plex.place(t.path).is_none() { return "what has a tag has to be a whole path that begins with / or ~/" }
+        if t.add.len() + t.not.len() > 100 { return "nothing can have more than 100 tags" }
+        for x in t.add { if x.trim() == "" || x.len() > 100 { return "a tag has 1 to 100 letters" } }
     }
     ""
 }
@@ -169,7 +195,8 @@ fn rows(v: Vec<str>) -> str { let out: Vec<str> = []; for x in v { out.push(std.
 
 /// The settings as they're written into the file, a line for each.
 pub fn settings_text(s: Settings) -> str {
-    let (folders, shared): (Vec<str>, Vec<str>) = ([], [])
+    let (folders, shared, tags): (Vec<str>, Vec<str>, Vec<str>) = ([], [], [])
+    for x in s.tags { tags.push(std.json.encode(x)) }
     for x in s.folders { folders.push(std.json.encode(x)) }
     for x in s.shared { shared.push(std.json.encode(x)) }
     let lines: Vec<str> = [
@@ -178,7 +205,7 @@ pub fn settings_text(s: Settings) -> str {
         "\"port\": ${s.port}", "\"network\": ${s.network}", "\"manage_from_network\": ${s.manage_from_network}", "\"refresh_hours\": ${s.refresh_hours}",
         "\"recordings\": ${std.json.encode(s.recordings)}", "\"before\": ${s.before}", "\"after\": ${s.after}", "\"keep_free\": ${s.keep_free}", "\"stay_awake\": ${s.stay_awake}",
         "\"guide_channel\": ${s.guide_channel}", "\"guide_picture\": ${s.guide_picture}", "\"guide_music\": ${std.json.encode(s.guide_music)}", "\"folders\": ${listed(folders)}",
-        "\"library\": ${rows(s.library)}", "\"plex\": ${std.json.encode(s.plex)}", "\"plex_token\": ${std.json.encode(s.plex_token)}", "\"shared\": ${listed(shared)}",
+        "\"library\": ${rows(s.library)}", "\"plex\": ${std.json.encode(s.plex)}", "\"plex_token\": ${std.json.encode(s.plex_token)}", "\"shared\": ${listed(shared)}", "\"tags\": ${listed(tags)}",
     ]
     "{\n  ${std.text.join(lines, ",\n  ")}\n}\n"
 }
@@ -217,9 +244,9 @@ test "settings" {
 }
 
 test "settings come back as they were written" {
-    let s = Settings { playlist: "http://a/b?c=\"d\"\\", guides: ["/x y.xml", "http://é"], port: 81, network: false, streams: 3, convert: true, mbit: 5, manage_from_network: true, refresh_hours: 9, cushion: 0, rewind: 7, recordings: "~/My \"TV\"", before: 0, after: 9, keep_free: 0, stay_awake: false, guide_channel: false, guide_music: "/M \"1\"", folders: [Folder { path: "/a \"b\"", name: "Films", shuffle: true, number: 901 }], library: ["~/TV"], plex: "http://a:32400", plex_token: "a-B_9", shared: [heparin.plex.Friend { id: "ff11", name: "Attic \"2\"", by: "é", base: "https://b:1", token: "t", libraries: [heparin.plex.Shelf { key: "1", title: "TV", show: true }] }] }
+    let s = Settings { playlist: "http://a/b?c=\"d\"\\", guides: ["/x y.xml", "http://é"], port: 81, network: false, streams: 3, convert: true, mbit: 5, manage_from_network: true, refresh_hours: 9, cushion: 0, rewind: 7, recordings: "~/My \"TV\"", before: 0, after: 9, keep_free: 0, stay_awake: false, guide_channel: false, guide_music: "/M \"1\"", folders: [Folder { path: "/a \"b\"", name: "Films", shuffle: true, number: 901 }], library: ["~/TV"], plex: "http://a:32400", plex_token: "a-B_9", shared: [heparin.plex.Friend { id: "ff11", name: "Attic \"2\"", by: "é", base: "https://b:1", token: "t", libraries: [heparin.plex.Shelf { key: "1", title: "TV", show: true }] }], tags: [Tagged { path: "/a/b", add: ["x \"y\""], not: ["Kids"] }] }
     let text = settings_text(s)
     assert std.json.encode(std.json.decode<Settings>(text)?) == std.json.encode(s)
-    assert text.lines().len() == 36
+    assert text.lines().len() == 39
     assert wrong(s) == "" && wrong(Settings { port: 0 }) != "" && wrong(Settings { port: 70000 }) != "" && wrong(Settings { refresh_hours: 0 }) != "" && wrong(Settings { cushion: 61 }) != "" && wrong(Settings { rewind: 721 }) != "" && wrong(Settings { recordings: "films" }) != "" && wrong(Settings { after: 181 }) != "" && wrong(Settings { guide_music: "songs" }) != "" && wrong(Settings { library: ["TV"] }) != "" && wrong(Settings { plex: "a:1" }) != "" && wrong(Settings { plex_token: "a\"\nurl" }) != ""
 }

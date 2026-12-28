@@ -21,12 +21,27 @@ pub struct Mark { key: str, round: u64 = 0, file: str = "", early: Vec<str> = []
 /// The key of the trailers. A `/` can't be the first letter of anything inside a folder.
 const EXTRAS: str = "/"
 
-struct Line { mark: Mark, shuffle: bool, turns: bool = false, picks: Vec<u64>, row: Vec<(str, u64)> = [], next: u64 = 0, last: str = "" }
+struct Line { mark: Mark, shuffle: bool, turns: bool = false, run: u64 = 1, picks: Vec<u64>, row: Vec<(str, u64)> = [], next: u64 = 0, last: str = "" }
 
 /// Whether a time in the settings is for a file: a folder ends with `/`, a show has only its name, and nothing means anything.
 fn wanted(show: str, path: str, title: str) -> bool {
     if show == "" { true } else if show.ends_with("/") { path.starts_with(show) } else { heparin.m3u.lower(show) == heparin.m3u.lower(title) }
 }
+
+/// The same for a time that can have several.
+fn is_in(s: heparin.Slot, path: str, title: str) -> bool {
+    if s.shows.len() == 0 { return wanted(s.show, path, title) }
+    for x in s.shows { if wanted(x, path, title) { return true } }
+    false
+}
+
+/// What a time is called: by the user, or by what's in it.
+fn called(s: heparin.Slot) -> str { if s.name != "" { s.name.clone() } else if s.shows.len() == 0 { s.show.clone() } else if s.shows.len() == 1 { s.shows[0].clone() } else { "${s.shows[0]} and ${s.shows.len() - 1} more" } }
+
+/// By what it's known how far a time is. Blocks with the same name go on where the other was.
+fn key_of(s: heparin.Slot) -> str { if s.shows.len() == 0 { s.show.clone() } else { "=${heparin.m3u.lower(if s.name != "" { s.name.clone() } else { std.text.join(s.shows, "|") })}" } }
+/// Whether it's for anything at all.
+fn is_open(s: heparin.Slot) -> bool { s.show == "" && s.shows.len() == 0 }
 
 /// Notes in `marks` that an airing is over.
 fn note(mut marks: Vec<Mark>, a: Airing) {
@@ -38,7 +53,7 @@ fn note(mut marks: Vec<Mark>, a: Airing) {
     if a.turn == 1 { marks[k].early.push(a.file.clone()) } else { marks[k].file = a.file.clone() }
 }
 
-fn Line.key(l: Line, path: str) -> str { if l.shuffle { heparin.lineup.mark("${l.mark.round}/$path") } else { sorting(path) } }
+fn Line.key(l: Line, path: str) -> str { if l.shuffle && l.turns { "${heparin.lineup.mark("${l.mark.round}/${side(path)}")}/${sorting(path)}" } else if l.shuffle { heparin.lineup.mark("${l.mark.round}/$path") } else { sorting(path) } }
 
 /// What a file takes turns with: the show it's an episode of, or the folder it's in.
 fn side(path: str) -> str {
@@ -47,7 +62,8 @@ fn side(path: str) -> str {
     path[..path.find("//") ?? 0].clone()
 }
 
-/// Those that are on in a round when shows take turns: the next one of each. A short show begins again while others go on.
+/// Those that are on in a round when shows take turns: the next one of each, or the next few. A short show begins again while others
+/// go on.
 fn Line.in_turn(l: Line, files: Vec<File>) -> Vec<u64> {
     let shows = Map.new<str, u64>()
     let all: Vec<Vec<(str, u64)>> = []
@@ -60,7 +76,9 @@ fn Line.in_turn(l: Line, files: Vec<File>) -> Vec<u64> {
     let out: Vec<u64> = []
     for k in 0..all.len() {
         all[k].sort_by { a, b => a.0.cmp(b.0) }
-        out.push(all[k][l.mark.round % all[k].len()].1)
+        // The last few of a show can be fewer.
+        let from = l.mark.round % ((all[k].len() + l.run - 1) / l.run) * l.run
+        for i in from..std.num.min(from + l.run, all[k].len()) { out.push(all[k][i].1) }
     }
     out
 }
@@ -95,7 +113,7 @@ fn Line.choose(mut l: Line, files: Vec<File>, spans: Vec<i64>, names: Vec<(str, 
     for k in l.next..l.row.len() {
         let i = l.row[k].1
         let path = files[i].path.clone()
-        if l.is_early(path) || (names[i].2 != "" && !l.shuffle && !shows.insert(names[i].0.clone())) { continue }
+        if l.is_early(path) || (names[i].2 != "" && (!l.shuffle || l.turns) && !shows.insert(names[i].0.clone())) { continue }
         if spans[i] > room { continue }
         l.last = path.clone()
         if k == l.next { l.next += 1; l.mark.file = path; return .Some((i, 0)) }
@@ -114,8 +132,8 @@ fn Line.again(mut l: Line, files: Vec<File>, spans: Vec<i64>, room: i64) -> Opti
     .None
 }
 
-fn line(key: str, shuffle: bool, turns: bool, picks: Vec<u64>, files: Vec<File>, marks: Vec<Mark>) -> Line {
-    let l = Line { mark: Mark { key: key.clone() }, shuffle, turns, picks: picks.clone() }
+fn line(key: str, shuffle: bool, turns: bool, run: u64, picks: Vec<u64>, files: Vec<File>, marks: Vec<Mark>) -> Line {
+    let l = Line { mark: Mark { key: key.clone() }, shuffle, turns, run: std.num.max(run, 1), picks: picks.clone() }
     for m in marks { if m.key == key { l.mark = m.clone(); l.last = m.file.clone() } }
     l.arrange(files)
     l
@@ -222,17 +240,24 @@ pub fn Plan.extend(mut p: Plan, now: i64, keep: Option<i64>, blocks: Vec<Block>,
     let bound = Set.new<u64>()
     for s in slots {
         let picks: Vec<u64> = []
-        for i in 0..p.files.len() { if good.contains(p.files[i].path) && wanted(s.show, p.files[i].path, names[i].0) { picks.push(i); if s.only && s.show != "" { bound.insert(i) } } }
-        lines.push(line(s.show, p.way.shuffle && (s.show == "" || s.show.ends_with("/")), p.way.turns && s.show == "", picks, p.files, marks))
+        for i in 0..p.files.len() { if good.contains(p.files[i].path) && is_in(s, p.files[i].path, names[i].0) { picks.push(i); if s.only && !is_open(s) { bound.insert(i) } } }
+        let (shuffle, turns) = match s.order {
+            "turns" => (false, true),
+            "mixed" => (true, true),
+            "name" => (false, false),
+            "shuffle" => (true, false),
+            _ => (p.way.shuffle && (s.show == "" || s.show.ends_with("/")), (p.way.turns && s.show == "") || s.shows.len() > 0),
+        }
+        lines.push(line(key_of(s), shuffle, turns, s.run, picks, p.files, marks))
     }
     let rest: Vec<u64> = []
     for i in 0..p.files.len() { if good.contains(p.files[i].path) && !bound.contains(i) { rest.push(i) } }
     if rest.len() == 0 { for i in 0..p.files.len() { if good.contains(p.files[i].path) { rest.push(i) } } }
     let main = lines.len()
-    lines.push(line("", p.way.shuffle, p.way.turns, rest, p.files, marks))
+    lines.push(line("", p.way.shuffle, p.way.turns, p.way.run, rest, p.files, marks))
     let between: Vec<u64> = []
     for i in 0..p.extras.len() { if short.contains(p.extras[i].path) { between.push(i) } }
-    let extras = line(EXTRAS, true, false, between, p.extras, marks)
+    let extras = line(EXTRAS, true, false, 1, between, p.extras, marks)
     let way = p.way.clone()
     if between.len() == 0 { way.breaks = 0 }
     let (spans, extra_spans): (Vec<i64>, Vec<i64>) = ([], [])
@@ -241,8 +266,8 @@ pub fn Plan.extend(mut p: Plan, now: i64, keep: Option<i64>, blocks: Vec<Block>,
     // Two times for the same go on where the other was, and so does anything at all.
     let which: Vec<u64> = []
     for i in 0..slots.len() {
-        let w = if slots[i].show == "" { main } else { i }
-        for k in 0..i { if w == i && slots[k].show == slots[i].show { w = k } }
+        let w = if is_open(slots[i]) { main } else { i }
+        for k in 0..i { if w == i && key_of(slots[k]) == key_of(slots[i]) && slots[k].shows == slots[i].shows { w = k } }
         which.push(w)
     }
 
@@ -405,6 +430,26 @@ test "a marathon, and another time in it" {
     for a in p.airings { if a.from >= 36000 && a.from < 46800 { seen.push(if a.kind == "" { a.file[a.file.len() - 5..a.file.len() - 4].clone() } else { a.kind.clone() }) } }
     assert std.text.join(seen, " ") == "1 2 gap a 3 4 b"
     assert p.airings[0].file == "Films/a.mkv"
+}
+
+test "a programming block" {
+    let names: Vec<str> = ["Films//x.mkv", "Films//y.mkv"]
+    for s in ["Doug", "Rugrats", "Wings"] { for e in 1..7 { names.push("$s (1991)//Season 1/$s S01E0$e.mkv") } }
+    let p = sample(names)
+    for i in 0..p.files.len() { p.files[i].ms = 1800000 }
+    // Two of each in turn from 8 to 11, on two days.
+    p.way.slots = [heparin.Slot { name: "Cartoons", shows: ["Doug", "Rugrats (1991)/"], length: 180, order: "turns", run: 2 }]
+    p.extend(28800 - 3600, .None, [Block { from: 28800, to: 39600, slot: 0 }, Block { from: 28800 + DAY, to: 39600 + DAY, slot: 0 }], 0)
+    for d in 0..2i64 {
+        let seen: Vec<str> = []
+        for a in p.airings {
+            let at = a.from - d * DAY
+            if at >= 28800 && at < 39600 { assert a.slot == 28800 + d * DAY && a.key == "=cartoons"; seen.push("${a.title[..1]}${a.episode[5..]}") } else if a.slot == 0 { assert a.title != "Doug" && a.title != "Rugrats" }
+        }
+        // It goes on the next day where it was.
+        assert std.text.join(seen, " ") == ["D1 D2 R1 R2 D3 D4", "R3 R4 D5 D6 R5 R6"][d.to_u64()]
+    }
+    assert called(p.way.slots[0]) == "Cartoons" && called(heparin.Slot { shows: ["a", "b", "c"] }) == "a and 2 more"
 }
 
 test "round times with trailers in between" {

@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Films and shows – Heparin</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="manifest" href="/app.webmanifest">
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<meta name="apple-mobile-web-app-title" content="Heparin">
+</head>
+<body class="manage">
+<header class="top">
+  <span class="brand">Heparin</span>
+  <nav aria-label="Pages"><a href="/">Watch</a><a href="/recordings">Recordings</a><a href="/channels">Channels</a><a href="/mine" aria-current="true">My channels</a><a href="/settings">Settings</a><a href="/log">Log</a></nav>
+</header>
+<main class="category">
+  <p class="locked" id="locked" hidden>Your films and shows can only be seen on the computer that this program runs on, at an address that starts with <code>http://127.0.0.1</code>.</p>
+  <div id="all" hidden>
+    <a class="back" href="/mine">All suggestions</a>
+    <div class="head"><div><h1 id="name" tabindex="-1"></h1><p id="count" role="status"></p></div><button type="button" id="into">Add something</button></div>
+    <div class="bar">
+      <input type="search" id="search" placeholder="Search by name" aria-label="Search by name" autocomplete="off">
+      <select id="kind" aria-label="Shows or films"><option value="all">Shows and films</option><option value="shows">Shows</option><option value="films">Films</option></select>
+      <select id="whose" aria-label="Whose they are"><option value="">Yours and shared</option><option value="mine">Yours</option><option value="shared">Shared with you</option></select>
+      <select id="sort" aria-label="Order"><option value="name">By name</option><option value="new">Newest first</option><option value="old">Oldest first</option></select>
+    </div>
+    <div class="tagbar" id="tags" role="group" aria-label="Only those with these tags"></div>
+    <ul class="posters" id="posters"></ul>
+    <button type="button" id="more" hidden>Show more</button>
+    <p id="nothing" hidden></p>
+    <div class="acts" id="acts">
+      <p id="chosen" role="status"></p>
+      <button type="button" id="none" hidden>Choose none</button>
+      <button type="button" id="tagthem">Tags</button>
+      <button type="button" id="addto">Add to a channel</button>
+      <button type="button" class="main" id="make">Make a channel</button>
+    </div>
+  </div>
+</main>
+<dialog id="one" aria-labelledby="onename"><form method="dialog" id="oneform"></form></dialog>
+<div class="toast" id="toast" role="status"></div>
+<script src="/common.js"></script>
+<script src="/titles.js"></script>
+<script src="/category.js"></script>
+</body>
+</html>

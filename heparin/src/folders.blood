@@ -24,6 +24,12 @@ const SLOW: u64 = 15000
 const AGAIN: i64 = 43200
 const TOO_SLOW: str = "it took too long to open"
 const BROKE: str = "it's damaged"
+/// What reading says when the server doesn't deliver. That says nothing about the file, so it's tried again after so many seconds.
+const UNREAD: str = "it can't be read"
+const AWAY: str = "Plex couldn't send it just then. It's tried again later"
+const SOON: i64 = 900
+/// Files on a server take longer to look at than those here, and all of them can be planned already, so there's no hurry.
+const LOOK_FAR: u64 = 40000
 
 /// Their numbers begin here, which is after those of most providers.
 pub const FIRST: u64 = 901
@@ -88,6 +94,57 @@ pub struct Plan {
     airings: Vec<Airing> = [],
 }
 
+/// A file that its server wouldn't give, though it was there. `instead` has what's shown then, if that's known.
+@derive(std.Json)
+pub struct Refusal { path: str, at: i64 = 0, id: str = "", from: i64 = 0, instead: Vec<Airing> = [] }
+@derive(std.Json)
+pub struct Refusals { all: Vec<Refusal> = [] }
+const REFUSED: str = "the server that it's on can't send it"
+
+/// Whether that's the file's own trouble, and not that of the whole server.
+pub fn is_refusal(why: str) -> bool { for n in [400u64, 404, 410, 500] { if why == "the server answered with the error $n" { return true } }; false }
+
+/// The refusals of the last day. After that it's tried again.
+pub fn refusals(folder: str) -> Vec<Refusal> needs { std.sys.Fs, std.sys.Clock } {
+    let now = std.sys.Clock.wall().ns / 1000000000
+    let got: Refusals = try { std.json.decode<Refusals>(std.sys.Fs.read_text("$folder/refused.json")?)? } catch { _ => Refusals {} }
+    let out: Vec<Refusal> = []
+    for r in got.all { if now < r.at + 86400 { out.push(r.clone()) } }
+    out
+}
+/// Notes one more. Returns whether it's news.
+pub fn refuse(folder: str, new: Refusal) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let all: Vec<Refusal> = []
+    for r in refusals(folder) { if r.path != new.path { all.push(r.clone()) } else if r.instead.len() > 0 && new.instead.len() == 0 { return false } }
+    let r = new.clone()
+    r.at = std.sys.Clock.wall().ns / 1000000000
+    all.push(r)
+    try { std.sys.Fs.write_atomic("$folder/refused.json", std.bytes.of_str(std.json.encode(Refusals { all })))?; true } catch { std.sys.IoError { .. } => false }
+}
+
+/// Puts what's really shown into the plan. What comes after it is planned anew.
+fn Plan.mend(mut p: Plan, r: Refusal) {
+    if r.instead.len() == 0 { return }
+    for i in 0..p.airings.len() {
+        if p.airings[i].from != r.from || p.path_of(p.airings[i]) != r.path { continue }
+        let new = r.instead[0].clone()
+        // The other one had its turn.
+        new.key = p.airings[i].key.clone()
+        new.round = p.airings[i].round
+        new.turn = 2
+        new.slot = p.airings[i].slot
+        let mark = p.airings[i].clone()
+        while p.airings.len() > i { let _ = p.airings.pop() ?? mark.clone() }
+        note(mut p.marks, mark)
+        p.airings.push(new)
+        return
+    }
+}
+
+/// Why some can't be shown, and how many.
+@derive(std.Json)
+pub struct Reason { why: str, n: u64 }
+
 /// What came of a folder, for the settings page.
 @derive(std.Json)
 pub struct State {
@@ -97,11 +154,13 @@ pub struct State {
     seconds: u64 = 0,
     /// Files of kinds that can't be read here.
     others: u64 = 0,
-    /// How many there are still to look at.
+    /// All files, and how many there are still to look at.
+    all: u64 = 0,
     left: u64 = 0,
     /// Those that can't be shown, with why, though not all if there are many.
     out: Vec<str> = [],
     outs: u64 = 0,
+    whys: Vec<Reason> = [],
     why: str = "",
     /// What can have a time of its own, and how many trailers there are.
     shows: Vec<str> = [],
@@ -337,7 +396,7 @@ fn one(path: str, breaks: u64) -> Seen needs { std.sys.Fs, std.tasks.Tasks, std.
         let got = p.next().is_some()
         p.close()
         if got { Seen { ms, cuts: heparin.breaks.find(path, ms, breaks)? } } else { Seen { why: "its pictures can't be decoded" } }
-    } catch { films.pcm.Error { why } => Seen { why } }
+    } catch { films.pcm.Error { why } => Seen { why: if why == UNREAD && heparin.plex.is_far(path) { AWAY.clone() } else { why } } }
 }
 
 /// Looks at files, one after the other, and says a line for each. It's a program of its own, as a damaged file can end it.
@@ -347,6 +406,17 @@ pub fn look(task: Task) needs { std.sys.Fs, std.tasks.Tasks, std.sys.Clock, angi
 
 /// One of the programs that look at files, and which it's at.
 struct Eye { child: std.sys.IoChild, line: std.bytes.Bytes, files: Vec<u64>, next: u64 = 0, since: u64 }
+
+/// Takes over what was seen. How long Plex says a file is stays if that's about right, as the plan was made with it.
+fn File.learn(mut f: File, s: Seen, now: i64, breaks: u64) {
+    f.looked = now
+    f.cuts = s.cuts.clone()
+    f.cut_for = breaks
+    // The server is slow or away. Most likely the file is as good as Plex says.
+    if s.why == AWAY { f.why = if f.ms > 0 { "" } else { AWAY.clone() }; return }
+    f.why = s.why.clone()
+    if s.ms == 0 || f.at == "" || s.ms > f.ms + 2000 || f.ms > s.ms + 2000 { f.ms = s.ms }
+}
 
 fn take(mut v: Vec<Eye>, i: u64) -> Option<Eye> { try { .Some(v.swap_remove(i)?) } catch { std.NotFound {} => .None } }
 
@@ -374,12 +444,7 @@ fn see(root: str, mut files: Vec<File>, wanted: Vec<u64>, breaks: u64, until: u6
             while heparin.front.next_line(mut eyes[i].line) is .Some(l) {
                 if eyes[i].next >= eyes[i].files.len() { break }
                 let s = try { std.json.decode<Seen>(l)? } catch { _ => Seen { why: BROKE } }
-                let k = eyes[i].files[eyes[i].next]
-                files[k].ms = s.ms
-                files[k].why = s.why
-                files[k].looked = now
-                files[k].cuts = s.cuts.clone()
-                files[k].cut_for = breaks
+                files[eyes[i].files[eyes[i].next]].learn(s, now, breaks)
                 eyes[i].next += 1
                 eyes[i].since = std.sys.Clock.now()
             }
@@ -393,7 +458,7 @@ fn see(root: str, mut files: Vec<File>, wanted: Vec<u64>, breaks: u64, until: u6
                 // If all was well before, only looking for breaks was too much. They're where they were asked for then.
                 files[all[next]].cuts.clear()
                 files[all[next]].cut_for = breaks
-                if files[all[next]].ms == 0 || files[all[next]].why != "" {
+                if files[all[next]].at != "" && !ended { files[all[next]].learn(Seen { why: AWAY }, now, breaks) } else if files[all[next]].ms == 0 || files[all[next]].why != "" {
                     files[all[next]].ms = 0
                     files[all[next]].why = if ended { BROKE } else { TOO_SLOW }
                 }
@@ -451,7 +516,7 @@ pub fn Plan.stand_in(p: Plan, a: Airing, now: i64) -> Option<Airing> {
 }
 
 /// What of the settings the plan depends on.
-fn way(f: heparin.Folder) -> str { "${f.shuffle} ${f.turns} ${f.every} ${f.trailers} ${f.breaks} ${f.break_length} ${std.json.encode(f.more)} ${std.json.encode(f.slots)}" }
+fn way(f: heparin.Folder) -> str { "${f.shuffle} ${f.turns} ${f.run} ${f.every} ${f.trailers} ${f.breaks} ${f.break_length} ${std.json.encode(f.more)} ${std.json.encode(f.slots)}" }
 
 const FILMS: str = " mkv mp4 m4v mov webm 3gp "
 /// A path in a plan as people read it. A single film is only named once.
@@ -477,11 +542,19 @@ fn scan(path: str, single: str, mut been: Set<str>, name: str, breaks: u64, mut 
     if from > 0 {
         // Nobody else's film is looked into. Its server says how long it is, and it's interrupted at regular times.
         let was = plainly(files)
-        if !is_recent(files, now) {
+        let again = false
+        for x in files { if x.why == REFUSED && !plexes[from].refused.contains(heparin.plex.part_of(x.lent, x.at)) { again = true } }
+        if again || !is_recent(files, now) {
             let .Some(all) = plexes[from].files(whole, mut state.others) else { return .None }
             files = all
             for i in 0..files.len() { files[i].looked = now }
             files.sort_by { a, b => sorting(a.path).cmp(sorting(b.path)) }
+        }
+        for i in 0..files.len() {
+            if files[i].why != "" || !plexes[from].refused.contains(heparin.plex.part_of(files[i].lent, files[i].at)) { continue }
+            files[i].why = REFUSED.clone()
+            files[i].ms = 0
+            news.push("$name: ${files[i].path} is left out for a day: $REFUSED")
         }
         for i in 0..files.len() { files[i].cuts = heparin.breaks.due(files[i].ms, breaks); files[i].cut_for = breaks }
         return .Some(was != plainly(files))
@@ -497,13 +570,13 @@ fn scan(path: str, single: str, mut been: Set<str>, name: str, breaks: u64, mut 
     let had = Map.new<str, u64>()
     for i in 0..files.len() { had.insert(files[i].path.clone(), i) }
     let wanted: Vec<u64> = []
-    let (before, recut): (u64, u64) = (0, 0)
+    let recut: u64 = 0
     for i in 0..found.len() {
         if had.lookup(found[i].path) is .Some(k) {
             let old = files[k].clone()
-            let again = (old.why == BROKE || old.why == TOO_SLOW) && now > old.looked + AGAIN
+            // Up to 0.10 files were blamed when the server was slow.
+            let again = ((old.why == BROKE || old.why == TOO_SLOW) && now > old.looked + AGAIN) || (old.why == AWAY && now > old.looked + SOON) || (old.at != "" && (old.why == UNREAD || old.why == TOO_SLOW))
             if old.size == found[i].size && old.changed == found[i].changed && old.at == found[i].at && old.looked > 0 && !again {
-                before += 1
                 // Its breaks may still have to be found.
                 let cut = breaks == 0 || old.cut_for == breaks || old.why != ""
                 found[i] = old
@@ -511,10 +584,12 @@ fn scan(path: str, single: str, mut been: Set<str>, name: str, breaks: u64, mut 
                 recut += 1
             }
         }
+        // What Plex says about its pictures is enough to leave it out.
+        if found[i].why != "" { found[i].looked = now; news.push("$name: ${found[i].path} is left out: ${found[i].why}"); continue }
         wanted.push(i)
     }
-    let changed = before != files.len() || wanted.len() > 0
-    see(path, mut found, wanted, breaks, until, plexes[0].door)
+    let was = plainly(files)
+    see(path, mut found, wanted, breaks, if heparin.plex.is_far(path) && until > std.sys.Clock.now() { until + LOOK_FAR * MS } else { until }, plexes[0].door)
     let left: u64 = 0
     for i in wanted {
         if found[i].looked == 0 || (breaks > 0 && found[i].cut_for != breaks) { left += 1 } else if found[i].why != "" { news.push("$name: ${found[i].path} is left out: ${found[i].why}") }
@@ -523,7 +598,7 @@ fn scan(path: str, single: str, mut been: Set<str>, name: str, breaks: u64, mut 
     if n > 0 { news.push("$name: looked at $n ${if recut > 0 { "" } else { "new " }}${if n == 1 { "file" } else { "files" }}${if breaks > 0 { " and where they can be interrupted" } else { "" }}${if left > 0 { ", and there are $left more" } else { "" }}") }
     state.left += left
     files = move found
-    .Some(changed)
+    .Some(was != plainly(files))
 }
 
 /// Looks at a folder and goes on with its plan. What's new for the log goes into `news`. `home` stands for `~`.
@@ -607,25 +682,30 @@ pub fn renew(folder: str, f: heparin.Folder, home: str, until: u64, mut plexes: 
     if new_way { keep = .Some(0) }
     p.way = f.clone()
     let (shows, inside) = (Set.new<str>(), Set.new<str>())
+    state.all = p.files.len()
     for x in p.files {
         if x.why != "" {
             state.outs += 1
+            let k: u64 = 0
+            while k < state.whys.len() && state.whys[k].why != x.why { k += 1 }
+            if k < state.whys.len() { state.whys[k].n += 1 } else if k < 30 { state.whys.push(Reason { why: x.why.clone(), n: 1 }) }
             if state.out.len() < 50 { state.out.push("${readable(x.path)}: ${x.why}") }
         } else if x.ms > 0 {
             state.films += 1
             state.seconds += x.ms / 1000
             let (title, _, episode) = titled(x.path)
-            if episode != "" && state.shows.len() < 500 && shows.insert(heparin.m3u.lower(title)) { state.shows.push(title) }
+            if episode != "" && state.shows.len() < 1000 && shows.insert(heparin.m3u.lower(title)) { state.shows.push(title) }
             let all = parts(x.path)
-            if all.len() > 1 && !is_film(all[0]) { let at = "${all[0]}/"; if state.inside.len() < 500 && inside.insert(at.clone()) { state.inside.push(at) } }
+            if all.len() > 1 && !is_film(all[0]) { let at = "${all[0]}/"; if state.inside.len() < 1000 && inside.insert(at.clone()) { state.inside.push(at) } }
         }
     }
     if state.why == "" && state.films == 0 && state.left == 0 { state.why = if p.files.len() == 0 && state.others == 0 { "there are no films in it" } else { "nothing in it can be shown" } }
     for s in f.slots {
         let any = false
-        for x in p.files { if x.why == "" && x.ms > 0 && wanted(s.show, x.path, titled(x.path).0) { any = true; break } }
-        if !any && state.left == 0 { state.notes.push("There's nothing in it for the time of \u{201c}${s.show}\u{201d}, so that time is left out.") }
+        for x in p.files { if x.why == "" && x.ms > 0 && is_in(s, x.path, titled(x.path).0) { any = true; break } }
+        if !any && state.left == 0 { state.notes.push("There's nothing in it for the time of \u{201c}${called(s)}\u{201d}, so that time is left out.") }
     }
+    for r in refusals(folder) { if r.id == id { p.mend(r) } }
     let end = if p.airings.len() > 0 { p.airings[p.airings.len() - 1].to } else { 0 }
     let zone = (std.sys.Clock.zone_offset(std.time.Timestamp { ns: now * 1000000000 }) ?? 0) / 1000000000
     p.extend(now, keep, blocks(f.slots, now), zone)
@@ -679,6 +759,37 @@ test "what others share in a plan" {
     assert p.stand_in(c, c.from).is_none()
     for i in 0..2 { p.files[i].looked = 1000 }
     assert is_recent(p.files, 2000) && !is_recent(p.files, 1001 + RARELY) && !is_recent([], 5)
+}
+
+test "a file that its server refuses" {
+    assert is_refusal("the server answered with the error 500") && !is_refusal("the server answered with the error 503") && !is_refusal("the server doesn't answer")
+    let p = sample(["A//S01E01.mkv", "B//S01E01.mkv", "C//S01E01.mkv"])
+    p.way.turns = true
+    p.extend(0, .None, [], 0)
+    let old = p.airings[1].clone()
+    let b = Airing { file: "C//S01E01.mkv", from: old.from, to: old.from + 30, title: "C", ms: p.files[2].ms }
+    p.mend(Refusal { path: p.path_of(old), from: old.from, instead: [b.clone()] })
+    assert p.airings.len() == 2 && p.airings[1].file == b.file && p.airings[1].from == old.from
+    p.files[1].why = REFUSED.clone()
+    p.extend(old.from + 1, .Some(KEEP), [], 0)
+    // The show whose turn is next is on after it, and the refused one never.
+    assert p.airings[1].file == b.file && p.airings[2].from == p.airings[1].to && p.airings[2].file == "C//S01E01.mkv"
+    for a in p.airings[1..] { assert a.file != old.file }
+}
+
+test "a slow server isn't the file's fault" {
+    let f = File { path: "a.mkv", at: "/library/parts/1", ms: 60000 }
+    f.learn(Seen { why: AWAY }, 50, 0)
+    assert f.why == "" && f.ms == 60000 && f.looked == 50
+    // What the file itself says is a little different, and then a lot.
+    f.learn(Seen { ms: 60900 }, 60, 0)
+    assert f.ms == 60000
+    f.learn(Seen { ms: 70000 }, 60, 0)
+    assert f.ms == 70000
+    f.learn(Seen { why: BROKE }, 60, 0)
+    assert f.why == BROKE && f.ms == 0
+    f.learn(Seen { why: AWAY }, 60, 0)
+    assert f.why == AWAY
 }
 
 test "files in the order that people expect" {
@@ -758,5 +869,27 @@ test "shows take turns" {
     // It goes on there later, too.
     p.extend(DAY, .None, [], 0)
     for i in 1..p.airings.len() { assert p.airings[i].from == p.airings[i - 1].to && side(p.airings[i].file) != side(p.airings[i - 1].file) }
+    // Two in a row of each, and those that are left at the end alone.
+    p = sample(["A//S01E01.mkv", "A//S01E02.mkv", "A//S01E03.mkv", "B//S01E01.mkv", "B//S01E02.mkv"])
+    p.way.turns = true
+    p.way.run = 2
+    p.extend(0, .None, [], 0)
+    let two = ["A//S01E01", "A//S01E02", "B//S01E01", "B//S01E02", "A//S01E03", "B//S01E01", "B//S01E02", "A//S01E01"]
+    for i in 0..two.len() { assert p.airings[i].file == "${two[i]}.mkv" }
+    // In another order each time, though the episodes of each stay in theirs.
+    let names: Vec<str> = []
+    for s in ["A", "B", "C", "D", "E", "F"] { for e in 1..5 { names.push("$s//S01E0$e.mkv") } }
+    p = sample(names)
+    p.way.turns = true
+    p.way.shuffle = true
+    p.extend(0, .None, [], 0)
+    let orders = Set.new<str>()
+    for r in 0..4 {
+        let order = ""
+        let been = Set.new<str>()
+        for k in 0..6 { let f = p.airings[r * 6 + k].file.clone(); order = "$order${f[..1]}"; assert been.insert(f[..1].clone()) && f.ends_with("E0${r + 1}.mkv") }
+        orders.insert(order)
+    }
+    assert orders.len() > 1
     assert is_film("~/a/B.MKV") && !is_film("~/a/B") && place_of("/a/b.mkv") == "/a" && place_of("/a/b") == "/a/b"
 }

@@ -19,20 +19,28 @@ pub struct Title {
     plex: str = "",
     /// Who shares it, if it's only on their server.
     by: str = "",
+    /// Its picture, as `server/film/picture`, and what it's about.
+    art: str = "",
+    about: str = "",
+    /// Tags from the user.
+    own: Vec<str> = [],
 }
 
-/// Some that would make a channel. `kind` is `genre`, `list`, `network`, `years`, or `both` for a genre of some years.
+/// Some that would make a channel. `kind` is `genre`, `list`, `network`, `years`, `both` for a genre of some years, or `tag` for one
+/// that only the user has.
 @derive(std.Json)
 pub struct Idea { name: str, kind: str, show: bool, titles: Vec<u64> }
 
-/// What came of it, for the page.
+/// What came of it, for the page. Before `form` 2 there were no pictures.
 @derive(std.Json)
-pub struct Library { at: u64 = 0, titles: Vec<Title> = [], ideas: Vec<Idea> = [], notes: Vec<str> = [] }
+pub struct Library { at: u64 = 0, form: u64 = 1, titles: Vec<Title> = [], ideas: Vec<Idea> = [], notes: Vec<str> = [] }
 
 const MOST_TITLES: u64 = 20000
 const MOST_IDEAS: u64 = 80
 /// A channel can't have more folders than this.
 const MOST_IN_IDEA: u64 = 1000
+/// How much of what a title is about is kept.
+const MOST_ABOUT: u64 = 400
 /// How many episodes or films Plex is asked for at once, and how many times at most.
 const PAGE: u64 = 250
 const PAGES: u64 = 800
@@ -210,6 +218,8 @@ struct Meta {
     @std.Json(rename: "originallyAvailableAt") day: str = "",
     year: u64 = 0,
     studio: str = "",
+    thumb: str = "",
+    summary: str = "",
     @std.Json(rename: "Genre") genres: Vec<Tag> = [],
     @std.Json(rename: "Collection") lists: Vec<Tag> = [],
     @std.Json(rename: "Media") media: Vec<Media> = [],
@@ -237,12 +247,14 @@ pub struct Plex {
     whose: str = "",
     down: str = "",
     films: Map<str, Meta>,
+    /// Files that it wouldn't give.
+    refused: Set<str>,
 }
 
 /// The user's own server, or what stands for none, and then each library that others share.
 pub fn plexes_of(s: heparin.Settings) -> Vec<Plex> {
-    let out: Vec<Plex> = [Plex { door: door_of(s), down: if s.plex == "" { "Plex isn't connected" } else { "" }, films: Map.new<str, Meta>() }]
-    for f in s.shared { for l in f.libraries { out.push(Plex { door: heparin.plex.Door { base: f.base.clone(), token: f.token.clone() }, mark: f.mark(l), shelf: l.clone(), who: f.who(), whose: heparin.plex.short(f.id), films: Map.new<str, Meta>() }) } }
+    let out: Vec<Plex> = [Plex { door: door_of(s), down: if s.plex == "" { "Plex isn't connected" } else { "" }, films: Map.new<str, Meta>(), refused: Set.new<str>() }]
+    for f in s.shared { for l in f.libraries { out.push(Plex { door: heparin.plex.Door { base: f.base.clone(), token: f.token.clone() }, mark: f.mark(l), shelf: l.clone(), who: f.who(), whose: heparin.plex.short(f.id), films: Map.new<str, Meta>(), refused: Set.new<str>() }) } }
     out
 }
 pub fn door_of(s: heparin.Settings) -> heparin.plex.Door { heparin.plex.Door { base: s.plex.clone(), token: s.plex_token.clone() } }
@@ -268,10 +280,38 @@ fn Plex.ask(p: Plex, path: str) -> Box needs { std.sys.Process } fails { heparin
     try { std.json.decode<Answer>(text)?.box } catch { _ => fail heparin.plex.Refused { why: "Plex gave an answer that Heparin can't read" } }
 }
 
-/// The file that can be shown, of those there are of a film or an episode. One that's in several parts can't.
-fn Meta.file(m: Meta) -> Option<Piece> {
-    for x in m.media { if x.pieces.len() == 1 && x.pieces[0].key.starts_with("/library/parts/") && among(FILMS, ending(x.pieces[0].file)) { return .Some(x.pieces[0].clone()) } }
-    .None
+/// The file that can be shown, of those there are of a film or an episode, with its version. One that's in several parts can't. If
+/// Plex says that one has pictures of a kind that can't be shown, another is better.
+fn Meta.version(m: Meta) -> Option<Media> {
+    let first: Option<Media> = .None
+    for x in m.media {
+        if x.pieces.len() != 1 || !x.pieces[0].key.starts_with("/library/parts/") || !among(FILMS, ending(x.pieces[0].file)) { continue }
+        if x.blind() == "" { return .Some(x.clone()) }
+        if first.is_none() { first = .Some(x.clone()) }
+    }
+    first
+}
+fn Meta.file(m: Meta) -> Option<Piece> { if m.version() is .Some(x) { .Some(x.pieces[0].clone()) } else { .None } }
+
+/// Its picture, as this program names it, or nothing.
+fn Meta.art(m: Meta, server: str) -> str {
+    let p = m.thumb.split("/")
+    if p.len() != 6 || p[1] != "library" || p[2] != "metadata" || p[4] != "thumb" { return "" }
+    let at = "$server/${p[3]}/${p[5]}"
+    if art_file(at) == "" { "" } else { at }
+}
+/// Where a picture is kept, or nothing if that isn't a right name for one.
+pub fn art_file(at: str) -> str {
+    let p = at.split("/")
+    if p.len() != 3 || !heparin.plex.is_plain(p[0]) || !heparin.plex.is_number(p[1]) || !heparin.plex.is_number(p[2]) { "" } else { "art/${p[0]}-${p[1]}-${p[2]}.jpg" }
+}
+
+/// The start of a text, up to the end of a word.
+fn begin_of(text: str, most: u64) -> str {
+    if text.len() <= most { return text.clone() }
+    let n = most
+    while n > 0 && text.byte(n) != 32 { n -= 1 }
+    if n == 0 { "" } else { "${text[..n]}\u{2026}" }
 }
 
 /// The same for one that someone shares, with the whole of it: the best that isn't too much for the way it has to come.
@@ -285,9 +325,16 @@ fn Meta.lent(m: Meta) -> Option<Media> {
     best
 }
 
+/// The same for its pictures alone. A file can have several kinds of sound, and Plex only names one of them here.
+fn Media.blind(m: Media) -> str {
+    if m.pictures == "" || among(" h264 hevc mpeg2video vp8 vp9 av1 ", m.pictures) { return "" }
+    "its pictures are ${match m.pictures { "vc1" => "VC-1", "mpeg4" | "msmpeg4v3" | "msmpeg4v2" | "msmpeg4" => "MPEG-4 (DivX or Xvid)", _ => m.pictures.clone() }}, which can't be shown yet"
+}
+
 /// Why it can't be shown, by what its server says, as nobody else's film is looked into just to find out.
 fn Media.why(m: Media) -> str {
-    if m.pictures != "" && !among(" h264 hevc mpeg2video vp8 vp9 av1 ", m.pictures) { return "its pictures are ${m.pictures}, which can't be shown yet" }
+    let blind = m.blind()
+    if blind != "" { return blind }
     let sound = if m.sound.starts_with("dca") { "dca" } else { m.sound.clone() }
     if sound != "" && !among(" aac ac3 eac3 dca truehd mlp mp3 flac opus vorbis ", sound) { return "its sound is ${m.sound}, which can't be played yet" }
     if m.ms == 0 { return "its server doesn't say how long it is" }
@@ -331,15 +378,17 @@ fn Plex.files(mut p: Plex, path: str, mut others: u64) -> Option<Vec<File>> need
     }
     let been = Set.new<str>()
     for m in found {
-        let lent: Option<Media> = if p.mark == "" { .None } else { m.lent() }
-        let one: Option<Piece> = if p.mark == "" { m.file() } else if lent is .Some(l) { .Some(l.pieces[0].clone()) } else { .None }
-        let .Some(f) = one else { others += 1; continue }
+        let lent = p.mark != ""
+        let .Some(one) = (if lent { m.lent() } else { m.version() }) else { others += 1; continue }
+        let f = one.pieces[0].clone()
         // A film stays what it's called in the settings.
         let name = if x.show { m.name(f.file, true) } else { x.name.clone() }
         // Two episodes can have the same number, and title.
         if out.len() >= MOST_FILES || !been.insert(name.clone()) { continue }
         let file = File { path: name, size: f.size, at: f.key.clone(), lent: p.mark.clone() }
-        if lent is .Some(l) { file.why = l.why(); file.ms = if file.why == "" { l.ms } else { 0 } }
+        // With that a channel can go on air at once. The user's own files are looked into all the same, one after the other.
+        file.why = if lent { one.why() } else { one.blind() }
+        file.ms = if file.why == "" && one.ms >= SHORTEST { one.ms } else { 0 }
         out.push(file)
     }
     .Some(out)
@@ -390,7 +439,7 @@ fn Plex.titles(p: Plex, s: heparin.plex.Shelf, mut meter: Meter, mut notes: Vec<
     meter.begin(work_of(s), "Reading $name")
     for m in p.all("$at/all?type=$n", mut meter, 0, first, "Reading $name: ${if s.show { "shows" } else { "films" }}")? {
         if out.len() >= MOST_TITLES { break }
-        let t = Title { name: m.title.clone(), year: m.year, show: s.show, network: m.studio.clone(), by: p.who.clone() }
+        let t = Title { name: m.title.clone(), year: m.year, show: s.show, network: m.studio.clone(), by: p.who.clone(), art: m.art(server), about: begin_of(m.summary.trim(), MOST_ABOUT) }
         for g in m.genres { put_genre(mut t.genres, g.tag) }
         for g in m.lists { put(mut t.lists, g.tag) }
         // Where others have their files says nothing about this computer.
@@ -460,6 +509,8 @@ fn merge(mut here: Vec<Title>, theirs: Vec<Title>, there: Set<str>) -> u64 {
             if here[i].year == 0 { here[i].year = t.year }
             if here[i].network == "" { here[i].network = t.network.clone() }
             here[i].name = t.name.clone()
+            if here[i].art == "" { here[i].art = t.art.clone() }
+            if here[i].about == "" { here[i].about = t.about.clone() }
             continue
         }
         let paths: Vec<str> = []
@@ -486,12 +537,61 @@ fn add(mut names: Vec<(str, Vec<u64>)>, mut at: Map<str, u64>, name: str, i: u64
 /// `80s`, or `2000s`.
 fn decade(year: u64) -> str { if year < 1900 || year > 2100 { "" } else if year < 2000 { "${two(year % 100 / 10 * 10)}s" } else { "${year / 10 * 10}s" } }
 
-/// What goes together, with the largest first. Two that have the same in them are only there once.
+/// By what a path is known, as Plex can give a title another name.
+pub fn root_of(path: str) -> str { if heparin.plex.place(path) is .Some(x) { "${heparin.plex.START}/${x.server}/${x.show}/${x.key}" } else { path.clone() } }
+
+/// Adds the user's own tags, and makes the ideas again with them. `home` stands for `~`.
+pub fn tagged(mut l: Library, tags: Vec<heparin.Tagged>, home: str) {
+    let at = Map.new<str, u64>()
+    for i in 0..tags.len() { at.insert(root_of(heparin.at_home_in(home, tags[i].path)), i) }
+    let (used, genres, lists) = (Set.new<u64>(), Set.new<str>(), Set.new<str>())
+    for t in l.titles { for g in t.genres { genres.insert(heparin.m3u.lower(g)) }; for g in t.lists { lists.insert(heparin.m3u.lower(g)) } }
+    let give = Vec.new<(u64, u64)>()
+    for i in 0..l.titles.len() {
+        for p in l.titles[i].paths {
+            // It could be in a folder that has some. Its own come after those, as they say more.
+            if !heparin.plex.is_far(p) { for n in 1..p.len() { if p.byte(n) == 47 { if at.lookup(p[..n].clone()) is .Some(k) { used.insert(k); give.push((i, k)) } } } }
+            if at.lookup(root_of(p)) is .Some(k) { used.insert(k); give.push((i, k)) }
+        }
+    }
+    // What's in none of the folders to look in is there because it has a tag.
+    for k in 0..tags.len() {
+        if used.contains(k) || tags[k].add.len() == 0 || heparin.plex.is_far(tags[k].path) { continue }
+        let path = heparin.at_home_in(home, tags[k].path)
+        let film = is_film(path)
+        let (name, year) = dated(pretty(if film { last(path)[..last(path).len() - ending(path).len() - 1].clone() } else { last(path) }))
+        give.push((l.titles.len(), k))
+        l.titles.push(Title { name: if name == "" { last(path) } else { name }, year, show: !film, paths: [path] })
+    }
+    for (i, k) in give {
+        for x in tags[k].not {
+            let low = heparin.m3u.lower(x)
+            for kind in 0..2 {
+                let left: Vec<str> = []
+                for g in if kind == 0 { l.titles[i].genres.clone() } else { l.titles[i].lists.clone() } { if heparin.m3u.lower(g) != low { left.push(g.clone()) } }
+                if kind == 0 { l.titles[i].genres = left } else { l.titles[i].lists = left }
+            }
+            if heparin.m3u.lower(l.titles[i].network) == low { l.titles[i].network = "" }
+        }
+        for x in tags[k].add {
+            put(mut l.titles[i].own, x)
+            // It goes with those that have the same from elsewhere.
+            if genres.contains(heparin.m3u.lower(genre(x))) { put(mut l.titles[i].genres, genre(x)) } else if lists.contains(heparin.m3u.lower(x)) { put(mut l.titles[i].lists, x) }
+        }
+    }
+    l.ideas = group(l.titles)
+}
+
+/// What goes together, with the largest first. Two that have the same in them are only there once, unless the user made them.
 fn group(titles: Vec<Title>) -> Vec<Idea> {
     let out: Vec<Idea> = []
+    let networks = Set.new<str>()
+    for t in titles { if t.show && t.network != "" { networks.insert(heparin.m3u.lower(t.network)) } }
     let been = Set.new<str>()
     for show in [true, false] {
-        for kind in ["genre", "list", "network", "years", "both"] {
+        let mine = Set.new<str>()
+        for t in titles { if t.show == show { for x in t.own { mine.insert(heparin.m3u.lower(x)); mine.insert(heparin.m3u.lower(genre(x))) } } }
+        for kind in ["tag", "genre", "list", "network", "years", "both"] {
             let names: Vec<(str, Vec<u64>)> = []
             let at = Map.new<str, u64>()
             for i in 0..titles.len() {
@@ -499,10 +599,17 @@ fn group(titles: Vec<Title>) -> Vec<Idea> {
                 if t.show != show || t.paths.len() == 0 { continue }
                 let d = decade(t.year)
                 match kind {
+                    "tag" => for x in t.own {
+                        let low = heparin.m3u.lower(x)
+                        if !has(t.genres, genre(x)) && !has(t.lists, x) && !(show && networks.contains(low)) { add(mut names, mut at, x, i) }
+                    },
                     "genre" => for g in t.genres { add(mut names, mut at, g, i) },
                     "list" => for g in t.lists { add(mut names, mut at, g, i) },
                     // Who made a film says little about it.
-                    "network" => if show && t.network != "" { add(mut names, mut at, t.network, i) },
+                    "network" => if show {
+                        if t.network != "" { add(mut names, mut at, t.network, i) }
+                        for x in t.own { let low = heparin.m3u.lower(x); if networks.contains(low) && low != heparin.m3u.lower(t.network) && !has(t.genres, genre(x)) && !has(t.lists, x) { add(mut names, mut at, x, i) } }
+                    },
                     "years" => if d != "" { add(mut names, mut at, d, i) },
                     _ => if d != "" { for g in t.genres { add(mut names, mut at, "$d ${if g.len() > 1 && heparin.m3u.lower(g[1..].clone()) == g[1..] { heparin.m3u.lower(g) } else { g.clone() }}", i) } },
                 }
@@ -510,10 +617,11 @@ fn group(titles: Vec<Title>) -> Vec<Idea> {
             names.sort_by { a, b => b.1.len().cmp(a.1.len()) }
             let n: u64 = 0
             for (name, list) in names {
-                if list.len() < (if show { 2 } else { 3 }) || n >= MOST_IDEAS / 5 { continue }
+                let own = mine.contains(heparin.m3u.lower(name))
+                if !own && (list.len() < (if show { 2 } else { 3 }) || n >= MOST_IDEAS / 5) { continue }
                 let some = list.clone()
                 while some.len() > MOST_IN_IDEA { let _ = some.pop() ?? 0 }
-                if !been.insert(std.json.encode(some)) { continue }
+                if !been.insert(std.json.encode(some)) && !own { continue }
                 n += 1
                 out.push(Idea { name: name.clone(), kind: kind.clone(), show, titles: some })
             }
@@ -522,12 +630,14 @@ fn group(titles: Vec<Title>) -> Vec<Idea> {
     out
 }
 
+fn has(list: Vec<str>, x: str) -> bool { for y in list { if heparin.m3u.lower(y) == heparin.m3u.lower(x) { return true } }; false }
+
 fn count(n: u64, one: str, more: str) -> str { if n == 1 { "1 $one" } else { "$n $more" } }
 
 /// Looks at everything and writes `ideas.json`. `home` stands for `~`.
 pub fn find_ideas(s: heparin.Settings, folder: str, home: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
     let begun = std.sys.Clock.now()
-    let l = Library { at: (std.sys.Clock.wall().ns / 1000000000).to_u64() }
+    let l = Library { at: (std.sys.Clock.wall().ns / 1000000000).to_u64(), form: 2 }
     let been = Set.new<str>()
     // Ads aren't films.
     for f in s.folders { if f.trailers != "" { try { let s = std.sys.Fs.stat(std.sys.Fs.resolve(heparin.at_home_in(home, f.trailers))?)?; let _ = been.insert("${s.dev}/${s.inode}") } catch { std.sys.IoError { .. } => () } } }
@@ -626,4 +736,27 @@ test "what goes together" {
     let g = group(here)
     // Those of the 80s are the comedies of the 80s, so that's there once.
     assert g.len() == 2 && g[0].name == "Comedy" && g[0].titles == [0u64, 1, 3] && g[0].show && g[1].name == "80s" && g[1].titles == [1u64, 3]
+}
+
+test "tags of one's own" {
+    let l = Library { titles: [
+        Title { name: "Taxi", show: true, genres: ["Comedy"], network: "ABC", paths: ["/tv/old/Taxi"] },
+        Title { name: "Doug", show: true, genres: ["Children"], paths: ["plex:/a/show/7/Doug (1991)"] },
+        Title { name: "Rugrats", show: true, genres: ["Children"], paths: ["plex:/a/show/8/Rugrats"] },
+        Title { name: "Coach", show: true, network: "NBC", paths: ["/tv/old/Coach"] },
+    ] }
+    tagged(mut l, [
+        heparin.Tagged { path: "plex:/a/show/7/Doug", add: ["Toons"], not: ["children"] },
+        heparin.Tagged { path: "~/old", add: ["Kids", "Evening"] },
+        heparin.Tagged { path: "/tv/old/Coach", add: ["abc"] },
+        heparin.Tagged { path: "/x/My cartoons", add: ["Toons"] },
+        heparin.Tagged { path: "plex:/b/show/1/Gone", add: ["Toons"] },
+    ], "/tv")
+    assert l.titles.len() == 5 && l.titles[4].name == "My cartoons" && l.titles[4].show && l.titles[4].own == ["Toons"]
+    let said: Vec<str> = []
+    for i in l.ideas { said.push("${i.kind} ${i.name} ${std.json.encode(i.titles)}") }
+    // What's a genre already gets more in it, and so does a network.
+    assert said == ["tag Evening [0,3]", "tag Toons [1,4]", "genre Children [0,2,3]", "network ABC [0,3]"]
+    assert art_file("a-1/2/3") == "art/a-1-2-3.jpg" && art_file("../2/3") == "" && art_file("a/2/x") == "" && art_file("a/2") == ""
+    assert Meta { thumb: "/library/metadata/5/thumb/99" }.art("ab") == "ab/5/99" && Meta { thumb: "http://x/5/thumb/99" }.art("ab") == "" && begin_of("one two three", 9) == "one two\u{2026}"
 }

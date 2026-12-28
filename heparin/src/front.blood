@@ -19,6 +19,8 @@ const MOST_NOTES: u64 = 120
 const OWN: u64 = relay.LISTENER + 1
 /// How often to look for new files in the folders, in ms.
 const RENEW: u64 = 10800000
+/// How long to leave a picture alone that couldn't be had.
+const ARTLESS: u64 = 600000
 /// Changes often come several at a time, so the guide is made again this long after the last one.
 const SETTLE: u64 = 1000
 
@@ -69,6 +71,8 @@ pub struct Client {
     /// It wants the list of what's kept, or only what goes before it.
     live: bool = false,
     head_only: bool = false,
+    /// The picture of a title that it waits for.
+    art: str = "",
     /// It wants a recording and not a channel.
     wish: Option<Wish> = .None,
 }
@@ -97,6 +101,9 @@ pub struct Run {
     /// When the last viewer was there.
     watched: u64,
 }
+
+/// A program that fetches pictures, and which ones.
+priv struct Painter { child: std.sys.IoChild, line: std.bytes.Bytes, all: Vec<str> }
 
 pub linear struct Front {
     path: str,
@@ -135,6 +142,12 @@ pub linear struct Front {
     /// Looks for ideas for channels.
     seeker: Vec<std.sys.IoChild>,
     sought: std.bytes.Bytes,
+    /// The ideas with the user's own tags, and what they were made of.
+    ideas_of: str = "",
+    ideas_text: str = "",
+    painters: Vec<Painter>,
+    /// Pictures that couldn't be had, and when that was.
+    artless: Map<str, u64>,
     /// How far that is, of 1000, and what it's at.
     step: (u64, str),
     /// Signs in to Plex: the program that does it, and what it said last. Its servers' tokens stay here.
@@ -286,7 +299,7 @@ fn Front.give_file(f: Front, mut c: Client, name: str, kind: str, head_only: boo
     c.file = file
     c.file_at = from
     c.file_end = if head_only { from } else { from + size }
-    c.out.push_str("HTTP/1.1 200 OK\r\nContent-Type: $kind${if kind.starts_with("application/vnd") || kind.starts_with("video/") { "" } else { "; charset=utf-8" }}\r\nContent-Length: $size\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")
+    c.out.push_str("HTTP/1.1 200 OK\r\nContent-Type: $kind${if kind.starts_with("application/vnd") || kind.starts_with("video/") || kind.starts_with("image/") { "" } else { "; charset=utf-8" }}\r\nContent-Length: $size\r\nCache-Control: ${if name.starts_with("art/") { "private, max-age=2592000" } else { "no-store" }}\r\nConnection: close\r\n\r\n")
     true
 }
 
@@ -490,6 +503,24 @@ fn Front.set(mut f: Front, body: str, now: u64) -> str needs { std.sys.Fs, std.s
         let there = known || (try { let _ = std.sys.Fs.list(f.at_home_in(p))?; true } catch { std.sys.IoError { .. } => false })
         if !there { return "the folder $p isn't there, or this program may not read it" }
     }
+    let known = Set.new<str>()
+    for t in f.settings.tags { known.insert(t.path.clone()) }
+    let tags: Vec<heparin.Tagged> = []
+    let place_in = Map.new<str, u64>()
+    for t in s.tags {
+        let one = heparin.Tagged { path: f.at_home_in(bare(t.path)), add: tidy(t.add), not: tidy(t.not) }
+        if one.add.len() + one.not.len() == 0 { continue }
+        // The same can be there with another name.
+        if place_in.lookup(heparin.folders.root_of(one.path)) is .Some(k) {
+            for x in one.add { if !tags[k].add.contains(x) { tags[k].add.push(x.clone()) } }
+            for x in one.not { if !tags[k].not.contains(x) { tags[k].not.push(x.clone()) } }
+            continue
+        }
+        place_in.insert(heparin.folders.root_of(one.path), tags.len())
+        if !heparin.plex.is_far(one.path) && !known.contains(one.path) && !(std.sys.Fs.exists(f.at_home_in(one.path)) ?? false) { return "${one.path} isn't there, or this program may not read it" }
+        tags.push(one)
+    }
+    s.tags = move tags
     s.plex = bare(s.plex)
     s.plex_token = s.plex_token.trim()
     if s.plex != "" {
@@ -736,11 +767,59 @@ fn Front.signing(f: Front) -> str {
 }
 
 /// The ideas, for the page. While it waits for them, it only wants to know how far they are.
-fn Front.ideas(f: Front, brief: bool) -> str needs { std.sys.Fs } {
+fn Front.ideas(mut f: Front, brief: bool) -> str needs { std.sys.Fs } {
     let busy = "{\"busy\":${f.seeker.len() > 0},\"part\":${f.step.0},\"at\":${std.json.encode(f.step.1)}"
     if brief { return "$busy}\n" }
-    let text = try { std.sys.Fs.read_text("${f.folder}/ideas.json")? } catch { _ => "" }
-    "$busy,\"found\":${if text == "" { "null" } else { text }}}\n"
+    let of = try { let s = std.sys.Fs.stat("${f.folder}/ideas.json")?; "${s.modified.ns} ${s.len} " } catch { std.sys.IoError { .. } => "" }
+    // The user's own tags are added here, so that a new one counts at once.
+    of = "$of${heparin.lineup.mark(std.json.encode(f.settings.tags))}"
+    if of != f.ideas_of {
+        let text = std.sys.Fs.read_text("${f.folder}/ideas.json") ?? ""
+        if f.settings.tags.len() > 0 {
+            let l = try { std.json.decode<heparin.folders.Library>(text)? } catch { _ => heparin.folders.Library {} }
+            heparin.folders.tagged(mut l, f.settings.tags, f.shelf.home)
+            text = std.json.encode(l)
+        }
+        f.ideas_of = of
+        f.ideas_text = text
+    }
+    "$busy,\"found\":${if f.ideas_text == "" { "null" } else { f.ideas_text.clone() }}}\n"
+}
+
+fn Front.take_painter(mut f: Front, i: u64) -> Option<Painter> { try { .Some(f.painters.swap_remove(i)?) } catch { std.NotFound {} => .None } }
+
+/// Hands out pictures of titles, and has those that aren't here yet fetched by programs of their own. A page never learns the token.
+fn Front.paint(mut f: Front, mut poll: std.sys.Poller, now: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process } {
+    let i: u64 = 0
+    while i < f.painters.len() {
+        if !hear(mut f.painters[i].child, mut f.painters[i].line) { i += 1; continue }
+        if f.take_painter(i) is .Some(p) {
+            let Painter { child, all, .. } = move p
+            std.sys.IoChild.abort(move child)
+            for a in all { if !(std.sys.Fs.exists("${f.folder}/${heparin.folders.art_file(a)}") ?? false) { f.artless.insert(a.clone(), now) } }
+        }
+    }
+    let (coming, wanted) = (Set.new<str>(), Vec.new<str>())
+    for k in 0..f.painters.len() { for a in f.painters[k].all { coming.insert(a.clone()) } }
+    for fd in f.clients.keys_view().to_vec() {
+        let art = if f.clients.get_view(fd) is .Some(c) { if c.stage == .Waiting { c.art.clone() } else { "" } } else { "" }
+        if art == "" || coming.contains(art) { continue }
+        let there = std.sys.Fs.exists("${f.folder}/${heparin.folders.art_file(art)}") ?? false
+        let gone = if f.artless.lookup(art) is .Some(at) { now < at + ARTLESS * MS } else { false }
+        if !there && !gone { if !wanted.contains(art) { wanted.push(art) }; continue }
+        let .Some(c) = f.clients.remove(fd) else { continue }
+        if gone || !f.give_file(mut c, heparin.folders.art_file(art), "image/jpeg", false) { answer(mut c, "404 Not Found", "text/plain", "there's no picture\n", false) }
+        f.clients.insert(fd, move c)
+        f.serve(mut poll, fd)
+    }
+    // Each server gets a program of its own, so that a slow one doesn't hold up the others.
+    while wanted.len() > 0 && f.painters.len() < 4 {
+        let server = wanted[0][..std.text.find_from(wanted[0], "/", 0) ?? 0].clone()
+        let (some, rest): (Vec<str>, Vec<str>) = ([], [])
+        for a in wanted { if a.starts_with("$server/") && some.len() < 24 { some.push(a.clone()) } else { rest.push(a.clone()) } }
+        wanted = move rest
+        if start(f.program, ["_art", f.path.clone()], std.text.join(some, "\n")) is .Some(c) { f.painters.push(Painter { child: move c, line: std.bytes.Bytes.new(), all: some }) } else { for a in some { f.artless.insert(a.clone(), now) } }
+    }
 }
 
 /// How a channel is going, for the page while it waits.
@@ -813,6 +892,12 @@ fn Front.reply(mut f: Front, mut c: Client, now: u64) needs { std.sys.Fs, std.sy
         page(mut c, "text/html", heparin.web.MINE, head_only)
     } else if path == "/mine.js" {
         page(mut c, "text/javascript", heparin.web.MINE_JS, head_only)
+    } else if path == "/category" {
+        page(mut c, "text/html", heparin.web.CATEGORY, head_only)
+    } else if path == "/category.js" {
+        page(mut c, "text/javascript", heparin.web.CATEGORY_JS, head_only)
+    } else if path == "/titles.js" {
+        page(mut c, "text/javascript", heparin.web.TITLES_JS, head_only)
     } else if path == "/settings" {
         page(mut c, "text/html", heparin.web.SETTINGS, head_only)
     } else if path == "/recordings" {
@@ -878,6 +963,11 @@ fn Front.reply(mut f: Front, mut c: Client, now: u64) needs { std.sys.Fs, std.sy
         c.since = now
     } else if path.starts_with("/logo/own-") && path.ends_with(".png") && f.places.contains(path[6..path.len() - 4].clone()) {
         if !f.give_file(mut c, heparin.folders.logo(path[6..path.len() - 4].clone()), "image/png", head_only) { answer(mut c, "404 Not Found", "text/plain", "it has no logo\n", head_only) }
+    } else if path.starts_with("/art/") && path.ends_with(".jpg") && path.len() > 9 && c.own && !head_only {
+        c.art = path[5..path.len() - 4].clone()
+        if heparin.folders.art_file(c.art) == "" { answer(mut c, "404 Not Found", "text/plain", "there's no picture\n", false); return }
+        c.stage = .Waiting
+        c.since = now
     } else if path == "/api/soon" {
         if !f.give_file(mut c, "soon.json", "application/json", head_only) { answer(mut c, "200 OK", "application/json", "{}\n", head_only) }
     } else if path == "/api/guide" {
@@ -1153,6 +1243,7 @@ fn Front.connect(mut f: Front, mut poll: std.sys.Poller, now: u64) needs { std.s
     for fd in f.clients.keys_view().to_vec() {
         let waiting = if f.clients.get_view(fd) is .Some(c) { c.stage == .Waiting } else { false }
         if !waiting { continue }
+        if (if f.clients.get_view(fd) is .Some(c) { c.art != "" } else { false }) { continue }
         let wish: Option<Wish> = if f.clients.get_view(fd) is .Some(c) { if c.wish is .Some(w) { .Some(w.clone()) } else { .None } } else { .None }
         if wish is .Some(w) {
             let (port, why) = f.film(w)
@@ -1356,6 +1447,7 @@ fn Front.turn(mut f: Front, mut poll: std.sys.Poller, mut ready: Vec<std.sys.Pol
     for i in 0..f.runs.len() { if f.runs[i].port == 0 { most = 10 } }
     f.clients.for_each() { _, c => if c.live && c.stage == .Waiting { most = std.num.min(most, 50) } }
     for i in 0..f.shelf.films.len() { if f.shelf.films[i].port == 0 { most = 10 } }
+    if f.painters.len() > 0 { most = std.num.min(most, 20) }
     if f.shelf.df.len() > 0 { most = std.num.min(most, 50) }
     let _ = std.sys.Poll.wait(mut poll, mut ready, .Some(most * MS))?
     let now = std.sys.Clock.now()
@@ -1377,6 +1469,7 @@ fn Front.turn(mut f: Front, mut poll: std.sys.Poller, mut ready: Vec<std.sys.Pol
     f.tend(now)
     f.look(now)
     f.connect(mut poll, now)
+    f.paint(mut poll, now)
     f.refresh(now)
     f.sought()
     f.signs(now)
@@ -1390,7 +1483,8 @@ fn Front.turn(mut f: Front, mut poll: std.sys.Poller, mut ready: Vec<std.sys.Pol
 
 /// Stops the channels, too.
 pub fn Front.close(move f: Front) needs { std.sys.Process } {
-    let Front { runs, job, seeker, signer, shelf, keepers, bell, .. } = move f
+    let Front { runs, job, painters, seeker, signer, shelf, keepers, bell, .. } = move f
+    Vec.drain_with(move painters) { move p => { let Painter { child, .. } = move p; std.sys.IoChild.abort(move child) } }
     Vec.drain_with(move seeker) { move c => std.sys.IoChild.abort(move c) }
     Vec.drain_with(move signer) { move c => std.sys.IoChild.abort(move c) }
     Vec.drain_with(move keepers) { move k => close_keeper(move k) }
@@ -1457,7 +1551,7 @@ pub fn run(path: str, settings: heparin.Settings, home: str) needs { std.sys.Pro
     let f = Front {
         path: path.clone(), folder: heparin.folder(path), settings: settings.clone(), program: program.clone(), version_text: heparin.version(program),
         base: heparin.lineup.Lineup {}, edits: heparin.edits.Edits {}, rows: [], places: Map.new<str, u64>(), clients: Map.new<i32, Client>(), ups: Map.new<i32, i32>(),
-        runs: [], job: [], said: std.bytes.Bytes.new(), seeker: [], sought: std.bytes.Bytes.new(), step: (0, ""), lent: Map.new<str, Vec<(i64, i64)>>(), signer: [], signed: std.bytes.Bytes.new(), plex: heparin.plex.News {}, plex_marks: ("", ""), report: heparin.refresh.Report {},
+        runs: [], job: [], said: std.bytes.Bytes.new(), seeker: [], sought: std.bytes.Bytes.new(), painters: [], artless: Map.new<str, u64>(), step: (0, ""), lent: Map.new<str, Vec<(i64, i64)>>(), signer: [], signed: std.bytes.Bytes.new(), plex: heparin.plex.News {}, plex_marks: ("", ""), report: heparin.refresh.Report {},
         shelf: Shelf.new(home), keepers: [], bell: [],
         log: heparin.log.Log { folder: heparin.folder(path) },
         paces: try { std.json.decode<Paces>(std.sys.Fs.read_text("${heparin.folder(path)}/pace.json")?)? } catch { _ => Paces {} },
