@@ -1,0 +1,146 @@
+/// Music for the guide channel: the MP3 files of a folder, one after the other in no order, or silence.
+namespace heparin.music
+
+/// What comes out, whatever the files have.
+pub const RATE: u64 = 48000
+/// It's there in the background.
+const LOUD: f32 = 0.6
+const MOST_FILES: u64 = 5000
+const MOST_BYTES: u64 = 268435456
+
+pub struct Music {
+    files: Vec<str>,
+    next: u64 = 0,
+    /// The song that's playing, and where its next frame begins.
+    song: std.bytes.Bytes,
+    at: u64 = 0,
+    decoder: Vec<relay.mp3.Packets> = [],
+    rate: u64 = 48000,
+    /// Its sound, left and right, as far as it isn't used up. `place` is in there, in parts of a sample of what comes out.
+    have: Vec<f32> = [],
+    place: u64 = 0,
+    /// How many files in a row had nothing.
+    empty: u64 = 0,
+}
+
+fn collect(folder: str, depth: u64, mut out: Vec<str>) needs { std.sys.Fs } {
+    for e in std.sys.Fs.list(folder) ?? [] {
+        if out.len() >= MOST_FILES { return }
+        if e.name.starts_with(".") { continue }
+        let path = "$folder/${e.name}"
+        if e.kind == .Dir { if depth > 0 { collect(path, depth - 1, mut out) } } else if heparin.m3u.lower(e.name).ends_with(".mp3") { out.push(path) }
+    }
+}
+
+/// The songs in `folder` and the folders in it. `seed` is what the order comes from.
+pub fn Music.new(folder: str, seed: u64) -> Music needs { std.sys.Fs } {
+    let files: Vec<str> = []
+    if folder != "" { collect(folder, 3, mut files) }
+    let n = seed % 2147483647
+    for i in 0..files.len() {
+        n = (n * 48271 + 11) % 2147483647
+        files.swap(i, i + n % (files.len() - i))
+    }
+    Music { files: move files, song: std.bytes.Bytes.new() }
+}
+
+/// Where the next frame of MP3 at or after `at` begins, and how long it is. The one after it has to be there, too.
+fn find(d: [u8], at: u64) -> Option<(u64, u64)> {
+    let i = at
+    while i + 9 <= d.len() {
+        if d[i] == 255 && relay.sound.head(.Mpeg, d[i..]) is .Some(f) {
+            if f.layer == 3 && f.size >= 24 {
+                let end = i + f.size
+                if end == d.len() || (end + 9 <= d.len() && relay.sound.head(.Mpeg, d[end..]) is .Some(_)) { return .Some((i, f.size)) }
+            }
+        }
+        i += 1
+    }
+    .None
+}
+
+/// Where a file's sound begins, after what it says about itself.
+fn begin(d: [u8]) -> u64 {
+    if d.len() < 10 || d[0] != 73 || d[1] != 68 || d[2] != 51 { return 0 }
+    10 + ((d[6] & 127).to_u64() << 21 | (d[7] & 127).to_u64() << 14 | (d[8] & 127).to_u64() << 7 | (d[9] & 127).to_u64())
+}
+
+/// Opens the next song that can be played.
+fn Music.open(mut m: Music) -> bool needs { std.sys.Fs } {
+    while m.empty < m.files.len() {
+        let path = m.files[m.next % m.files.len()].clone()
+        m.next += 1
+        m.empty += 1
+        m.song.clear()
+        m.decoder.clear()
+        let ok = try {
+            if std.sys.Fs.stat(path)?.len > MOST_BYTES { false } else { std.sys.Fs.read_into(path, mut m.song)?; true }
+        } catch { std.sys.IoError { .. } => false }
+        if !ok { continue }
+        let .Some((at, size)) = find(m.song, begin(m.song)) else { continue }
+        let first: Option<relay.mp3.Packets> = try { .Some(relay.mp3.packets(m.song.view_range(at, at + size))?) } catch { relay.pcm.Error { .. } => .None }
+        let .Some(p) = move first else { continue }
+        m.rate = p.info.format.rate.to_u64()
+        m.at = at
+        m.decoder.push(move p)
+        // Half a second between two songs, which is also what the first sample is mixed with.
+        m.have.clear()
+        for _ in 0..m.rate / 2 * 2 { m.have.push(0.0) }
+        m.place = 0
+        return true
+    }
+    false
+}
+
+/// Decodes the next frame of the song. Returns whether there was one.
+fn Music.decode(mut m: Music) -> bool {
+    if m.decoder.len() == 0 { return false }
+    let .Some((at, size)) = find(m.song, m.at) else { m.decoder.clear(); return false }
+    m.at = at + size
+    let some: Vec<f32> = []
+    m.decoder[0].feed(m.song.view_range(at, at + size), mut some)
+    let one = m.decoder[0].info.format.channels == 1
+    for v in some { m.have.push(v); if one { m.have.push(v) } }
+    m.empty = 0
+    true
+}
+
+/// The curve through four samples, `t` of the way from `b` to `c`.
+fn between(a: f32, b: f32, c: f32, d: f32, t: f32) -> f32 {
+    b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a)))
+}
+
+/// Adds `count` samples to `out`, left and right.
+pub fn Music.more(mut m: Music, count: u64, mut out: Vec<f32>) needs { std.sys.Fs } {
+    for _ in 0..count {
+        while (m.place / RATE + 4) * 2 > m.have.len() {
+            if m.decode() { continue }
+            if !m.open() { m.have.clear(); break }
+        }
+        if m.have.len() == 0 { out.push(0.0); out.push(0.0); continue }
+        let i = m.place / RATE * 2
+        let t = (m.place % RATE).to_f32() / RATE.to_f32()
+        for side in 0..2u64 {
+            let v = between(m.have[i + side], m.have[i + 2 + side], m.have[i + 4 + side], m.have[i + 6 + side], t)
+            out.push(std.num.clamp(v * LOUD, -1.0, 1.0))
+        }
+        m.place += m.rate
+    }
+    // What's used up goes, but not every time.
+    let used = m.place / RATE
+    if used > 48000 && m.have.len() > used * 2 {
+        m.have = m.have.view_of()[used * 2..].to_vec()
+        m.place -= used * RATE
+    }
+}
+
+test "silence without music" {
+    provide { std.sys.SystemFs } {
+        let m = Music.new("", 1)
+        let out: Vec<f32> = []
+        m.more(100, mut out)
+        assert out.len() == 200 && out[0] == 0.0 && out[199] == 0.0
+    }
+    assert between(0.0, 1.0, 2.0, 3.0, 0.5) == 1.5 && between(5.0, 1.0, 2.0, 9.0, 0.0) == 1.0
+    assert begin([73, 68, 51, 4, 0, 0, 0, 0, 2, 1, 0]) == 267 && begin([255, 251]) == 0
+}

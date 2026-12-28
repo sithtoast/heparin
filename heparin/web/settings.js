@@ -1,6 +1,6 @@
 "use strict";
 const numbers = { streams: "streams", cushion: "cushion", rewind: "rewind", mbit: "mbit", refresh_hours: "hours", port: "port", keep_free: "keep_free", before: "before", after: "after" };
-const checks = { convert: "convert", network: "network", manage_from_network: "manage", stay_awake: "stay_awake" };
+const checks = { convert: "convert", network: "network", manage_from_network: "manage", stay_awake: "stay_awake", guide_channel: "guide_channel" };
 const lists = { guides: "guides", groups: "groups" };
 let kept = null, mark = "";
 
@@ -8,14 +8,14 @@ const lines = text => text.split("\n").map(s => s.trim()).filter(Boolean);
 
 /** What's in the fields. */
 function read() {
-  const s = { playlist: $("playlist").value.trim(), recordings: $("recordings").value.trim() };
+  const s = { playlist: $("playlist").value.trim(), recordings: $("recordings").value.trim(), guide_music: $("guide_music").value.trim() };
   for (const [k, id] of Object.entries(lists)) s[k] = lines($(id).value);
   for (const [k, id] of Object.entries(numbers)) s[k] = $(id).valueAsNumber;
   for (const [k, id] of Object.entries(checks)) s[k] = $(id).checked;
   return s;
 }
 function fill(s) {
-  $("playlist").value = s.playlist; $("recordings").value = s.recordings;
+  $("playlist").value = s.playlist; $("recordings").value = s.recordings; $("guide_music").value = s.guide_music;
   for (const [k, id] of Object.entries(lists)) { $(id).value = s[k].join("\n"); $(id).rows = Math.min(8, Math.max(2, s[k].length + 1)); }
   for (const [k, id] of Object.entries(numbers)) $(id).value = s[k];
   for (const [k, id] of Object.entries(checks)) $(id).checked = s[k];
@@ -27,7 +27,7 @@ const dirty = () => kept !== null && !same(read(), kept);
 function changed() {
   const d = dirty();
   $("save").disabled = $("undo").disabled = !d;
-  $("manage").disabled = !$("network").checked;
+  $("manage").disabled = !$("network").checked; $("guide_music").disabled = !$("guide_channel").checked;
   if (d) say("");
 }
 function say(text, wrong) { $("says").textContent = text; $("says").classList.toggle("wrong", !!wrong); }
@@ -85,7 +85,7 @@ async function save() {
     return;
   }
   await load();
-  const later = ["cushion", "rewind", "convert", "mbit"].some(k => s[k] !== was[k]);
+  const later = ["cushion", "rewind", "convert", "mbit", "guide_music"].some(k => s[k] !== was[k]);
   say(later ? "Saved. A channel that's playing now changes when it's next started." : "Saved.");
 }
 

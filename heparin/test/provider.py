@@ -74,7 +74,7 @@ class Provider:
 
 class Heparin:
     def __init__(self, tmp, **settings):
-        self.port = settings.setdefault("port", free_port()); settings.setdefault("network", False)
+        self.port = settings.setdefault("port", free_port()); settings.setdefault("network", False); settings.setdefault("guide_channel", False)
         self.path = os.path.join(tmp, "tv.json"); json.dump(settings, open(self.path, "w")); self.log = []; self.begin()
     def begin(self):
         self.p = subprocess.Popen([HEPARIN, self.path], stderr=subprocess.PIPE, text=True)

@@ -1,0 +1,147 @@
+/// A channel that this program makes itself: the guide. It runs as a program of its own (`heparin _guide`) for one viewer, which
+/// is the program that passes the channel on. So buffering, browsers, going back and recording are the same as for all others.
+namespace heparin.cast
+
+const MS: u64 = 1000000
+/// Pictures each second, and the ticks of 1/90000 second and samples of sound that one takes.
+const RATE: u64 = 30
+const TICKS: i64 = 3000
+const SAMPLES: u64 = 1600
+const BITRATE: u64 = 3000000
+/// How much earlier the clock of the stream is than its pictures.
+const EARLY: i64 = 45000
+const TABLES: u64 = 4096
+const VIDEO: u64 = 256
+const SOUND: u64 = 257
+/// It ends when it's so much behind, or when the clock jumps, as after the computer slept. Then it's started again.
+const LATE: u64 = 5000
+
+@derive(std.Json)
+pub struct Job {
+    /// Where the channels and the guide are kept.
+    folder: str,
+    music: str = "",
+    /// How far ahead of the time it is, so that viewers have all of the delay at once and see the right time.
+    ahead_ms: u64 = 6000,
+}
+
+/// The stream as it goes out.
+struct Stream { base: i64, tables: u8 = 0, video: u8 = 0, sound: u8 = 0, out: std.bytes.Bytes }
+
+/// A table, in a packet of its own.
+fn Stream.table(mut s: Stream, pid: u64, table: [u8]) {
+    let base = s.out.len()
+    s.out.push_bytes([71, 64 | (pid >> 8).to_u8(), (pid & 255).to_u8(), 16 | s.tables, 0])
+    s.out.push_bytes(table)
+    let sum = relay.convert.checksum(table)
+    s.out.push_bytes([(sum >> 24).to_u8(), ((sum >> 16) & 255).to_u8(), ((sum >> 8) & 255).to_u8(), (sum & 255).to_u8()])
+    s.out.resize(base + relay.ts.PACKET, 255)
+}
+
+fn stamp(at: i64) -> u64 { (at % relay.ts.WRAP.to_i64()).to_u64() }
+
+/// One picture, with the tables before those where a viewer can start.
+fn Stream.picture(mut s: Stream, p: angiogram.Packet) {
+    if p.key {
+        s.table(0, [0, 176, 13, 0, 1, 193, 0, 0, 0, 1, 224 | (TABLES >> 8).to_u8(), (TABLES & 255).to_u8()])
+        s.table(TABLES, [2, 176, 23, 0, 1, 193, 0, 0, 225, 0, 240, 0, 27, 225, 0, 240, 0, 15, 225, 1, 240, 0])
+        s.tables = (s.tables + 1) & 15
+    }
+    let clock = stamp(s.base + p.at - EARLY)
+    let base = s.out.len()
+    s.out.push_bytes([71, (VIDEO >> 8).to_u8(), (VIDEO & 255).to_u8(), 32 | s.video, 183, 16, ((clock >> 25) & 255).to_u8(), ((clock >> 17) & 255).to_u8(), ((clock >> 9) & 255).to_u8(), ((clock >> 1) & 255).to_u8(), ((clock & 1) << 7).to_u8() | 126, 0])
+    s.out.resize(base + relay.ts.PACKET, 255)
+    let b = std.bytes.Bytes.with_capacity(p.data.len() + 32)
+    b.push_bytes([0, 0, 1, 224, 0, 0, 132, 128, 5, 32, 0, 0, 0, 0])
+    relay.ts.write_stamp(mut b, 9, stamp(s.base + p.at))
+    b.push_bytes([0, 0, 0, 1, 9, 240])
+    b.push_bytes(p.data)
+    relay.convert.packets(b, VIDEO, p.key, mut s.video, mut s.out)
+}
+
+/// A packet of AAC, with the header that says what it is.
+fn Stream.hear(mut s: Stream, p: relay.sound.Packet) {
+    let size = p.data.len() + 7
+    let b = std.bytes.Bytes.with_capacity(size + 14)
+    b.push_bytes([0, 0, 1, 192, ((size + 8) >> 8).to_u8(), ((size + 8) & 255).to_u8(), 128, 128, 5, 32, 0, 0, 0, 0])
+    relay.ts.write_stamp(mut b, 9, stamp(s.base + p.at * 90000 / heparin.music.RATE.to_i64()))
+    b.push_bytes([255, 241, 76, 128 | (size >> 11).to_u8(), ((size >> 3) & 255).to_u8(), ((size & 7) << 5).to_u8() | 31, 252])
+    b.push_bytes(p.data)
+    relay.convert.packets(b, SOUND, false, mut s.sound, mut s.out)
+}
+
+/// Whether clocks go to 12 here, by the region that's set for this user.
+fn twelve() -> bool needs { std.sys.Process } {
+    if preference("AppleICUForce24HourTime") == "1" { return false }
+    if preference("AppleICUForce12HourTime") == "1" { return true }
+    let place = preference("AppleLocale")
+    let from = place.find("@") ?? place.len()
+    for r in ["US", "CA", "AU", "NZ", "IN", "PH", "PK", "BD", "EG", "SA", "AE", "JO", "KW", "MY", "CO", "MX", "KR", "TW", "HK", "SG", "GR"] { if place[..from].ends_with("_$r") { return true } }
+    false
+}
+
+fn preference(key: str) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/defaults")
+    cmd.args = ["read", "-g", key.clone()]
+    try {
+        let got = std.sys.run_capture_batch([cmd], 1)?
+        if got.len() == 0 { "" } else { std.text.from_utf8_lossy(got[0].stdout).trim() }
+    } catch { std.sys.IoError { .. } => "" }
+}
+
+/// Makes the guide channel for one viewer, for as long as that stays.
+pub fn run(job: Job) needs { angiogram.Mac, relay.sound.Mac, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, angiogram.Error } {
+    let .Some(raw) = heparin.film.guest()? else { return }
+    let to = std.os.from_raw(raw)
+    defer std.sys.Net.close_quiet(move to)
+    let asked = std.bytes.Bytes.new()
+    while relay.head_end(asked).is_none() { if std.sys.Net.recv_upto(to, mut asked, 65536)? == 0 { return } }
+    std.sys.Net.send(to, "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")?
+
+    let board = heparin.board.Board.new(job.folder, twelve())
+    let music = heparin.music.Music.new(job.music, std.sys.Clock.wall().ns.to_u64() / 1000)
+    let encoder = angiogram.open_encoder(angiogram.Options { width: heparin.board.WIDE * 2, height: heparin.board.HIGH * 2, bitrate: BITRATE, rate: RATE, key_seconds: 1 })?
+    defer angiogram.Encoder.close(move encoder)
+    let .Some(maker) = relay.sound.open_plain(heparin.music.RATE) else { fail angiogram.Error { what: "there's no encoder for sound" } }
+    defer relay.sound.Maker.close(move maker)
+
+    let begun = std.sys.Clock.now()
+    let wall = std.sys.Clock.wall().ns / 1000000
+    let s = Stream { base: wall * 90, out: std.bytes.Bytes.new() }
+    let pixels = std.bytes.Bytes.with_capacity(encoder.picture_size())
+    let sound: Vec<f32> = []
+    let heard: Vec<relay.sound.Packet> = []
+    let n: u64 = 0
+    loop {
+        // When this picture has to be ready, counted from the start and with what it's ahead.
+        let due = n * 1000 * MS / RATE + LATE * MS
+        let now = std.sys.Clock.now() - begun + job.ahead_ms * MS + LATE * MS
+        if now < due { std.sys.Clock.sleep(std.time.millis(((due - now) / MS + 1).to_i64())) }
+        let jump = std.sys.Clock.wall().ns / 1000000 - wall - ((std.sys.Clock.now() - begun) / MS).to_i64()
+        if now > due + (job.ahead_ms + LATE) * MS || jump > 2000 || jump < -2000 { return }
+
+        pixels.clear()
+        board.picture(wall + (n * 1000 / RATE).to_i64(), mut pixels)
+        encoder.push(pixels, n.to_i64() * TICKS)?
+        while encoder.take()? is .Some(p) { s.picture(p) }
+        sound.clear()
+        music.more(SAMPLES, mut sound)
+        maker.feed_plain(sound, mut heard)
+        for p in heard { s.hear(p) }
+        heard.clear()
+        if s.out.len() > 0 { std.sys.Net.send(to, s.out)?; s.out.clear() }
+        n += 1
+    }
+}
+
+test "a stream of our own" {
+    let s = Stream { base: 8589934592 * 3, out: std.bytes.Bytes.new() }
+    s.picture(angiogram.Packet { data: std.bytes.Bytes.from_vec([0, 0, 0, 1, 103, 1, 2, 3]), at: 90000, decode_at: 90000, key: true })
+    s.hear(relay.sound.Packet { data: std.bytes.Bytes.from_vec([1, 2, 3]), at: 48000 })
+    let r = relay.ts.Repair.new()
+    let out = std.bytes.Bytes.new()
+    r.feed(s.out, mut out)
+    // The tables, a picture where one can start, and sound. The clock before the first picture isn't needed.
+    assert s.out.len() == 5 * relay.ts.PACKET && out.len() == 4 * relay.ts.PACKET && r.marks.len() == 1 && r.pat.len() == relay.ts.PACKET && r.pmt.len() == relay.ts.PACKET
+    assert r.newest_out == 90000
+}

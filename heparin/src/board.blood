@@ -1,0 +1,324 @@
+/// What the guide channel shows: the time, something that's on now, and below it all channels going by with what's on in the
+/// next hour and a half. It's drawn from the files that `heparin.refresh` keeps, and looks after them, so changes show soon.
+namespace heparin.board
+
+/// The size it's drawn in. It's shown at twice that.
+pub const WIDE: u64 = 640
+pub const HIGH: u64 = 360
+/// How much of it stays where it is, the bar with the times at the end of that, and a channel's height.
+const TOP: u64 = 150
+const BAR: u64 = 22
+const ROW: u64 = 44
+/// How wide the channel's name is, and half an hour.
+const NAME: u64 = 148
+const HALF: u64 = 164
+const HALF_HOUR: i64 = 1800
+/// How long something that's on now stays on top, in seconds, and how many channels it looks through at once for the next.
+const FEATURED: i64 = 10
+const LOOK: u64 = 25
+/// With more channels than this it goes twice as fast.
+const SHORT: u64 = 40
+
+/// The guide channel's id, what the guide calls it, and its name.
+pub const ID: str = "heparin-guide"
+pub const GUIDE: str = "heparin.guide"
+
+/// Adds the guide channel to those of the provider. It comes last, so that it never takes a number from one of them. It has no
+/// address, as this program makes it.
+pub fn join(mut l: heparin.lineup.Lineup) {
+    if l.channels.len() > 0 { l.channels.push(heparin.lineup.Channel { id: ID, number: "0", name: "Guide", group: "Heparin", guide: GUIDE, url: "" }) }
+}
+
+/// What a guide says about the guide channel itself, for the next days: the same all day, in parts that players can show.
+pub fn itself(now: i64, days: i64) -> Vec<Show> {
+    let out: Vec<Show> = []
+    let from = now - now % 10800
+    while from < now + days * 86400 { out.push(Show { from, to: from + 10800, title: "What's On", about: "All channels and what they show, one after the other." }); from += 10800 }
+    out
+}
+
+pub struct Row { number: str, name: str, guide: str }
+
+@derive(Eq)
+pub struct Show { from: i64, to: i64, title: str, about: str }
+
+pub struct Board {
+    letters: heparin.letters.Letters,
+    folder: str,
+    /// Whether the clock goes to 12 here.
+    twelve: bool,
+    rows: Vec<Row> = [],
+    /// Where in `shows.dat` each channel of the guide is, and when the files were last written.
+    places: Map<str, (u64, u64)>,
+    written: Vec<i64> = [],
+    looked_at: i64 = 0,
+    /// The first half hour that's shown.
+    window: i64 = 0,
+    /// The rows that are in sight, by their number.
+    tiles: Map<u64, heparin.canvas.Shown>,
+    top: heparin.canvas.Shown,
+    top_at: i64 = 0,
+    /// How far it has gone, and how many pictures there were.
+    at: u64 = 0,
+    count: u64 = 0,
+    featured: u64 = 0,
+    featured_at: i64 = 0,
+    card: Option<(u64, Show)> = .None,
+}
+
+pub fn Board.new(folder: str, twelve: bool) -> Board {
+    let none = heparin.canvas.Shown { light: std.bytes.Bytes.new(), color: std.bytes.Bytes.new() }
+    Board { letters: heparin.letters.Letters.new(), folder: folder.clone(), twelve, places: Map.new<str, (u64, u64)>(), tiles: Map.new<u64, heparin.canvas.Shown>(), top: move none }
+}
+
+fn written(path: str) -> i64 needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.modified.ns } catch { std.sys.IoError { .. } => 0 } }
+
+/// Reads the channels again if anything about them has changed.
+fn Board.look(mut b: Board) needs { std.sys.Fs } {
+    let now: Vec<i64> = []
+    for name in ["channels.json", "edits.json", "shows.json"] { now.push(written("${b.folder}/$name")) }
+    if now == b.written { return }
+    b.written = now
+    b.places = Map.new<str, (u64, u64)>()
+    try {
+        let all = std.json.decode<Map<str, Vec<u64>>>(std.sys.Fs.read_text("${b.folder}/shows.json")?)?
+        for id in all.keys_view().to_vec() { if all.get_view(id) is .Some(p) { if p.len() == 2 { b.places.insert(id.clone(), (p[0], p[1])) } } }
+    } catch { _ => () }
+    let known: Vec<Row> = []
+    let all: Vec<Row> = []
+    let lineup = heparin.refresh.load(b.folder)
+    join(mut lineup)
+    for r in heparin.edits.view(lineup, heparin.refresh.changes(b.folder)) {
+        if r.hidden || r.now.id == ID { continue }
+        let row = Row { number: r.now.number.clone(), name: b.letters.tidy(r.now.name), guide: r.now.guide.clone() }
+        if b.places.contains(row.guide) { known.push(move row) } else { all.push(move row) }
+    }
+    // Channels that the guide knows nothing about would only be in the way, unless there are no others.
+    b.rows = if known.len() > 0 { move known } else { move all }
+    b.tiles = Map.new<u64, heparin.canvas.Shown>()
+    b.card = .None
+    b.featured_at = 0
+}
+
+/// What a channel of the guide shows from `from` until `to`.
+fn Board.shows(b: Board, guide: str, from: i64, to: i64) -> Vec<Show> needs { std.sys.Fs } {
+    let .Some((at, size)) = b.places.lookup(guide) else { return [] }
+    let out: Vec<Show> = []
+    try {
+        let file = std.sys.Fs.open("${b.folder}/shows.dat", .Read)?
+        defer std.sys.Fs.close_quiet(move file)
+        let some = std.bytes.Bytes.new()
+        std.sys.Fs.read_at(file, at, size, mut some)?
+        let list = std.json.Cursor.new(some)
+        while list.next_elem()? is .Some(one) {
+            // There are days of it, so only what's wanted is read in full.
+            let (begins, ends) = (one.index(0)?.as_i64()?, one.index(1)?.as_i64()?)
+            if ends > from && begins < to { out.push(Show { from: begins, to: ends, title: b.letters.tidy(one.index(2)?.as_str()?), about: b.letters.tidy(one.index(4)?.as_str()?) }) }
+        }
+    } catch { _ => () }
+    out.sort_by { x, y => x.from.cmp(y.from) }
+    out
+}
+
+fn moment(seconds: i64) -> std.time.DateTime needs { std.sys.Clock } {
+    let t = std.time.Timestamp { ns: seconds * 1000000000 }
+    std.time.local(t) ?? std.time.utc(t)
+}
+
+/// `8:05 PM`, or `20:05`.
+fn Board.time(b: Board, seconds: i64, half: bool = true) -> str needs { std.sys.Clock } {
+    let t = moment(seconds)
+    if !b.twelve { return std.time.format_civil(t, "%H:%M") }
+    let hour = std.num.parse_u64(std.time.format_civil(t, "%H")) ?? 0
+    "${(hour + 11) % 12 + 1}${std.time.format_civil(t, ":%M")}${if !half { "" } else if hour < 12 { " AM" } else { " PM" }}"
+}
+
+/// The start of the half hour that `t` is in, by the clock on the wall.
+fn half_hour(t: i64) -> i64 needs { std.sys.Clock } {
+    let here = (std.sys.Clock.zone_offset(std.time.Timestamp { ns: t * 1000000000 }) ?? 0) / 1000000000
+    t - (t + here) % HALF_HOUR
+}
+
+/// Text in a box, on one line in the middle of it or on two.
+fn Board.words(b: Board, mut c: heparin.canvas.Canvas, x: u64, room: u64, text: str, color: u8) {
+    let lines = b.letters.wrap(text, room, 2)
+    for i in 0..lines.len() { c.write(b.letters, x, if lines.len() == 1 { 14 } else { 5 + i * heparin.letters.LINE }, lines[i], color) }
+}
+
+/// Where a moment is between the left and the right.
+fn Board.place(b: Board, t: i64) -> u64 {
+    NAME + ((std.num.clamp(t, b.window, b.window + HALF_HOUR * 3) - b.window) * HALF.to_i64() / HALF_HOUR).to_u64()
+}
+
+/// One channel: its number and name, and what it shows.
+fn Board.row(b: Board, n: u64, now: i64) -> heparin.canvas.Canvas needs { std.sys.Fs } {
+    let c = heparin.canvas.new(WIDE, ROW, heparin.canvas.NIGHT)
+    if n == b.rows.len() {
+        // Between the last channel and the first.
+        c.raised(0, 0, WIDE, ROW, heparin.canvas.RED)
+        let text = if b.rows.len() == 0 { "There are no channels yet" } else { "${b.rows.len()} channels on Heparin" }
+        c.write(b.letters, (WIDE - b.letters.width(text)) / 2, 14, text, heparin.canvas.YELLOW)
+        return c
+    }
+    let r = Row { number: b.rows[n].number.clone(), name: b.rows[n].name.clone(), guide: b.rows[n].guide.clone() }
+    c.raised(0, 0, NAME, ROW, heparin.canvas.NAME)
+    c.write(b.letters, 8, 5, r.number, heparin.canvas.YELLOW)
+    c.write(b.letters, 8, 23, b.letters.fit(r.name, NAME - 14), heparin.canvas.WHITE)
+    let end = b.window + HALF_HOUR * 3
+    let done = b.window
+    let list = b.shows(r.guide, b.window, end)
+    // What follows the last one, if the guide doesn't say.
+    list.push(Show { from: end, to: end, title: "", about: "" })
+    for s in list {
+        let from = std.num.max(s.from, done)
+        // Where the guide has nothing, or two at once.
+        if from > done && b.place(from) > b.place(done) + 1 {
+            c.raised(b.place(done), 0, b.place(from) - b.place(done), ROW, heparin.canvas.LATER)
+            if b.place(from) - b.place(done) > 60 { b.words(mut c, b.place(done) + 8, b.place(from) - b.place(done) - 14, "No listing", heparin.canvas.PALE) }
+        }
+        if s.to <= from { continue }
+        done = s.to
+        let (x, stop) = (b.place(from), b.place(s.to))
+        if stop <= x { continue }
+        let wide = stop - x
+        c.raised(x, 0, wide, ROW, if s.from <= now && s.to > now { heparin.canvas.NOW } else { heparin.canvas.LATER })
+        let (early, late) = (s.from < b.window, s.to > end)
+        let left: u64 = if early { 18 } else { 8 }
+        let right: u64 = if late { 16 } else { 6 }
+        if wide < 40 { continue }
+        if early { c.arrow(x + 6, 15, true, heparin.canvas.YELLOW) }
+        if late { c.arrow(stop - 13, 15, false, heparin.canvas.YELLOW) }
+        if wide > left + right + 20 { b.words(mut c, x + left, wide - left - right, s.title, heparin.canvas.WHITE) }
+        if s.to >= end { break }
+    }
+    c
+}
+
+/// Looks for the next channel that shows something now which the guide says more about.
+fn Board.feature(mut b: Board, now: i64) needs { std.sys.Fs } {
+    if b.card is .Some((_, s)) { if s.to <= now { b.featured_at = 0 } }
+    if now < b.featured_at + FEATURED || b.rows.len() == 0 { return }
+    let next: Option<(u64, Show)> = .None
+    for i in 0..std.num.min(LOOK, b.rows.len()) {
+        let n = (b.featured + i) % b.rows.len()
+        for s in b.shows(b.rows[n].guide, now, now + 1) {
+            if s.title != "" && (next.is_none() || s.about != "") && s.from <= now { next = .Some((n, s.clone())) }
+        }
+        if next is .Some((_, s)) { if s.about != "" { break } }
+    }
+    if next is .Some((n, _)) { b.featured = n + 1 } else { b.featured += LOOK }
+    b.card = move next
+    b.featured_at = now
+}
+
+/// What stays on top: the time, something that's on now, and the times above the channels.
+fn Board.head(b: Board, now: i64) -> heparin.canvas.Canvas needs { std.sys.Clock } {
+    let c = heparin.canvas.new(WIDE, TOP, heparin.canvas.NIGHT)
+    let l = b.letters
+    let high = TOP - BAR
+    let left: u64 = 232
+    c.raised(0, 0, left, high, heparin.canvas.RED)
+    c.write(l, 14, 16, "HEPARIN", heparin.canvas.WHITE, 2)
+    let t = moment(now)
+    c.write(l, 14, 56, std.time.format_civil(t, "%A"), heparin.canvas.YELLOW)
+    let date = std.time.format_civil(t, if b.twelve { "%b %e" } else { "%e %b" }).trim().replace("  ", " ")
+    c.write(l, left - 14 - l.width(date), 56, date, heparin.canvas.YELLOW)
+    let clock = "${b.time(now, false)}${std.time.format_civil(t, ":%S")}"
+    c.write(l, 14, 86, clock, heparin.canvas.WHITE, 2)
+    if b.twelve { c.write(l, 14 + (l.width(clock) + 6) * 2, 100, if b.time(now).ends_with("AM") { "AM" } else { "PM" }, heparin.canvas.WHITE) }
+
+    c.raised(left, 0, WIDE - left, high, heparin.canvas.NOW)
+    let (x, room) = (left + 14, WIDE - left - 28)
+    if b.card is .Some((n, s)) {
+        c.write(l, x, 10, l.fit("On now: ${b.rows[n].number} ${b.rows[n].name}", room), heparin.canvas.YELLOW)
+        let big = l.width(s.title) * 2 <= room
+        if big { c.write(l, x, 30, s.title, heparin.canvas.WHITE, 2) } else {
+            let lines = l.wrap(s.title, room, 2)
+            for i in 0..lines.len() { c.write(l, x, (if lines.len() == 1 { 41 } else { 32 }) + i * heparin.letters.LINE, lines[i], heparin.canvas.WHITE) }
+        }
+        let when = "${b.time(s.from)} - ${b.time(s.to)}"
+        c.write(l, x, 70, when, heparin.canvas.PALE)
+        // How far along it is.
+        let from = x + l.width(when) + 16
+        let long = left + 14 + room - from
+        c.box(from, 73, long, 8, heparin.canvas.NOW_DARK)
+        c.box(from, 73, (long.to_i64() * std.num.clamp(now - s.from, 0, s.to - s.from) / std.num.max(s.to - s.from, 1)).to_u64(), 8, heparin.canvas.YELLOW)
+        let lines = l.wrap(s.about, room, 2)
+        for i in 0..lines.len() { c.write(l, x, 89 + i * heparin.letters.LINE, lines[i], heparin.canvas.WHITE) }
+    } else {
+        // Without a guide there's nothing to show but the channels, so it says what to do about that.
+        let none = b.places.len() == 0 || (b.places.len() == 1 && b.places.contains(GUIDE))
+        c.write(l, x, 30, if none { "No TV guide yet" } else { "What's on" }, heparin.canvas.WHITE, 2)
+        let lines = l.wrap(if none { "Put the address of one on Heparin's Settings page, and what's on shows up here." } else { "on all your channels" }, room, 3)
+        for i in 0..lines.len() { c.write(l, x, 70 + i * heparin.letters.LINE, lines[i], heparin.canvas.PALE) }
+    }
+
+    c.raised(0, high, NAME, BAR, heparin.canvas.RED)
+    c.write(l, 8, high + 4, "Channel", heparin.canvas.YELLOW)
+    for i in 0..3u64 {
+        c.raised(NAME + i * HALF, high, HALF, BAR, heparin.canvas.RED)
+        c.write(l, NAME + i * HALF + 8, high + 4, b.time(b.window + i.to_i64() * HALF_HOUR), heparin.canvas.YELLOW)
+    }
+    c
+}
+
+/// Adds the next picture to `out`, for the moment `ms`, in milliseconds since 1970.
+pub fn Board.picture(mut b: Board, ms: i64, mut out: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Clock } {
+    let now = ms / 1000
+    if b.top_at != now {
+        if now >= b.looked_at + 5 || now < b.looked_at { b.looked_at = now; b.look() }
+        let window = half_hour(now)
+        // What's on now is brighter, and that changes too.
+        if window != b.window || now / 60 != b.top_at / 60 { b.window = window; b.tiles = Map.new<u64, heparin.canvas.Shown>() }
+        b.feature(now)
+        b.top = b.head(now).shown()
+        b.top_at = now
+    }
+    let rows = b.rows.len() + 1
+    let whole = rows * ROW
+    b.at %= whole
+    let first = b.at / ROW
+    let sight = (HIGH - TOP) / ROW + 2
+    for i in 0..sight {
+        let n = (first + i) % rows
+        if !b.tiles.contains(n) { b.tiles.insert(n, b.row(n, now).shown()) }
+    }
+    // Those that went by at the top.
+    if rows > sight { b.tiles.remove((first + rows - 1) % rows) }
+
+    let line = WIDE * 2
+    for part in 0..2u64 {
+        // First the brightness of everything, which has two lines for each one that's drawn, and then the colour.
+        let lines = line * (2 - part)
+        out.push_bytes(if part == 0 { b.top.light.view_of() } else { b.top.color.view_of() })
+        let y: u64 = 0
+        while y < HIGH - TOP {
+            let from = (b.at + y) % ROW
+            let n = (b.at + y) / ROW % rows
+            let high = std.num.min(ROW - from, HIGH - TOP - y)
+            if b.tiles.get_view(n) is .Some(t) { out.push_bytes((if part == 0 { t.light.view_of() } else { t.color.view_of() })[from * lines..(from + high) * lines]) }
+            y += high
+        }
+    }
+    b.count += 1
+    if rows > SHORT || b.count % 2 == 0 { b.at += 1 }
+}
+
+test "times on the board" {
+    provide { std.sys.Clock.Live, std.sys.SystemFs } {
+        let b = Board.new("/nowhere", true)
+        // Noon and midnight, by whatever clock is on the wall here.
+        let noon = half_hour(1798400000)
+        while std.time.format_civil(moment(noon), "%H:%M") != "12:00" { noon += HALF_HOUR }
+        assert b.time(noon) == "12:00 PM" && b.time(noon + 43500) == "12:05 AM" && b.time(noon + 3660, false) == "1:01"
+        assert half_hour(noon + 1799) == noon && half_hour(noon + 1800) == noon + 1800
+        b.window = noon
+        assert b.place(noon - 5) == NAME && b.place(noon + 900) == NAME + HALF / 2 && b.place(noon + 99999) == WIDE
+        b.twelve = false
+        assert b.time(noon + 3660) == "13:01"
+        // Without any channels there's still a picture, and it's whole.
+        let out = std.bytes.Bytes.new()
+        for i in 0..100i64 { out.clear(); b.picture(noon * 1000 + i * 33, mut out) }
+        assert out.len() == WIDE * HIGH * 6
+    }
+}

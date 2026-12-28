@@ -1,0 +1,126 @@
+/// A small picture that's drawn with a few colours and shown at twice its size, so that its dots are as large as on old
+/// computers.
+namespace heparin.canvas
+
+/// What a colour is for, in this order in `COLORS`.
+pub const NIGHT: u8 = 0
+pub const WHITE: u8 = 1
+pub const YELLOW: u8 = 2
+pub const SHADOW: u8 = 3
+pub const NOW: u8 = 4
+pub const NOW_LIGHT: u8 = 5
+pub const NOW_DARK: u8 = 6
+pub const LATER: u8 = 7
+pub const LATER_LIGHT: u8 = 8
+pub const LATER_DARK: u8 = 9
+pub const NAME: u8 = 10
+pub const NAME_LIGHT: u8 = 11
+pub const NAME_DARK: u8 = 12
+pub const RED: u8 = 13
+pub const RED_LIGHT: u8 = 14
+pub const RED_DARK: u8 = 15
+pub const PALE: u8 = 16
+
+/// Red, green and blue.
+const COLORS: [(u8, u8, u8); 17] = [
+    (10, 14, 58), (240, 240, 236), (255, 214, 74), (4, 6, 30),
+    (42, 66, 168), (92, 122, 222), (22, 36, 104), (28, 44, 118), (62, 84, 172), (14, 24, 72),
+    (58, 62, 96), (112, 118, 160), (30, 32, 56), (138, 20, 38), (206, 66, 78), (78, 8, 20), (170, 182, 226),
+]
+
+pub struct Canvas { w: u64, h: u64, dots: Vec<u8> }
+
+pub fn new(w: u64, h: u64, color: u8) -> Canvas { Canvas { w, h, dots: Vec.filled(w * h, color) } }
+
+/// Fills a box, as far as it's on the canvas.
+pub fn Canvas.box(mut c: Canvas, x: u64, y: u64, w: u64, h: u64, color: u8) {
+    let from = std.num.min(x, c.w)
+    let to = std.num.min(x + w, c.w)
+    for row in std.num.min(y, c.h)..std.num.min(y + h, c.h) {
+        let at = row * c.w
+        std.slice.fill(mut c.dots[at + from..at + to], color)
+    }
+}
+
+/// A box that looks raised: light above and on the left, dark below and on the right. `color` is followed by both in `COLORS`.
+pub fn Canvas.raised(mut c: Canvas, x: u64, y: u64, w: u64, h: u64, color: u8) {
+    if w < 4 || h < 4 { c.box(x, y, w, h, color); return }
+    c.box(x, y, w, h, color + 2)
+    c.box(x, y, w - 2, h - 2, color + 1)
+    c.box(x + 2, y + 2, w - 4, h - 4, color)
+}
+
+/// Writes `text` with a shadow, each dot `size` wide and high. `y` is where capitals begin.
+pub fn Canvas.write(mut c: Canvas, l: heparin.letters.Letters, x: u64, y: u64, text: str, color: u8, size: u64 = 1) {
+    for (shift, ink) in [(size, SHADOW), (0u64, color)] {
+        let at = x + shift
+        for letter in text.chars() {
+            let one = l.of(letter)
+            for r in 0..one.rows.len() {
+                if one.rows[r] == 0 { continue }
+                let top = (y + shift + r * size).to_i64() - (heparin.letters.ABOVE * size).to_i64()
+                if top < 0 { continue }
+                for d in 0..one.wide {
+                    if (one.rows[r] >> (one.wide - 1 - d).to_u32()) & 1 == 1 { c.box(at + d * size, top.to_u64(), size, size, ink) }
+                }
+            }
+            at += (one.wide + 2) * size
+        }
+    }
+}
+
+/// An arrow that points left or right: 7 wide and 13 high.
+pub fn Canvas.arrow(mut c: Canvas, x: u64, y: u64, left: bool, color: u8) {
+    for i in 0..7u64 {
+        let high = if left { i } else { 6 - i }
+        c.box(x + i, y + 6 - high, 1, high * 2 + 1, color)
+    }
+}
+
+/// The dots at twice their size, as the encoder takes them (`Nv12`): the brightness of all, and the colour.
+pub struct Shown { light: std.bytes.Bytes, color: std.bytes.Bytes }
+
+/// The colours as HD video has them.
+fn video() -> Vec<(u8, u8, u8)> {
+    let out: Vec<(u8, u8, u8)> = []
+    for (r, g, b) in COLORS {
+        let r = r.to_f64() / 255.0
+        let g = g.to_f64() / 255.0
+        let b = b.to_f64() / 255.0
+        let y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        out.push(((16.5 + 219.0 * y).to_u8(), (128.5 + 224.0 * (b - y) / 1.8556).to_u8(), (128.5 + 224.0 * (r - y) / 1.5748).to_u8()))
+    }
+    out
+}
+
+pub fn Canvas.shown(c: Canvas) -> Shown {
+    let colors = video()
+    let wide = c.w * 2
+    let light = std.bytes.Bytes.zeroed(wide * c.h * 2)
+    let color = std.bytes.Bytes.zeroed(wide * c.h)
+    for y in 0..c.h {
+        let dots = c.dots.view_of()[y * c.w..(y + 1) * c.w]
+        {
+            let a = light.slice_mut(y * 2 * wide, (y * 2 + 1) * wide)
+            for x in 0..c.w { let v = colors[dots[x].to_u64()].0; a[x * 2] = v; a[x * 2 + 1] = v }
+        }
+        {
+            let b = light.slice_mut((y * 2 + 1) * wide, (y * 2 + 2) * wide)
+            for x in 0..c.w { let v = colors[dots[x].to_u64()].0; b[x * 2] = v; b[x * 2 + 1] = v }
+        }
+        let d = color.slice_mut(y * wide, (y + 1) * wide)
+        for x in 0..c.w { let (_, u, v) = colors[dots[x].to_u64()]; d[x * 2] = u; d[x * 2 + 1] = v }
+    }
+    Shown { light: move light, color: move color }
+}
+
+test "a picture at twice its size" {
+    let c = new(4, 2, NIGHT)
+    c.box(1, 0, 9, 1, WHITE)
+    let s = c.shown()
+    assert s.light.len() == 32 && s.color.len() == 16
+    let (dark, _, _) = video()[0]
+    let (white, u, v) = video()[1]
+    assert s.light.byte(1) == dark && s.light.byte(2) == white && s.light.byte(8 + 7) == white && s.light.byte(16 + 7) == dark
+    assert s.color.byte(2) == u && s.color.byte(3) == v && white > 215 && white < 236 && dark < 40
+}

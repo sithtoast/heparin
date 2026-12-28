@@ -253,9 +253,10 @@ pub fn Book.items(b: Book, coming: [Airing], known: Known, ways: Ways, now: i64)
 fn clashes(mut items: Vec<Item>, streams: u64) {
     if streams == 0 { return }
     for n in 0..items.len() {
-        if items[n].why != "" { continue }
+        // The guide channel is made here, and takes none.
+        if items[n].why != "" || items[n].channel == heparin.board.ID { continue }
         let others = Set.new<str>()
-        for m in 0..n { if items[m].why == "" && !items[m].clash && items[m].ends > items[n].begins && items[m].channel != items[n].channel { others.insert(items[m].channel.clone()) } }
+        for m in 0..n { if items[m].why == "" && !items[m].clash && items[m].ends > items[n].begins && items[m].channel != items[n].channel && items[m].channel != heparin.board.ID { others.insert(items[m].channel.clone()) } }
         if others.len() >= streams { items[n].clash = true }
     }
 }

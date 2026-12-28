@@ -284,10 +284,14 @@ pub fn run(s: heparin.Settings, folder: str, fresh: bool) -> Report needs { std.
         }
         let l = heparin.lineup.build(list.entries, s.groups, finder, load(folder))
         if l.channels.len() == 0 { r.notes.push("no channel is in one of the `groups` in the settings"); return r }
+        if s.guide_channel { stations.push_str("${if stations.len() == 1 { "" } else { ",\n" }}[${std.json.encode(heparin.board.GUIDE)},\"Guide\"]") }
         stations.push_str("]\n")
         save("$folder/stations.json", stations)?
         let wanted = Set.new<str>()
-        for row in heparin.edits.view(l, changes(folder)) {
+        // It isn't one of the provider's, so it isn't kept with those.
+        let shown = l.clone()
+        if s.guide_channel { heparin.board.join(mut shown) }
+        for row in heparin.edits.view(shown, changes(folder)) {
             if row.hidden { r.hidden += 1; continue }
             r.channels += 1
             if row.now.guide != "" { wanted.insert(row.now.guide.clone()); r.with_guide += 1 }
@@ -360,6 +364,23 @@ pub fn run(s: heparin.Settings, folder: str, fresh: bool) -> Report needs { std.
                     some.clear()
                 }
                 for id in here.items_view() { done.insert(id.clone()) }
+            }
+            if wanted.contains(heparin.board.GUIDE) {
+                let id = heparin.board.GUIDE
+                let some = std.bytes.Bytes.new()
+                some.push_str("<channel id=\"$id\"><display-name>Guide</display-name></channel>\n")
+                let day = std.bytes.Bytes.new()
+                let list: Vec<Show> = []
+                let stamp = "%Y%m%d%H%M%S +0000"
+                for p in heparin.board.itself(now, 3) {
+                    let (from, to) = (std.time.utc(std.time.Timestamp { ns: p.from * 1000000000 }), std.time.utc(std.time.Timestamp { ns: p.to * 1000000000 }))
+                    some.push_str("<programme start=\"${std.time.format_civil(from, stamp)}\" stop=\"${std.time.format_civil(to, stamp)}\" channel=\"$id\"><title>${p.title}</title><desc>${p.about}</desc></programme>\n")
+                    day.push_str("${if day.len() == 0 { "" } else { ",\n" }}[${p.from},${p.to},${std.json.encode(p.title)},\"\",${std.json.encode(p.about)},\"\",true]")
+                    if p.from < now + SOON { list.push(Show { from: p.from, to: p.to, title: p.title.clone() }) }
+                }
+                days.insert(id.clone(), move day)
+                shows.insert(id.clone(), move list)
+                std.sys.Fs.write_all(out, some)?
             }
             std.sys.Fs.write_all(out, std.bytes.of_str("</tv>\n"))?
             false

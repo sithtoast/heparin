@@ -1,0 +1,304 @@
+/// The guide channel's letters. They're drawn here dot by dot, so there's no font to ship or to look for. Each dot becomes
+/// four, and steps in slanted lines are filled in, as teletext did on old TVs.
+namespace heparin.letters
+
+/// A letter, and its rows from the top. Capitals have 7 rows, and tails go into two more.
+const SHAPES: str = r##"! # # # # # . #
+" #.# #.# #.#
+# .#.#. .#.#. ##### .#.#. ##### .#.#. .#.#.
+$ ..#.. .#### #.#.. .###. ..#.# ####. ..#..
+% ##..# ##..# ...#. ..#.. .#... #..## #..##
+& .##.. #..#. #.#.. .#... #.#.# #..#. .##.#
+' # # #
+( ..# .#. #.. #.. #.. .#. ..#
+) #.. .#. ..# ..# ..# .#. #..
+* ..... ..#.. #.#.# .###. #.#.# ..#.. .....
++ ..... ..#.. ..#.. ##### ..#.. ..#.. .....
+, .. .. .. .. .. .# .# #.
+- .... .... .... #### .... .... ....
+. . . . . . . #
+/ ....# ....# ...#. ..#.. .#... #.... #....
+0 .###. #...# #..## #.#.# ##..# #...# .###.
+1 .#. ##. .#. .#. .#. .#. ###
+2 .###. #...# ....# ..##. .#... #.... #####
+3 .###. #...# ....# ..##. ....# #...# .###.
+4 ...#. ..##. .#.#. #..#. ##### ...#. ...#.
+5 ##### #.... ####. ....# ....# #...# .###.
+6 ..##. .#... #.... ####. #...# #...# .###.
+7 ##### ....# ...#. ..#.. .#... .#... .#...
+8 .###. #...# #...# .###. #...# #...# .###.
+9 .###. #...# #...# .#### ....# ...#. .##..
+: . . # . . # .
+; .. .. .# .. .. .# .# #.
+< ...# ..#. .#.. #... .#.. ..#. ...#
+= .... .... #### .... #### .... ....
+> #... .#.. ..#. ...# ..#. .#.. #...
+? .###. #...# ....# ...#. ..#.. ..... ..#..
+@ .###. #...# #.### #.#.# #.##. #.... .####
+A .###. #...# #...# ##### #...# #...# #...#
+B ####. #...# #...# ####. #...# #...# ####.
+C .###. #...# #.... #.... #.... #...# .###.
+D ####. #...# #...# #...# #...# #...# ####.
+E ##### #.... #.... ####. #.... #.... #####
+F ##### #.... #.... ####. #.... #.... #....
+G .###. #...# #.... #.### #...# #...# .####
+H #...# #...# #...# ##### #...# #...# #...#
+I ### .#. .#. .#. .#. .#. ###
+J ..### ...#. ...#. ...#. ...#. #..#. .##..
+K #...# #..#. #.#.. ##... #.#.. #..#. #...#
+L #.... #.... #.... #.... #.... #.... #####
+M #...# ##.## #.#.# #.#.# #...# #...# #...#
+N #...# #...# ##..# #.#.# #..## #...# #...#
+O .###. #...# #...# #...# #...# #...# .###.
+P ####. #...# #...# ####. #.... #.... #....
+Q .###. #...# #...# #...# #.#.# #..#. .##.#
+R ####. #...# #...# ####. #.#.. #..#. #...#
+S .#### #.... #.... .###. ....# ....# ####.
+T ##### ..#.. ..#.. ..#.. ..#.. ..#.. ..#..
+U #...# #...# #...# #...# #...# #...# .###.
+V #...# #...# #...# #...# #...# .#.#. ..#..
+W #...# #...# #...# #.#.# #.#.# #.#.# .#.#.
+X #...# #...# .#.#. ..#.. .#.#. #...# #...#
+Y #...# #...# .#.#. ..#.. ..#.. ..#.. ..#..
+Z ##### ....# ...#. ..#.. .#... #.... #####
+[ ### #.. #.. #.. #.. #.. ###
+\ #.... #.... .#... ..#.. ...#. ....# ....#
+] ### ..# ..# ..# ..# ..# ###
+^ ..#.. .#.#. #...# ..... ..... ..... .....
+_ ..... ..... ..... ..... ..... ..... ..... #####
+` #. .# .. .. .. .. ..
+a ..... ..... .###. ....# .#### #...# .####
+b #.... #.... #.##. ##..# #...# #...# ####.
+c .... .... .### #... #... #... .###
+d ....# ....# .##.# #..## #...# #...# .####
+e ..... ..... .###. #...# ##### #.... .###.
+f ..## .#.. ###. .#.. .#.. .#.. .#..
+g ..... ..... .#### #...# #...# .#### ....# ....# .###.
+h #.... #.... #.##. ##..# #...# #...# #...#
+i . # . # # # #
+j ..# ... ..# ..# ..# ..# ..# #.# .#.
+k #... #... #..# #.#. ##.. #.#. #..#
+l #. #. #. #. #. #. .#
+m ..... ..... ##.#. #.#.# #.#.# #.#.# #.#.#
+n ..... ..... #.##. ##..# #...# #...# #...#
+o ..... ..... .###. #...# #...# #...# .###.
+p ..... ..... ####. #...# #...# ####. #.... #.... #....
+q ..... ..... .#### #...# #...# .#### ....# ....# ....#
+r .... .... #.## ##.. #... #... #...
+s .... .... .### #... .##. ...# ###.
+t .#.. .#.. ###. .#.. .#.. .#.. ..##
+u ..... ..... #...# #...# #...# #..## .##.#
+v ..... ..... #...# #...# #...# .#.#. ..#..
+w ..... ..... #...# #...# #.#.# #.#.# .#.#.
+x ..... ..... #...# .#.#. ..#.. .#.#. #...#
+y ..... ..... #...# #...# #...# .#### ....# ....# .###.
+z ..... ..... ##### ...#. ..#.. .#... #####
+{ ..# .#. .#. #.. .#. .#. ..#
+| # # # # # # #
+} #.. .#. .#. ..# .#. .#. #..
+~ ..... ..... .#..# #.#.# #..#. ..... .....
+¡ # . # # # # #
+¿ ..#.. ..... ..#.. .#... #.... #...# .###.
+£ ..##. .#..# .#... ###.. .#... .#... #####
+° .#. #.# .#. ... ... ... ...
+· . . . # . . .
+ß .##.. #..#. #..#. #.#.. #..#. #...# #.##.
+ı . . # # # # #
+ø ..... ..... .###. #..## #.#.# ##..# .###.
+Ø .###. #..## #.#.# #.#.# #.#.# ##..# .###.
+ł #. #. ## #. ## #. .#
+Ł .#... .#... .##.. ##... .#... .#... .####
+đ ...#. ..### .##.# #..## #...# #...# .####
+Đ .###. .#..# .#..# ###.# .#..# .#..# .###."##
+
+/// Letters with something above or below them: the letter, what it's made of, and which mark.
+const MARKED: str = "ÀA` ÁA' ÂA^ ÃA~ ÄA: ÅA° ÇC, ÈE` ÉE' ÊE^ ËE: ÌI` ÍI' ÎI^ ÏI: ÑN~ ÒO` ÓO' ÔO^ ÕO~ ÖO: ÙU` ÚU' ÛU^ ÜU: ÝY' àa` áa' âa^ ãa~ äa: åa° çc, èe` ée' êe^ ëe: ìı` íı' îı^ ïı: ñn~ òo` óo' ôo^ õo~ öo: ùu` úu' ûu^ üu: ýy' ÿy: ĀA- āa- ĂAv ăav ĄA, ąa, ĆC' ćc' ČCv čcv ĎDv ďdv ĒE- ēe- ĖE. ėe. ĘE, ęe, ĚEv ěev ĞGv ğgv ĢG, ĪI- īı- ĮI, įi, İI. ĶK, ķk, ĻL, ļl, ŃN' ńn' ŅN, ņn, ŇNv ňnv ŌO- ōo- ŐO\" őo\" ŘRv řrv ŚS' śs' ŞS, şs, ŠSv šsv ŢT, ţt, ŤTv ťtv ŪU- ūu- ŮU° ůu° ŰU\" űu\" ŲU, ųu, ŹZ' źz' ŻZ. żz. ŽZv žzv ȘS, șs, ȚT, țt,"
+
+/// The marks: two rows above the letter, or below it.
+const MARKS: str = "` .#... ..#..\n' ...#. ..#..\n^ ..#.. .#.#.\nv .#.#. ..#..\n~ .##.# #.##.\n: ..... .#.#.\n° .###. .###.\n- ..... .###.\n. ..... ..#..\n\" ..#.# .#.#.\n, ..#.. .##.."
+
+/// What's written in another way than it comes.
+const INSTEAD: [(u32, str); 26] = [
+    (8216, "'"), (8217, "'"), (8218, ","), (8220, "\""), (8221, "\""), (8222, "\""), (8211, "-"), (8212, "-"), (8208, "-"), (8209, "-"), (8722, "-"), (8230, "..."), (160, " "),
+    (198, "AE"), (230, "ae"), (338, "OE"), (339, "oe"), (208, "D"), (240, "d"), (222, "Th"), (254, "th"), (215, "x"), (8226, "·"), (171, "\""), (187, "\""), (173, ""),
+]
+
+/// Rows above a capital, for marks.
+pub const ABOVE: u64 = 6
+/// How high a letter is with all that can be above and below it, and from one line to the next.
+pub const HIGH: u64 = 24
+pub const LINE: u64 = 18
+
+/// A letter, two dots for each one it was drawn with: `rows` from the top, the leftmost dot in the highest of `wide` bits.
+pub struct Letter { wide: u64, rows: Vec<u32> }
+
+pub struct Letters { all: Map<u32, Letter>, other: Letter }
+
+/// Doubles the dots of a letter, and fills in the steps of slanted lines.
+fn round(dots: Vec<Vec<bool>>, wide: u64) -> Letter {
+    let on = Vec.with_capacity<bool>((wide + 2) * 14)
+    for y in 0..14u64 { for x in 0..wide + 2 { on.push(y > 0 && y <= dots.len() && x > 0 && x <= wide && x <= dots[y - 1].len() && dots[y - 1][x - 1]) } }
+    let line = wide + 2
+    let rows: Vec<u32> = []
+    for y in 0..HIGH {
+        let bits: u32 = 0
+        for x in 0..wide * 2 {
+            let at = (y / 2 + 1) * line + x / 2 + 1
+            let side = if x % 2 == 0 { at - 1 } else { at + 1 }
+            let end = if y % 2 == 0 { at - line } else { at + line }
+            let corner = if y % 2 == 0 { side - line } else { side + line }
+            bits = bits << 1 | (if on[at] || (on[side] && on[end] && !on[corner]) { 1 } else { 0 })
+        }
+        rows.push(bits)
+    }
+    Letter { wide: wide * 2, rows: move rows }
+}
+
+fn first(s: str) -> u32 { std.text.scalar_at(s, 0) }
+
+/// The rows of dots in a line of `SHAPES`, with those that are above it.
+fn read(parts: [str]) -> Vec<Vec<bool>> {
+    let out: Vec<Vec<bool>> = [[], [], []]
+    for p in parts {
+        let row: Vec<bool> = []
+        for c in std.bytes.of_str(p) { row.push(c == 35) }
+        out.push(move row)
+    }
+    out
+}
+
+pub fn Letters.new() -> Letters {
+    let drawn = Map.new<u32, Vec<Vec<bool>>>()
+    for l in SHAPES.lines() {
+        let parts = l.split(" ")
+        drawn.insert(first(parts[0]), read(parts.view_of()[1..]))
+    }
+    let marks = Map.new<u32, Vec<Vec<bool>>>()
+    for l in MARKS.lines() {
+        let parts = l.split(" ")
+        marks.insert(first(parts[0]), read(parts.view_of()[1..]))
+    }
+    let all = Map.new<u32, Letter>()
+    for c in drawn.keys_view().to_vec() { if drawn.get_view(c) is .Some(d) { all.insert(c, round(d.clone(), d[3].len())) } }
+    for word in MARKED.split(" ") {
+        let three: Vec<u32> = []
+        for c in word.chars() { let n: u32 = c; three.push(n) }
+        let (.Some(d), .Some(m)) = (drawn.lookup(three[1]), marks.lookup(three[2])) else { continue }
+        let wide = std.num.max(d[3].len(), 3)
+        // A mark is drawn five wide, for the middle of a letter.
+        let skip = (5 - wide) / 2
+        let small = three[1] >= 97
+        // Tall small letters have it above them like capitals.
+        let tall = small && (three[1] == 98 || three[1] == 100 || three[1] == 107 || three[1] == 108 || three[1] == 116)
+        let top: u64 = if three[2] == 44 { 10 } else if small && !tall { 2 } else { 0 }
+        while d.len() < 12 { d.push([]) }
+        for r in 0..2u64 {
+            let y = top + r
+            while d[y].len() < wide { d[y].push(false) }
+            for x in 0..wide { if x + skip < 5 && m[3 + r][x + skip] { d[y][x] = true } }
+        }
+        all.insert(three[0], round(d, wide))
+    }
+    all.insert(32, Letter { wide: 6, rows: Vec.filled(HIGH, 0u32) })
+    let square = read(["#####", "#...#", "#...#", "#...#", "#...#", "#...#", "#####"])
+    Letters { all: move all, other: round(square, 5) }
+}
+
+/// `text` as it's written here: one line, and other signs for those that aren't here.
+pub fn Letters.tidy(l: Letters, text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let space = true
+    for c in text.chars() {
+        let c: u32 = c
+        if c < 33 { c = 32 }
+        let other: Option<str> = .None
+        for (from, to) in INSTEAD { if from == c { other = .Some(to.clone()) } }
+        if other is .Some(o) {
+            if o == " " { if !space { out.push_byte(32) }; space = true } else { out.push_str(o); space = false }
+        } else if c != 32 || !space {
+            // Marks of their own go onto the letter before in other fonts, and are left out here, as is what has no width.
+            if (c >= 768 && c < 880) || (c >= 8203 && c <= 8207) || c == 65279 || (c >= 65024 && c < 65040) { continue }
+            if std.text.Char.check(c) is .Some(one) { let s = ""; s.push_char(one); out.push_str(s) }
+            space = c == 32
+        }
+    }
+    (out.to_str() ?? "").trim()
+}
+
+pub fn Letters.of(l: Letters, c: u32) -> view Letter { if l.all.get_view(c) is .Some(x) { x } else { l.other } }
+
+/// How wide `text` is.
+pub fn Letters.width(l: Letters, text: str) -> u64 {
+    let n: u64 = 0
+    for c in text.chars() { n += l.of(c).wide + 2 }
+    if n > 0 { n - 2 } else { 0 }
+}
+
+/// As much of `text` as fits, with dots at the end if it isn't all.
+pub fn Letters.fit(l: Letters, text: str, room: u64) -> str {
+    if l.width(text) <= room { return text.clone() }
+    let out = ""
+    let n: u64 = 0
+    for c in text.chars() {
+        let w = l.of(c).wide + 2
+        // Two dots take 8.
+        if n + w + 8 > room { break }
+        out.push_char(c)
+        n += w
+    }
+    out = out.trim()
+    if out == "" { "" } else { "$out.." }
+}
+
+/// `text` in at most `most` lines.
+pub fn Letters.wrap(l: Letters, text: str, room: u64, most: u64) -> Vec<str> {
+    let lines: Vec<str> = []
+    let now = ""
+    let words = text.split(" ")
+    for i in 0..words.len() {
+        let w = words[i]
+        let with: str = if now == "" { w.clone() } else { "$now $w" }
+        if l.width(with) <= room { now = with; continue }
+        if lines.len() + 1 >= most {
+            // The rest goes onto the last line, as far as it fits.
+            let rest = std.text.join(words.view_of()[i..].to_vec(), " ")
+            now = l.fit(if now == "" { rest } else { "$now $rest" }, room)
+            break
+        }
+        if now != "" { lines.push(now.clone()) }
+        now = w.clone()
+        if l.width(now) > room { now = l.fit(now, room) }
+    }
+    if now != "" { lines.push(now) }
+    lines
+}
+
+test "letters" {
+    let l = Letters.new()
+    // All that's drawn is there, and no row is wider than its first one.
+    assert SHAPES.lines().len() == 107
+    for line in SHAPES.lines() {
+        let parts = line.split(" ")
+        for p in parts.view_of()[1..] { assert p.len() == parts[1].len() }
+        assert l.all.contains(first(parts[0]))
+    }
+    for word in MARKED.split(" ") { assert l.all.contains(first(word)) }
+    assert l.of(65).wide == 10 && l.of(105).wide == 2
+    // The slope of a slash is filled in, and a corner isn't.
+    assert l.of(47).rows[ABOVE + 3] == 7 && l.of(47).rows[ABOVE + 4] == 14
+    assert l.of(76).rows[ABOVE + 11] == 768
+    // Marks are above, and a cedilla is below.
+    assert l.of(201).rows[0] != 0 && l.of(69).rows[0] == 0 && l.of(231).rows[21] != 0
+}
+
+test "lines of letters" {
+    let l = Letters.new()
+    assert l.tidy(" It\u{2019}s\n\u{201c}Amélie\u{201d} \u{2014}  Æon\u{2026} ") == "It's \"Amélie\" - AEon..."
+    assert l.width("il") == 8 && l.width("") == 0
+    assert l.fit("Harbour", 1000) == "Harbour"
+    let short = l.fit("Harbour News", 80)
+    assert short.ends_with("..") && l.width(short) <= 80
+    let two = l.wrap("The Lighthouse Keeper's Daughter", 150, 2)
+    assert two.len() == 2 && two[0] == "The Lighthouse" && l.width(two[1]) <= 150
+    assert l.wrap("Donaudampfschifffahrt", 60, 3).len() == 1 && l.wrap("", 60, 3).len() == 0
+}

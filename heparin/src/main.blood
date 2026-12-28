@@ -1,7 +1,7 @@
 namespace heparin
 
 /// Also in `package.blood` and in the app's project. `test/settings_test.py` says when they differ.
-pub const VERSION: str = "0.4.0"
+pub const VERSION: str = "0.5.0"
 
 /// The version, and when this program was built, which tells apart builds of the same version.
 pub fn version(program: str) -> str needs { std.sys.Fs, std.sys.Clock } {
@@ -68,6 +68,9 @@ pub fn main() -> u8 needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.
     }
     if args.len() == 1 && args[0] == "_film" {
         provide { angiogram.Mac, relay.sound.Mac } { return try { heparin.film.run(std.json.decode<heparin.film.Job>(told()?)?)?; 0 } catch { _ => 1 } }
+    }
+    if args.len() == 1 && args[0] == "_guide" {
+        provide { angiogram.Mac, relay.sound.Mac } { return try { heparin.cast.run(std.json.decode<heparin.cast.Job>(told()?)?)?; 0 } catch { _ => 1 } }
     }
     if args.len() == 1 && args[0] == "--version" {
         std.sys.Stdio.write_out("heparin ${version(std.sys.Process.self_path() ?? "")}\n") ?? ()

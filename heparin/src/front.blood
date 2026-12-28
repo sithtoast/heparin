@@ -145,6 +145,7 @@ pub linear struct Front {
 
 fn Front.load(mut f: Front) needs { std.sys.Fs } {
     f.base = heparin.refresh.load(f.folder)
+    if f.settings.guide_channel { heparin.board.join(mut f.base) }
     f.arrange()
     f.load_coming()
 }
@@ -419,6 +420,10 @@ fn Front.set(mut f: Front, body: str, now: u64) -> str needs { std.sys.Fs, std.s
     if s.playlist == "" && f.settings.playlist != "" { return "the playlist is missing" }
     if s.playlist != "" { let w = source(s.playlist); if w != "" { return "the playlist: $w" } }
     for i in 0..s.guides.len() { let w = source(s.guides[i]); if w != "" { return "guide ${i + 1}: $w" } }
+    s.guide_music = s.guide_music.trim()
+    if s.guide_music != "" && s.guide_music != f.settings.guide_music {
+        if (std.sys.Fs.list(f.at_home_in(s.guide_music)) ?? []).len() == 0 { return "the folder with music for the guide isn't there, or it's empty" }
+    }
     if s.port != f.settings.port {
         let port = s.port.to_u16()
         if !is_free(std.sys.SocketAddr.unspecified(port)) || !is_free(std.sys.SocketAddr.localhost(port)) { return "port $port can't be used: another program has it, or it isn't allowed" }
@@ -437,6 +442,7 @@ fn Front.set(mut f: Front, body: str, now: u64) -> str needs { std.sys.Fs, std.s
         f.next_refresh = 0
     } else {
         f.next_refresh = std.num.min(f.next_refresh, now + f.settings.refresh_hours * 3600000 * MS)
+        if old.guide_channel != f.settings.guide_channel { f.load(); f.rebuild_at = now }
     }
     ""
 }
@@ -545,6 +551,12 @@ fn Front.reply(mut f: Front, mut c: Client, now: u64) needs { std.sys.Fs, std.sy
         f.give_pieces(mut c, path, head_only, now)
     } else if (path.starts_with("/play/") && path.ends_with(".mp4") && path.len() > 10) || (path.starts_with("/recording/") && path.ends_with(".ts") && path.len() > 14) {
         f.wish(mut c, path, query, text, head_only, now)
+    } else if path == "/made/guide.ts" && c.own && !head_only {
+        // Its own program asks for this, to pass it on like any other channel.
+        f.shelf.marks += 1
+        c.wish = .Some(Wish { id: 0, mark: f.shelf.marks, made: true })
+        c.stage = .Waiting
+        c.since = now
     } else if path == "/api/soon" {
         if !f.give_file(mut c, "soon.json", "application/json", head_only) { answer(mut c, "200 OK", "application/json", "{}\n", head_only) }
     } else if path == "/api/guide" {
@@ -762,6 +774,11 @@ fn Front.stop(mut f: Front, i: u64) needs { std.sys.Process } {
     }
 }
 
+/// Where a channel comes from: the provider, or this program itself.
+fn Front.address(f: Front, place: u64) -> str {
+    if f.rows[place].now.id == heparin.board.ID { "http://127.0.0.1:${f.settings.port}/made/guide.ts" } else { f.rows[place].now.url.clone() }
+}
+
 /// Starts a channel, or what makes it ready for browsers. Says why not, or nothing.
 fn Front.begin(mut f: Front, id: str, web: bool, now: u64) -> str needs { std.sys.Process, std.sys.Stdio } {
     let .Some(place) = f.places.lookup(id) else { return "the channel is gone" }
@@ -780,13 +797,14 @@ fn Front.begin(mut f: Front, id: str, web: bool, now: u64) -> str needs { std.sy
     let free: Option<u64> = .None
     let least: u64 = 2
     for i in 0..f.runs.len() {
-        if f.runs[i].web { continue }
+        if f.runs[i].web || f.runs[i].id == heparin.board.ID { continue }
         busy += 1
         if f.viewers(f.runs[i].id, false) > 0 { continue }
         let need = f.need_of(f.runs[i].id)
         if need < least { free = .Some(i); least = need }
     }
-    if f.settings.streams > 0 && busy >= f.settings.streams {
+    let made = id == heparin.board.ID
+    if !made && f.settings.streams > 0 && busy >= f.settings.streams {
         // One that only goes on in case someone comes back makes room.
         let .Some(i) = free else { return "all ${f.settings.streams} streams are in use" }
         std.sys.Stdio.eprintln("${f.runs[i].name}: stopped, to make room")
@@ -796,9 +814,9 @@ fn Front.begin(mut f: Front, id: str, web: bool, now: u64) -> str needs { std.sy
         if f.find_run(old, true) is .Some(k) { f.stop(k) }
         if f.keeper_of(old) is .Some(k) { f.stop_keeper(k) }
     }
-    let urls: Vec<str> = [c.url.clone()]
-    for b in f.rows[place].backups { if f.places.lookup(b) is .Some(k) { urls.push(f.rows[k].now.url.clone()) } }
-    let job = heparin.Job { urls: move urls, cushion_ms: cushion, need_ms: need, convert: f.settings.convert, bitrate: f.settings.mbit * 1000000 }
+    let urls: Vec<str> = [f.address(place)]
+    for b in f.rows[place].backups { if f.places.lookup(b) is .Some(k) { urls.push(f.address(k)) } }
+    let job = heparin.Job { urls: move urls, cushion_ms: cushion, need_ms: if made { 1 } else { need }, convert: f.settings.convert && !made, bitrate: f.settings.mbit * 1000000 }
     let .Some(child) = start(f.program, ["_channel"], std.json.encode(job)) else { return "the channel can't be started" }
     std.sys.Stdio.eprintln("${c.name}: started")
     f.log.add(false, c.name, "started, with ${if pause > 1 { "pauses known of ${pause / 1000}.${pause % 1000 / 100} s" } else if pause == 1 { "no pauses known" } else { "nothing known about how it comes" }}")

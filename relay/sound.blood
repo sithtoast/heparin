@@ -227,16 +227,21 @@ pub fn listen(kind: Kind, d: [u8], mut out: Vec<f32>) {
 pub fn open(kind: Kind, f: Frame, first: [u8]) -> Option<Maker> needs { Mac } {
     if !(std.os.target() is .MacOs) { return .None }
     let .Some(read) = reader(kind, f, first) else { return .None }
-    let plain = Format { rate: f.rate.to_f64(), id: 1819304813, flags: 9, packet_bytes: 8, packet_frames: 1, frame_bytes: 8, channels: 2, bits: 32, zero: 0 }
-    let aac = Format { rate: f.rate.to_f64(), id: 1633772320, flags: 0, packet_bytes: 0, packet_frames: 1024, frame_bytes: 0, channels: 2, bits: 0, zero: 0 }
+    open_for(move read, f.rate, f.samples)
+}
+
+fn open_for(move read: Reader, rate: u64, samples: u64) -> Option<Maker> needs { Mac } {
+    if !(std.os.target() is .MacOs) { return .None }
+    let plain = Format { rate: rate.to_f64(), id: 1819304813, flags: 9, packet_bytes: 8, packet_frames: 1, frame_bytes: 8, channels: 2, bits: 32, zero: 0 }
+    let aac = Format { rate: rate.to_f64(), id: 1633772320, flags: 0, packet_bytes: 0, packet_frames: 1024, frame_bytes: 0, channels: 2, bits: 0, zero: 0 }
     let to: u64 = 0
     if Mac.new(plain, aac, mut to) != 0 { return .None }
-    let bits: u32 = if f.rate >= 44100 { 160000 } else if f.rate >= 32000 { 128000 } else { 64000 }
+    let bits: u32 = if rate >= 44100 { 160000 } else if rate >= 32000 { 128000 } else { 64000 }
     // 'brat'
     let _ = Mac.set(to, 1651663220, 4, mut bits)
     let memory = Mac.reserve(OUT + OUT_SIZE)
     if memory == 0 { let _ = Mac.end(to); return .None }
-    .Some(Maker { reader: move read, samples: f.samples, to, memory, pcm: [] })
+    .Some(Maker { reader: move read, samples, to, memory, pcm: [] })
 }
 
 pub fn Maker.close(move m: Maker) needs { Mac } {
@@ -268,6 +273,9 @@ fn Maker.packet(m: Maker) -> Option<std.bytes.Bytes> needs { Mac } {
     .Some(move data)
 }
 
+/// Opens a converter for sound that's there as numbers already, two channels of them.
+pub fn open_plain(rate: u64) -> Option<Maker> needs { Mac } { open_for(Reader { ac3: [], mp2: [], mp3: [] }, rate, 0) }
+
 /// Converts one frame.
 pub fn Maker.feed(mut m: Maker, data: [u8], mut out: Vec<Packet>) needs { Mac } {
     if !(std.os.target() is .MacOs) { return }
@@ -277,6 +285,19 @@ pub fn Maker.feed(mut m: Maker, data: [u8], mut out: Vec<Packet>) needs { Mac } 
     while m.pcm.len() < m.samples * 2 { m.pcm.push(0.0) }
     m.pcm.truncate(std.num.min(m.samples * 2, IN_SIZE / 4))
     m.taken += m.samples.to_i64()
+    m.convert(mut out)
+}
+
+/// Converts sound that's there as numbers, first left and then right, and at most 16384 of both.
+pub fn Maker.feed_plain(mut m: Maker, sound: [f32], mut out: Vec<Packet>) needs { Mac } {
+    if !(std.os.target() is .MacOs) { return }
+    m.pcm.clear()
+    m.pcm.append_copy(sound[..std.num.min(sound.len(), IN_SIZE / 4)].to_vec())
+    m.taken += (m.pcm.len() / 2).to_i64()
+    m.convert(mut out)
+}
+
+fn Maker.convert(mut m: Maker, mut out: Vec<Packet>) needs { Mac } {
     let sound = std.bytes.Bytes.with_capacity(m.pcm.len() * 4)
     for v in m.pcm { sound.push_u32_le(v.to_bits()) }
     let b = std.bytes.Bytes.new()

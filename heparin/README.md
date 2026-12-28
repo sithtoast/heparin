@@ -56,11 +56,25 @@ They're in [`tv.json`](tv.json). The Settings page changes them, or you can do i
 | `recordings` | The folder for recordings. Normally `~/Movies/TV recordings` |
 | `before`, `after` | Minutes to record before and after a show from the guide. Normally 1 and 3 |
 | `keep_free` | Recording stops when fewer gigabytes than this are free, and less is kept to go back. Normally 10 |
+| `guide_channel` | `false` leaves out the guide channel |
+| `guide_music` | A folder with MP3 files to play on it. Without one it's silent |
 | `stay_awake` | `true` keeps the Mac from falling asleep while it records, and when something is planned within 24 hours |
 
 What it read is kept in a folder next to the settings, so it starts without the provider too. That folder and the settings can hold your password, so only you can open the folder, and the settings once the page has saved them. Players never get to see the provider's addresses.
 
 There's no password for players: with `network`, everyone at home can watch.
+
+## The guide channel
+
+Channel 0, "Guide", shows what's on: the time, something that's on now, and all channels going by with the next hour and a half, as on old cable TV. It's a channel like the others, so it's in every player, and can be paused and recorded.
+
+- This computer makes it, and only while someone watches. It doesn't count towards `streams`.
+- Channels without listings are left out, unless none has any. Those that are hidden on the Channels page are, too.
+- Its name and number can be changed on the Channels page, and it can be turned off on the Settings page.
+- Its clock can be some seconds off, as players hold back every channel a little.
+- It knows the letters of Western and Central Europe. Others show as boxes.
+
+The picture is drawn by `src/board.blood` with the letters in `src/letters.blood`, and `src/cast.blood` makes the stream.
 
 ## Recording
 
@@ -121,6 +135,7 @@ Some channels send several seconds at once, and then nothing for as long. The pr
 | | |
 |---|---|
 | `many_test.py [--convert]` | Six channels with two viewers each, an outage, and a channel whose program is killed |
+| `guide_test.py` | The guide channel: start, picture, sound, settings, recording it, and a crash |
 | `trouble_test.py` | Limits, channels that don't work, a provider that's gone, and a crash |
 | `live_test.py [keep, room, tight or taped]` | Going back in live TV, streams for phones, a full disk, making room for other channels, and recordings for phones |
 | `log_test.py` | What the log says about breaks, and what must not be in it |

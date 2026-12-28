@@ -35,6 +35,10 @@ pub struct Settings {
     keep_free: u64 = 10,
     /// Keeps the computer from going to sleep by itself while it records, or is about to within a day.
     stay_awake: bool = true,
+    /// A channel of its own that shows what's on all the others.
+    guide_channel: bool = true,
+    /// A folder with MP3 files to play on it, or nothing.
+    guide_music: str = "",
 }
 
 pub struct Wrong { why: str }
@@ -60,6 +64,7 @@ pub fn wrong(s: Settings) -> str {
     if s.before > 60 || s.after > 180 { return "`before` can't be more than 60 minutes, and `after` not more than 180" }
     if s.keep_free > 100000 { return "`keep_free` can't be more than 100000" }
     if s.recordings != "" && !s.recordings.starts_with("/") && !s.recordings.starts_with("~/") { return "`recordings` has to be a whole path that begins with / or ~/" }
+    if s.guide_music != "" && !s.guide_music.starts_with("/") && !s.guide_music.starts_with("~/") { return "`guide_music` has to be a whole path that begins with / or ~/" }
     ""
 }
 
@@ -77,6 +82,7 @@ pub fn settings_text(s: Settings) -> str {
         "\"streams\": ${s.streams}", "\"cushion\": ${s.cushion}", "\"rewind\": ${s.rewind}", "\"convert\": ${s.convert}", "\"mbit\": ${s.mbit}",
         "\"port\": ${s.port}", "\"network\": ${s.network}", "\"manage_from_network\": ${s.manage_from_network}", "\"refresh_hours\": ${s.refresh_hours}",
         "\"recordings\": ${std.json.encode(s.recordings)}", "\"before\": ${s.before}", "\"after\": ${s.after}", "\"keep_free\": ${s.keep_free}", "\"stay_awake\": ${s.stay_awake}",
+        "\"guide_channel\": ${s.guide_channel}", "\"guide_music\": ${std.json.encode(s.guide_music)}",
     ]
     "{\n  ${std.text.join(lines, ",\n  ")}\n}\n"
 }
@@ -112,9 +118,9 @@ test "settings" {
 }
 
 test "settings come back as they were written" {
-    let s = Settings { playlist: "http://a/b?c=\"d\"\\", guides: ["/x y.xml", "http://é"], port: 81, network: false, streams: 3, convert: true, mbit: 5, manage_from_network: true, refresh_hours: 9, cushion: 0, rewind: 7, recordings: "~/My \"TV\"", before: 0, after: 9, keep_free: 0, stay_awake: false }
+    let s = Settings { playlist: "http://a/b?c=\"d\"\\", guides: ["/x y.xml", "http://é"], port: 81, network: false, streams: 3, convert: true, mbit: 5, manage_from_network: true, refresh_hours: 9, cushion: 0, rewind: 7, recordings: "~/My \"TV\"", before: 0, after: 9, keep_free: 0, stay_awake: false, guide_channel: false, guide_music: "/M \"1\"" }
     let text = settings_text(s)
     assert std.json.encode(std.json.decode<Settings>(text)?) == std.json.encode(s)
-    assert text.lines().len() == 22
-    assert wrong(s) == "" && wrong(Settings { port: 0 }) != "" && wrong(Settings { port: 70000 }) != "" && wrong(Settings { refresh_hours: 0 }) != "" && wrong(Settings { cushion: 61 }) != "" && wrong(Settings { rewind: 721 }) != "" && wrong(Settings { recordings: "films" }) != "" && wrong(Settings { after: 181 }) != ""
+    assert text.lines().len() == 24
+    assert wrong(s) == "" && wrong(Settings { port: 0 }) != "" && wrong(Settings { port: 70000 }) != "" && wrong(Settings { refresh_hours: 0 }) != "" && wrong(Settings { cushion: 61 }) != "" && wrong(Settings { rewind: 721 }) != "" && wrong(Settings { recordings: "films" }) != "" && wrong(Settings { after: 181 }) != "" && wrong(Settings { guide_music: "songs" }) != ""
 }

@@ -13,7 +13,7 @@ pub struct Reel { id: u64, child: std.sys.IoChild, line: std.bytes.Bytes, full: 
 pub struct Film { mark: u64, child: std.sys.IoChild, line: std.bytes.Bytes, port: u16 = 0, ended: bool = false }
 
 /// What a viewer wants of a recording.
-pub struct Wish { id: u64, mark: u64 = 0, at: u64 = 0, raw: bool = false, size: u64 = 0, head: str = "", piece: bool = false }
+pub struct Wish { id: u64, mark: u64 = 0, at: u64 = 0, raw: bool = false, size: u64 = 0, head: str = "", piece: bool = false, made: bool = false }
 
 /// Everything about recordings that the server keeps.
 pub struct Shelf {
@@ -427,7 +427,14 @@ fn Front.hear_films(mut f: Front) needs { std.sys.Process } {
 /// Where the program for viewer `mark` listens, once it does. Says why there's none.
 fn Front.film(mut f: Front, w: Wish) -> (u16, str) needs { std.sys.Process } {
     for i in 0..f.shelf.films.len() {
-        if f.shelf.films[i].mark == w.mark { return (f.shelf.films[i].port, if f.shelf.films[i].port == 0 && f.shelf.films[i].ended { "the recording can't be opened. Is its disk there?" } else { "" }) }
+        if f.shelf.films[i].mark == w.mark { return (f.shelf.films[i].port, if f.shelf.films[i].port == 0 && f.shelf.films[i].ended { if w.made { "the guide can't be made" } else { "the recording can't be opened. Is its disk there?" } } else { "" }) }
+    }
+    if w.made {
+        // Players begin so much behind what's there, and need all of it at once. A little more makes up for what they hold themselves.
+        let job = heparin.cast.Job { folder: f.folder.clone(), music: f.at_home_in(f.settings.guide_music), ahead_ms: f.settings.cushion * 1000 + 2000 }
+        let .Some(child) = start(f.program, ["_guide"], std.json.encode(job)) else { return (0, "the guide can't be made") }
+        f.shelf.films.push(Film { mark: w.mark, child: move child, line: std.bytes.Bytes.new() })
+        return (0, "")
     }
     if f.shelf.films.len() >= MOST_FILMS { return (0, "too many are watching recordings") }
     for t in f.shelf.book.tapes {
@@ -455,6 +462,9 @@ fn range(text: str, size: u64) -> Option<(u64, u64)> {
     let to = if b == "" { size - 1 } else { std.num.min(std.num.parse_u64(b) ?? 0, size - 1) }
     if from >= size || to < from { .None } else { .Some((from, to - from + 1)) }
 }
+
+/// A path in the settings, where `~` is this user's own folder.
+fn Front.at_home_in(f: Front, path: str) -> str { if path.starts_with("~/") && f.shelf.home != "" { "${f.shelf.home}${path[1..]}" } else { path.clone() } }
 
 /// Notes what a viewer wants of a recording: `/play/ID.mp4?at=MS`, or `/recording/ID.ts`.
 fn Front.wish(mut f: Front, mut c: Client, path: str, query: str, head: str, head_only: bool, now: u64) {

@@ -41,7 +41,7 @@ fn tables(file: std.os.Fd, at: u64) -> std.bytes.Bytes needs { std.sys.Fs } {
 }
 
 /// Waits for the one viewer. Nothing if nobody comes.
-fn guest() -> Option<i32> needs { std.sys.Net, std.sys.Poll, std.sys.Stdio } fails { std.sys.IoError } {
+pub fn guest() -> Option<i32> needs { std.sys.Net, std.sys.Poll, std.sys.Stdio } fails { std.sys.IoError } {
     let l = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
     let port = std.sys.Net.local_port(l) ?? 0
     let raw = std.os.into_raw(move l)
