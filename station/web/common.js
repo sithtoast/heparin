@@ -99,3 +99,49 @@ function groups(select, channels) {
   select.hidden = names.length === 0;
   return names;
 }
+
+function toast(text, wrong) {
+  const t = $("toast");
+  t.textContent = text; t.classList.toggle("wrong", !!wrong); t.classList.add("up");
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.remove("up"), wrong ? 7000 : 2500);
+}
+
+async function send(path, what) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(what) });
+  if (!r.ok) throw new Error((await r.text()).trim() || `the server said ${r.status}`);
+}
+
+/** Reads what describes the stream (`moov`): the name that browsers have for its kinds of video and sound. */
+function kindOf(d) {
+  const find = name => { for (let i = 0; i + 4 <= d.length; i++) if (d[i] === name.charCodeAt(0) && d[i + 1] === name.charCodeAt(1) && d[i + 2] === name.charCodeAt(2) && d[i + 3] === name.charCodeAt(3)) return i + 4; return -1; };
+  const hex = n => n.toString(16).padStart(2, "0"), codecs = [];
+  const v = find("avcC"), a = find("esds");
+  if (v > 0) codecs.push("avc1." + hex(d[v + 1]) + hex(d[v + 2]) + hex(d[v + 3]));
+  if (a > 0) { let i = a; while (i < d.length && !(d[i] === 5 && d[i - 13] === 64)) i++; codecs.push("mp4a.40." + (i < d.length ? d[i + 2] >> 3 : 2)); }
+  return `video/mp4; codecs="${codecs.join(", ")}"`;
+}
+
+/** Takes a stream of MP4 apart. Only whole boxes come out, and each description of the stream with its kinds of video and sound. */
+async function* boxes(body) {
+  const reader = body.getReader();
+  let rest = new Uint8Array(0), head = null;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      const d = new Uint8Array(rest.length + value.length); d.set(rest); d.set(value, rest.length);
+      let at = 0;
+      while (at + 8 <= d.length) {
+        const size = new DataView(d.buffer, at, 4).getUint32(0);
+        if (size < 8) throw new Error("the stream is damaged");
+        if (at + size > d.length) break;
+        const name = String.fromCharCode(d[at + 4], d[at + 5], d[at + 6], d[at + 7]), box = d.slice(at, at + size);
+        at += size;
+        if (name === "ftyp") head = box;
+        else if (name === "moov") { const all = new Uint8Array((head ? head.length : 0) + box.length); if (head) all.set(head); all.set(box, head ? head.length : 0); head = null; yield { data: all, kind: kindOf(box) }; }
+        else yield { data: box };
+      }
+      rest = d.slice(at);
+    }
+  } finally { reader.cancel().catch(() => {}); }
+}

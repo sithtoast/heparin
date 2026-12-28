@@ -237,6 +237,82 @@ pub fn inside(d: [u8], name: str) -> str {
     plain(text_of(d[open + 1..end])).trim()
 }
 
+/// The digits of `b` from `at` on, as a number with at least two of them, and where they end. Nothing without any.
+fn digits(b: [u8], at: u64) -> (str, u64) {
+    let i = at
+    while i < b.len() && b[i] == 48 && i + 1 < b.len() && b[i + 1] >= 48 && b[i + 1] <= 57 { i += 1 }
+    let from = i
+    while i < b.len() && b[i] >= 48 && b[i] <= 57 && i - from < 6 { i += 1 }
+    if i == from { return ("", at) }
+    let n = text_of(b[from..i])
+    (if n.len() < 2 { "0$n" } else { n }, i)
+}
+
+/// `S02E05` from what a guide has for people to read, as `S2 E5` or `s02e05 Something`.
+fn on_screen(text: str) -> str {
+    let b = std.bytes.of_str(text)
+    for i in 0..b.len() {
+        if (b[i] != 83 && b[i] != 115) || (i > 0 && b[i - 1] >= 65) { continue }
+        let (season, end) = digits(b, i + 1)
+        if season == "" { continue }
+        while end < b.len() && (b[end] == 32 || b[end] == 46 || b[end] == 58) { end += 1 }
+        if end >= b.len() || (b[end] != 69 && b[end] != 101) { continue }
+        let (number, _) = digits(b, end + 1)
+        if number != "" { return "S${season}E$number" }
+    }
+    ""
+}
+
+/// The same from numbers that begin with 0, as `1.4.0/1`.
+fn counted(text: str) -> str {
+    let parts = text.replace(" ", "").split(".")
+    if parts.len() < 2 { return "" }
+    let season = std.num.parse_u64(parts[0].split("/")[0].clone()) ?? 99999
+    let number = std.num.parse_u64(parts[1].split("/")[0].clone()) ?? 99999
+    if season >= 9999 || number >= 9999 { return "" }
+    "S${if season < 9 { "0" } else { "" }}${season + 1}E${if number < 9 { "0" } else { "" }}${number + 1}"
+}
+
+/// Which episode a show is, as `S02E05`, or by the number that a guide has for it. Nothing if it doesn't say.
+pub fn episode(d: [u8]) -> str {
+    let id = ""
+    let at: u64 = 0
+    loop {
+        at = std.bytes.find(d, at, d.len(), "<episode-num")
+        if at == d.len() { break }
+        let open = std.bytes.find_byte(d, at, d.len(), 62)
+        let end = std.bytes.find_byte(d, open, d.len(), 60)
+        if end == d.len() { break }
+        let kind = attribute(d[at..open], "system")
+        let text = plain(text_of(d[open + 1..end])).trim()
+        let found = if kind == "xmltv_ns" { counted(text) } else { on_screen(text) }
+        if found != "" { return found }
+        // Those that begin with SH only stand for the show.
+        if text.starts_with("EP") && text.len() > 6 && text.len() < 40 { id = text }
+        at = end
+        continue
+    }
+    id
+}
+
+fn has(d: [u8], what: str) -> bool { std.bytes.find(d, 0, d.len(), what) < d.len() }
+
+/// Whether a guide calls a show a repeat.
+pub fn is_repeat(d: [u8]) -> bool {
+    has(d, "<previously-shown") && !has(d, "<new") && !has(d, "<premiere")
+}
+
+test "episodes" {
+    let e = [
+        ("<episode-num system=\"xmltv_ns\"> 1 . 4 . 0/1</episode-num>", "S02E05"), ("<episode-num system=\"onscreen\">S2 E05</episode-num>", "S02E05"),
+        ("<episode-num system=\"onscreen\">s02e105 Boats</episode-num>", "S02E105"), ("<episode-num system=\"dd_progid\">EP01234567.0005</episode-num>", "EP01234567.0005"),
+        ("<episode-num system=\"dd_progid\">SH01234567.0000</episode-num>", ""), ("<episode-num system=\"onscreen\">Episode 5</episode-num>", ""), ("<episode-num system=\"xmltv_ns\">.4.</episode-num>", ""),
+        ("<episode-num system=\"dd_progid\">EP01234567.0005</episode-num><episode-num system=\"xmltv_ns\">0.9.</episode-num>", "S01E10"), ("", ""),
+    ]
+    for (xml, want) in e { assert episode(std.bytes.of_str("<programme>$xml</programme>")) == want }
+    assert is_repeat(std.bytes.of_str("<programme><previously-shown /></programme>")) && !is_repeat(std.bytes.of_str("<programme><previously-shown/><new/></programme>")) && !is_repeat([])
+}
+
 test "times in a guide" {
     assert moment("20261226183000 +0100") == .Some(1798306200) && moment("20261226173000") == .Some(1798306200)
     assert moment("202402291200 -0530") == .Some(1709227800) && moment("19700101000000 +0000") == .Some(0)

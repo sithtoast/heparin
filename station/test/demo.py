@@ -42,7 +42,7 @@ class H(http.server.BaseHTTPRequestHandler):
         finally: p.kill(); p.wait()
 s = http.server.ThreadingHTTPServer(("127.0.0.1", SRC), H); s.daemon_threads = True; threading.Thread(target=s.serve_forever, daemon=True).start()
 ts = [threading.Thread(target=make, args=(i,)) for i in range(len(CLIPS))]; [t.start() for t in ts]; [t.join() for t in ts]
-json.dump({"playlist": f"http://127.0.0.1:{SRC}/list", "port": PORT, "network": False}, open(f"{D}/tv.json", "w"))
+json.dump({"playlist": f"http://127.0.0.1:{SRC}/list", "port": PORT, "network": False, "recordings": D + "/recordings", "stay_awake": False}, open(f"{D}/tv.json", "w"))
 p = subprocess.Popen([STATION, f"{D}/tv.json"])
 print(f"ready: http://127.0.0.1:{PORT}/  (files in {D})", flush=True)
 signal.signal(signal.SIGTERM, lambda *_: sys.exit())

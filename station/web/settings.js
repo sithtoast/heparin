@@ -1,6 +1,6 @@
 "use strict";
-const numbers = { streams: "streams", cushion: "cushion", mbit: "mbit", refresh_hours: "hours", port: "port" };
-const checks = { convert: "convert", network: "network", manage_from_network: "manage" };
+const numbers = { streams: "streams", cushion: "cushion", mbit: "mbit", refresh_hours: "hours", port: "port", keep_free: "keep_free", before: "before", after: "after" };
+const checks = { convert: "convert", network: "network", manage_from_network: "manage", stay_awake: "stay_awake" };
 const lists = { guides: "guides", groups: "groups" };
 let kept = null, mark = "";
 
@@ -8,14 +8,14 @@ const lines = text => text.split("\n").map(s => s.trim()).filter(Boolean);
 
 /** What's in the fields. */
 function read() {
-  const s = { playlist: $("playlist").value.trim() };
+  const s = { playlist: $("playlist").value.trim(), recordings: $("recordings").value.trim() };
   for (const [k, id] of Object.entries(lists)) s[k] = lines($(id).value);
   for (const [k, id] of Object.entries(numbers)) s[k] = $(id).valueAsNumber;
   for (const [k, id] of Object.entries(checks)) s[k] = $(id).checked;
   return s;
 }
 function fill(s) {
-  $("playlist").value = s.playlist;
+  $("playlist").value = s.playlist; $("recordings").value = s.recordings;
   for (const [k, id] of Object.entries(lists)) { $(id).value = s[k].join("\n"); $(id).rows = Math.min(8, Math.max(2, s[k].length + 1)); }
   for (const [k, id] of Object.entries(numbers)) $(id).value = s[k];
   for (const [k, id] of Object.entries(checks)) $(id).checked = s[k];

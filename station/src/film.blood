@@ -1,0 +1,136 @@
+/// Gives a recording to a browser, from any moment on, or the file as it is to other players. It runs as a program of its own (`station _film`) for one viewer, and
+/// converts only what browsers don't play. How fast it goes is up to who reads it.
+namespace station.film
+
+const MS: u64 = 1000000
+const PIECE: u64 = 1048576
+/// So far before the start it looks for the tables that say what's in the stream.
+const TABLES: u64 = 4194304
+
+@derive(std.Json)
+pub struct Job {
+    file: str,
+    index: str,
+    /// Where to start, in milliseconds from the beginning.
+    at: u64 = 0,
+    /// It's still being recorded, so the end of the file isn't the end.
+    going: bool = false,
+    bitrate: u64 = 0,
+    /// Give the file as it is instead: `size` bytes from byte `at` on, with `head` before it.
+    raw: bool = false,
+    size: u64 = 0,
+    head: str = "",
+}
+
+/// The tables as they are at `at`, as a stream that begins there needs them first.
+fn tables(file: std.os.Fd, at: u64) -> std.bytes.Bytes needs { std.sys.Fs } {
+    let out = std.bytes.Bytes.new()
+    for from in [if at > TABLES { at - TABLES } else { 0 }, 0u64] {
+        let from = from - from % relay.ts.PACKET
+        let some = std.bytes.Bytes.new()
+        // Those at the start itself count too.
+        std.sys.Fs.read_at(file, from, std.num.min(at - std.num.min(from, at) + 65536, TABLES + 65536), mut some) ?? 0
+        let r = relay.ts.Repair.new()
+        let nowhere = std.bytes.Bytes.new()
+        r.feed(some, mut nowhere)
+        if r.pat.len() > 0 && r.pmt.len() > 0 { out.push_bytes(r.pat); out.push_bytes(r.pmt); break }
+    }
+    out
+}
+
+/// Waits for the one viewer. Nothing if nobody comes.
+fn guest() -> Option<i32> needs { std.sys.Net, std.sys.Poll, std.sys.Stdio } fails { std.sys.IoError } {
+    let l = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    let port = std.sys.Net.local_port(l) ?? 0
+    let raw = std.os.into_raw(move l)
+    std.sys.Stdio.write_out("port $port\n")?
+    let poll = std.sys.Poll.open()?
+    let ready: Vec<std.sys.PollEvent> = Vec.with_capacity(std.sys.POLL_BATCH)
+    relay.watch(mut poll, raw, 1, .Readable)
+    std.sys.Poll.wait(mut poll, mut ready, .Some(20000 * MS))?
+    let l = std.os.from_raw(raw)
+    if ready.len() == 0 { std.sys.Net.close_quiet(move l); return .None }
+    let c: Option<i32> = try { let c = std.sys.Net.accept(l)?; .Some(std.os.into_raw(move c)) } catch { std.sys.IoError { .. } => .None }
+    std.sys.Net.close_quiet(move l)
+    c
+}
+
+pub fn run(job: Job) needs { angiogram.Mac, relay.sound.Mac, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(job.file, .Read)?
+    defer std.sys.Fs.close_quiet(move file)
+    let start = if job.raw { station.record.Place { at: 0, ms: 0, key: true } } else { station.record.place_for(station.record.places(std.sys.Fs.read(job.index)?), job.at) }
+    let .Some(raw) = guest()? else { return }
+    let to = std.os.from_raw(raw)
+    defer std.sys.Net.close_quiet(move to)
+    let asked = std.bytes.Bytes.new()
+    while relay.head_end(asked).is_none() { if std.sys.Net.recv_upto(to, mut asked, 65536)? == 0 { return } }
+    if job.raw {
+        std.sys.Net.send(to, job.head)?
+        let some = std.bytes.Bytes.new()
+        let done: u64 = 0
+        while done < job.size {
+            let n = std.sys.Fs.read_at(file, job.at + done, std.num.min(PIECE, job.size - done), mut some)?
+            if n == 0 { break }
+            std.sys.Net.send(to, some)?
+            some.clear()
+            done += n
+        }
+        std.sys.Net.shutdown_write(to) ?? ()
+        return
+    }
+    // The page takes `X-Base` off all times, in ticks of 1/90000 second, so that a recording begins at 0.
+    std.sys.Net.send(to, "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nCache-Control: no-store\r\nX-Start: ${start.ms}\r\nX-Base: ${relay.ts.WRAP + station.record.BASE}\r\nConnection: close\r\n\r\n")?
+
+    let convert = relay.convert.Convert.new(job.bitrate)
+    defer relay.convert.Convert.close(move convert)
+    convert.sparing = true
+    let mux = relay.mp4.Mux.new()
+    defer relay.mp4.Mux.close(move mux)
+    let whole = std.bytes.Bytes.new()
+    let out = std.bytes.Bytes.new()
+    convert.todo.push_bytes(tables(file, start.at))
+    let at = start.at
+    let idle: u64 = 0
+    let more = true
+    while more {
+        let had = convert.todo.len()
+        let n = if had < PIECE * 4 { std.sys.Fs.read_at(file, at, PIECE, mut convert.todo)? } else { 0 }
+        at += n
+        if n == 0 && had < PIECE * 4 {
+            // What's being recorded comes a second at a time. After a long silence the page asks again.
+            if job.going && idle < 60 { idle += 1; std.sys.Clock.sleep(std.time.millis(500)) } else { more = false; convert.reconnected() }
+        } else { idle = 0 }
+        let going = true
+        while going {
+            let left = convert.todo.len()
+            convert.work(std.sys.Clock.now() + 200 * MS, mut whole)
+            mux.feed(whole, mut out)
+            whole.clear()
+            if !more && !convert.busy() { mux.finish(mut out) }
+            if out.len() > 0 { std.sys.Net.send(to, out)?; out.clear() }
+            // Too little of the beginning to know what it is stays where it is.
+            going = convert.busy() && convert.todo.len() != left
+        }
+        mux.marks.clear()
+        convert.marks.clear()
+        convert.keys.clear()
+    }
+    std.sys.Net.shutdown_write(to) ?? ()
+}
+
+/// What to delete, for `station _drop`. It's done by a program of its own, as a disk that's asleep takes seconds to wake.
+@derive(std.Json)
+pub struct Drop { file: str, index: str, root: str }
+
+/// Deletes a recording, and the folders under `root` that are empty then.
+pub fn drop(d: Drop) needs { std.sys.Fs } {
+    if d.file != "" { std.sys.Fs.remove(d.file) ?? () }
+    std.sys.Fs.remove(d.index) ?? ()
+    let folder = station.record.parent(d.file)
+    while folder.starts_with("${d.root}/") && d.root.len() > 1 {
+        let left = try { std.sys.Fs.list(folder)?.len() } catch { std.sys.IoError { .. } => 1 }
+        if left > 0 { return }
+        std.sys.Fs.remove_tree(folder) ?? ()
+        folder = station.record.parent(folder)
+    }
+}

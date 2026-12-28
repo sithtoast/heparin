@@ -210,6 +210,31 @@ fn soon(shows: Map<str, Vec<Show>>) -> std.bytes.Bytes {
     out
 }
 
+/// What was planned and recorded.
+pub fn book(folder: str) -> station.plan.Book needs { std.sys.Fs } {
+    try { std.json.decode<station.plan.Book>(std.sys.Fs.read_text("$folder/recordings.json")?)? } catch { _ => station.plan.Book {} }
+}
+
+/// `text` without its end if it's longer than `most`.
+fn short(text: str, most: u64) -> str { if text.len() <= most { text.clone() } else { "${station.log.clean(text, most).trim()}\u{2026}" } }
+
+/// Writes what each channel of the guide shows in the next days, one after the other into `shows.dat`, and where each one is
+/// into `shows.json`: `{"channel": [from, length]}`. A page only ever wants one of them.
+fn save_shows(folder: str, days: Map<str, std.bytes.Bytes>) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let all = std.bytes.Bytes.new()
+    let index = std.bytes.Bytes.new()
+    for id in days.keys_view().to_vec() {
+        let from = all.len()
+        all.push_str("[")
+        if days.get_view(id) is .Some(b) { all.push_bytes(b.view_of()) }
+        all.push_str("]\n")
+        index.push_str("${if from == 0 { "{" } else { ",\n" }}${std.json.encode(id)}:[$from,${all.len() - from}]")
+    }
+    index.push_str(if index.len() == 0 { "{}\n" } else { "}\n" })
+    save("$folder/shows.dat", all)?
+    save("$folder/shows.json", index)?
+}
+
 /// Reads the playlist and the guides. Without `fresh` it uses what was fetched the last time, for when only the choice of
 /// channels has changed.
 pub fn run(s: station.Settings, folder: str, fresh: bool) -> Report needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
@@ -266,6 +291,19 @@ pub fn run(s: station.Settings, folder: str, fresh: bool) -> Report needs { std.
         }
         let shows = Map.new<str, Vec<Show>>()
         let now = std.sys.Clock.wall().ns / 1000000000
+        // What's asked for by its name, and where it comes.
+        let rules = Map.new<str, Vec<u64>>()
+        for rule in book(folder).rules {
+            if rule.timed { continue }
+            let name = station.m3u.lower(rule.title.trim())
+            let list = rules.remove(name) ?? []
+            list.push(rule.id)
+            rules.insert(name, move list)
+        }
+        let coming: Vec<station.plan.Airing> = []
+        let days = Map.new<str, std.bytes.Bytes>()
+        // So that a long list of channels doesn't make it huge.
+        let words: u64 = if wanted.len() > 2000 { 0 } else { 240 }
 
         // Then all there is about those. What one guide has isn't taken from the next as well.
         let path = "$folder/guide.xml.${std.sys.Process.pid()}"
@@ -293,10 +331,23 @@ pub fn run(s: station.Settings, folder: str, fresh: bool) -> Report needs { std.
                                 here.insert(id.clone())
                                 let from = station.guide.moment(station.guide.attribute(d, "start")) ?? 0
                                 let to = station.guide.moment(station.guide.attribute(d, "stop")) ?? from + 3600
-                                if to > now && from < now + SOON {
-                                    let list = shows.remove(id) ?? []
-                                    list.push(Show { from, to, title: station.guide.inside(d, "title") })
-                                    shows.insert(id, move list)
+                                if to > now && from < now + station.plan.DAYS * 86400 {
+                                    let title = station.guide.inside(d, "title")
+                                    let sub = station.guide.inside(d, "sub-title")
+                                    let about = station.guide.inside(d, "desc")
+                                    let episode = station.guide.episode(d)
+                                    let again = station.guide.is_repeat(d)
+                                    if rules.get_view(station.m3u.lower(title)) is .Some(who) {
+                                        for n in 0..who.len() { coming.push(station.plan.Airing { rule: who[n], channel: id.clone(), title: title.clone(), sub: sub.clone(), about: short(about, 1000), episode: episode.clone(), from, to, again }) }
+                                    }
+                                    let day = days.remove(id) ?? std.bytes.Bytes.new()
+                                    day.push_str("${if day.len() == 0 { "" } else { ",\n" }}[$from,$to,${std.json.encode(title)},${std.json.encode(sub)},${std.json.encode(if words == 0 { "" } else { short(about, words) })},${std.json.encode(episode)},$again]")
+                                    days.insert(id.clone(), move day)
+                                    if from < now + SOON {
+                                        let list = shows.remove(id) ?? []
+                                        list.push(Show { from, to, title })
+                                        shows.insert(id, move list)
+                                    }
                                 }
                             }
                         }
@@ -314,6 +365,8 @@ pub fn run(s: station.Settings, folder: str, fresh: bool) -> Report needs { std.
         if failed { fail std.sys.io(.Other(0), path) }
         std.sys.Fs.rename(path, "$folder/guide.xml")?
         save("$folder/soon.json", soon(shows))?
+        save_shows(folder, days)?
+        std.sys.write_text("$folder/coming.json", std.json.encode(coming))?
         std.sys.write_text("$folder/channels.json", std.json.encode(l))?
         true
     } catch { std.sys.IoError { path, .. } => { r.notes.push("can't write to the folder $folder ($path)"); false } }

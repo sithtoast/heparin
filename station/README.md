@@ -21,6 +21,8 @@ To try the pages without a provider, `python3 station/test/demo.py` makes up som
 
 **Watch** plays any channel in the browser, with what's on now and next. Video that browsers can't play (MPEG-2, HEVC, interlaced) is converted, and so is sound other than AAC; the rest stays as it is. It reconnects by itself.
 
+**Recordings** has what's recorded, what's being recorded and what's coming up. See [below](#recording). The Watch page has a Record button too.
+
 **Channels** is for this computer only, unless `manage_from_network` is on. There you can:
 
 - show and hide channels, or whole groups
@@ -48,12 +50,30 @@ They're in [`tv.json`](tv.json). The Settings page changes them, or you can do i
 | `convert`, `mbit` | `true` turns the video into H.264 with whole pictures, at that many megabits a second |
 | `port` | Normally 8090 |
 | `network` | `false` lets only this computer in |
-| `manage_from_network` | `true` lets everyone at home change channels, not only this computer |
+| `manage_from_network` | `true` lets everyone at home change channels and recordings, not only this computer |
 | `refresh_hours` | How often to read the playlist and guides again. Normally 6 |
+| `recordings` | The folder for recordings. Normally `~/Movies/TV recordings` |
+| `before`, `after` | Minutes to record before and after a show from the guide. Normally 1 and 3 |
+| `keep_free` | Recording stops when fewer gigabytes than this are free. Normally 10 |
+| `stay_awake` | `true` keeps the Mac from falling asleep while it records, and when something is planned within 24 hours |
 
 What it read is kept in a folder next to the settings, so it starts without the provider too. That folder and the settings can hold your password, so only you can open the folder, and the settings once the page has saved them. Players never get to see the provider's addresses.
 
 There's no password for players: with `network`, everyone at home can watch.
+
+## Recording
+
+- **By time**: once, or every week on some days. This works without a guide.
+- **From the guide**: one show, or every episode. An episode that's been recorded isn't recorded again, also when you've deleted it. That needs a guide which gives episode numbers or names; otherwise each showing counts as a new one.
+- A series can skip repeats, and keep only the newest few.
+
+The video is stored as it comes, without converting it, as `.ts`. An hour of HD takes around 3 GB. Names follow what Plex and others expect, such as `Show/Season 02/Show - S02E05 - Name.ts`, so you can add the folder to Plex as a TV library.
+
+A recording counts as one of the `streams`. It shares the connection with people who watch the same channel. When all streams are in use, it waits for one to be free, and says so. The plan marks where that may happen.
+
+After an outage, a crash or a new start it goes on in the same file, and says how much is missing. The program has to be running, and the Mac awake: `stay_awake` doesn't help when a laptop's lid is closed, and nothing wakes a Mac that's asleep already.
+
+You can watch a recording in the browser from any moment, also while it's still being made. The plan and the list are in `recordings.json`, next to `edits.json`.
 
 ## What it does with the lists
 
@@ -69,11 +89,13 @@ Some channels send several seconds at once, and then nothing for as long. The pr
 ## What it can't do yet
 
 - Play HLS (`.m3u8`). Such channels are in the playlist, but answer with an error.
-- Record, pause, or go back in time.
+- Pause live TV, or go back in it. A channel that's being recorded can be watched from its beginning on the Recordings page.
+- Skip ads.
+- Wake a Mac that's asleep.
 
 ## Tests
 
-`blood test`, and in `test` (these need Python and FFmpeg, and `station/build/station`):
+`blood test`, and in `test` (these need Python and FFmpeg, and `station/build/station`, or another program that `STATION` names):
 
 | | |
 |---|---|
@@ -82,6 +104,7 @@ Some channels send several seconds at once, and then nothing for as long. The pr
 | `log_test.py` | What the log says about breaks, and what must not be in it |
 | `lumps_test.py` | Channels that send several seconds at once and then pause |
 | `pages_test.py` | Changes and who may make them, streams for browsers, backups, and 20,000 channels |
+| `record_test.py [once, breaks, series or limits]` | Recording by time and by the guide, outages, crashes, a full disk, too few streams, and playing it back |
 | `settings_test.py` | A start without a playlist, saving settings, what takes effect, and who may |
 | `size_test.py` | 20,000 channels and a guide of 250 MB |
 

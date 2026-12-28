@@ -5,16 +5,6 @@ const far = cushion => cushion + (cushion > 5 ? 30 : 15);
 /** With this much waiting while it's paused, it stops fetching, and is live again when it goes on. */
 const ENOUGH = 60;
 
-/** Reads what describes the stream (`moov`): the name that browsers have for its kinds of video and sound. */
-function kindOf(d) {
-  const find = name => { for (let i = 0; i + 4 <= d.length; i++) if (d[i] === name.charCodeAt(0) && d[i + 1] === name.charCodeAt(1) && d[i + 2] === name.charCodeAt(2) && d[i + 3] === name.charCodeAt(3)) return i + 4; return -1; };
-  const hex = n => n.toString(16).padStart(2, "0"), codecs = [];
-  const v = find("avcC"), a = find("esds");
-  if (v > 0) codecs.push("avc1." + hex(d[v + 1]) + hex(d[v + 2]) + hex(d[v + 3]));
-  if (a > 0) { let i = a; while (i < d.length && !(d[i] === 5 && d[i - 13] === 64)) i++; codecs.push("mp4a.40." + (i < d.length ? d[i + 2] >> 3 : 2)); }
-  return `video/mp4; codecs="${codecs.join(", ")}"`;
-}
-
 /** What the log is told about playing. If the program can't be reached it's told later. */
 const notes = [];
 let telling = false;
@@ -156,25 +146,9 @@ class Player {
       };
       live.pump = pump;
 
-      const reader = r.body.getReader();
-      let rest = new Uint8Array(0), head = null;
-      while (!wrong) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        const d = new Uint8Array(rest.length + value.length); d.set(rest); d.set(value, rest.length);
-        // Only whole boxes go on, and each description with the kinds that it's about.
-        let at = 0;
-        while (at + 8 <= d.length) {
-          const size = new DataView(d.buffer, at, 4).getUint32(0);
-          if (size < 8) throw new Error("the stream is damaged");
-          if (at + size > d.length) break;
-          const name = String.fromCharCode(d[at + 4], d[at + 5], d[at + 6], d[at + 7]), box = d.slice(at, at + size);
-          if (name === "ftyp") head = box;
-          else if (name === "moov") { const all = new Uint8Array((head ? head.length : 0) + box.length); if (head) all.set(head); all.set(box, head ? head.length : 0); queue.push({ data: all, kind: kindOf(box) }); head = null; }
-          else queue.push({ data: box });
-          at += size;
-        }
-        rest = d.slice(at);
+      for await (const box of boxes(r.body)) {
+        if (wrong) break;
+        queue.push(box);
         pump();
         if (video.paused && begun && live.ahead() > ENOUGH) { this.idle = !this.wanted; if (this.idle) break; }
       }
@@ -265,8 +239,31 @@ function watch(c) {
   history.replaceState(null, "", "#" + c.id);
   document.title = c.name;
   $("about").hidden = $("controls").hidden = false; $("start").hidden = true;
-  about(); list.again(); list.reveal(shown.indexOf(c));
+  about(); list.again(); list.reveal(shown.indexOf(c)); taping();
   player.play(c.id);
+}
+
+/** Says whether this channel is being recorded. */
+async function taping() {
+  if (!playing) return;
+  const c = playing;
+  try {
+    const all = await get("/api/recordings"), t = all.tapes.find(x => x.channel === c.id && x.state === "recording");
+    if (c !== playing) return;
+    $("taped").textContent = t ? `Recording until ${time(t.ends)}` : "";
+  } catch {}
+}
+/** Offers what can be recorded of this channel now. */
+function offer() {
+  const c = playing, now = Math.floor(Date.now() / 1000), next = current(soon[c.guide]).slice(0, 4), box = $("offers");
+  const take = (path, what, done) => async () => {
+    try { await send(path, what); $("recording").close(); toast(done); setTimeout(taping, 1200); } catch (e) { $("recordwrong").textContent = e.message[0].toUpperCase() + e.message.slice(1) + "."; }
+  };
+  $("recordname").textContent = `Record ${c.name}`; $("recordwrong").textContent = "";
+  $("recordmore").href = "/recordings#new=" + c.id;
+  box.replaceChildren(...next.map(s => make("li", {}, make("button", { onclick: take("/api/record", { channel: c.id, title: s[2], from: s[0], to: s[1] }, `${s[2]} is planned`) }, make("span", { text: s[2] }), make("small", { text: s[0] <= now ? `now, until ${time(s[1])}` : `${time(s[0])} to ${time(s[1])}` })))),
+    ...[30, 60, 120, 180].map(m => make("li", {}, make("button", { onclick: take("/api/record", { channel: c.id, title: c.name, from: now, to: now + m * 60, exact: true }, `Recording until ${time(now + m * 60)}`) }, make("span", { text: m < 60 ? `The next ${m} minutes` : m === 60 ? "The next hour" : `The next ${m / 60} hours` }), make("small", { text: `until ${time(now + m * 60)}` })))));
+  $("recording").showModal();
 }
 
 /** One channel up or down in the list. */
@@ -281,7 +278,7 @@ async function load() {
   try {
     const got = await get("/api/channels");
     channels = got.channels; for (const c of channels) c.plain = plain(c.name);
-    $("manage").hidden = !got.may_change; $("settings").hidden = $("log").hidden = !got.may_set; setUp = got.set_up; maySet = got.may_set;
+    $("manage").hidden = $("record").hidden = !got.may_change; $("settings").hidden = $("log").hidden = !got.may_set; setUp = got.set_up; maySet = got.may_set;
     groups($("group"), channels);
     if (playing) playing = channels.find(c => c.id === playing.id) || playing;
     if (!channels.length && got.reading) setTimeout(load, 1500);
@@ -290,6 +287,8 @@ async function load() {
 }
 async function guide() { try { soon = await get("/api/soon"); } catch {} sift(); about(); }
 
+$("record").addEventListener("click", offer);
+$("recordcancel").addEventListener("click", () => $("recording").close());
 $("search").addEventListener("input", sift);
 $("group").addEventListener("change", sift);
 $("start").addEventListener("click", () => player.go_on());
@@ -325,7 +324,7 @@ const stir = () => { $("screen").classList.add("stirred"); clearTimeout(still); 
 for (const e of ["pointermove", "pointerdown"]) $("screen").addEventListener(e, x => { if (x.pointerType !== "touch") stir(); });
 for (const e of ["click", "focusin"]) $("screen").addEventListener(e, stir);
 document.addEventListener("keydown", e => {
-  if (e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+  if ($("recording").open || e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
   const does = { ArrowDown: () => step(1), ArrowUp: () => step(-1), PageDown: () => step(1), PageUp: () => step(-1), f: full, m: () => { video.muted = !video.muted; } }[e.key];
   if (does) { e.preventDefault(); does(); }
 });
@@ -334,6 +333,6 @@ document.addEventListener("keydown", e => {
   await load(); await guide();
   const c = channels.find(x => x.id === location.hash.slice(1));
   if (c) watch(c);
-  setInterval(() => { if (!document.hidden) { if (shown.length) list.again(); about(); } }, 60000);
+  setInterval(() => { if (!document.hidden) { if (shown.length) list.again(); about(); taping(); } }, 60000);
   setInterval(() => { load(); guide(); }, 900000);
 })();

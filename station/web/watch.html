@@ -8,7 +8,7 @@
 </head>
 <body class="watch">
 <header class="top">
-  <nav aria-label="Pages"><a href="/" aria-current="page">Watch</a><a href="/channels" id="manage" hidden>Channels</a><a href="/settings" id="settings" hidden>Settings</a><a href="/log" id="log" hidden>Log</a></nav>
+  <nav aria-label="Pages"><a href="/" aria-current="page">Watch</a><a href="/recordings">Recordings</a><a href="/channels" id="manage" hidden>Channels</a><a href="/settings" id="settings" hidden>Settings</a><a href="/log" id="log" hidden>Log</a></nav>
 </header>
 <main>
   <section class="stage" aria-label="Player">
@@ -26,7 +26,7 @@
       </div>
     </div>
     <div class="about" id="about" hidden>
-      <h1 id="name"></h1>
+      <div class="title"><h1 id="name"></h1><span id="taped" role="status"></span><button id="record" hidden>Record</button></div>
       <ol class="shows" id="shows"></ol>
     </div>
   </section>
@@ -38,6 +38,8 @@
     <div class="list" id="list"></div>
   </section>
 </main>
+<dialog id="recording" aria-labelledby="recordname"><div class="offer"><h2 id="recordname"></h2><ul class="found" id="offers"></ul><p class="wrong" id="recordwrong" role="alert"></p><div class="row end"><a href="/recordings" id="recordmore">Other times and series</a><button id="recordcancel">Cancel</button></div></div></dialog>
+<div class="toast" id="toast" role="status"></div>
 <script src="/common.js"></script>
 <script src="/watch.js"></script>
 </body>

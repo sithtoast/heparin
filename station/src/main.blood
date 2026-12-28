@@ -22,10 +22,26 @@ fn channel() -> u8 needs { angiogram.Mac, relay.sound.Mac, std.sys.Process, std.
     } catch { _ => 1 }
 }
 
+/// Reads what the program that started this one has for it.
+fn told() -> str needs { std.sys.Stdio } fails { std.Malformed } {
+    let b = std.bytes.Bytes.new()
+    while (std.sys.Stdio.read_in(mut b) ?? 0) > 0 {}
+    b.to_str()?
+}
+
 /// `station SETTINGS`
 pub fn main() -> u8 needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.Clock, std.sys.Stdio, std.sys.Env, std.sys.Fs } {
     let args = std.os.args()
     if args.len() == 1 && args[0] == "_channel" { provide { angiogram.Mac, relay.sound.Mac } { return channel() } }
+    if args.len() == 1 && args[0] == "_record" {
+        return try { station.record.run(std.json.decode<station.record.Job>(told()?)?)?; 0 } catch { _ => 1 }
+    }
+    if args.len() == 1 && args[0] == "_drop" {
+        return try { station.film.drop(std.json.decode<station.film.Drop>(told()?)?); 0 } catch { _ => 1 }
+    }
+    if args.len() == 1 && args[0] == "_film" {
+        provide { angiogram.Mac, relay.sound.Mac } { return try { station.film.run(std.json.decode<station.film.Job>(told()?)?)?; 0 } catch { _ => 1 } }
+    }
     // `_rebuild` does the same without fetching anything.
     let refresh = args.len() == 2 && (args[0] == "_refresh" || args[0] == "_rebuild")
     if args.len() != 1 && !refresh {
@@ -42,7 +58,7 @@ pub fn main() -> u8 needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.
         // Only for this user: the addresses in it often have a password.
         std.sys.Fs.create_dir_mode(folder(path), 448) ?? ()
         if !(std.sys.Fs.exists(folder(path)) ?? false) { std.sys.Stdio.eprintln("station: can't make the folder ${folder(path)}"); return 1 }
-        station.front.run(path, settings)?
+        station.front.run(path, settings, std.sys.Env.var_non_empty("HOME") ?? "")?
         0
     } catch {
         Wrong { why } => { std.sys.Stdio.eprintln("station: $why"); 2 },

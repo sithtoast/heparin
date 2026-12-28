@@ -242,6 +242,17 @@ fn Mux.end_video(mut m: Mux, mut out: std.bytes.Bytes) needs { relay.sound.Mac }
     m.last.push(Sample { data: move c.data, at, shown: shown - at, key })
 }
 
+/// Nothing follows, so what has gathered goes out as well.
+pub fn Mux.finish(mut m: Mux, mut out: std.bytes.Bytes) needs { relay.sound.Mac } {
+    m.end_video(mut out)
+    m.end_sound()
+    if m.last.len() > 0 {
+        m.last[0].lasts = if m.pictures.len() > 0 { m.pictures[m.pictures.len() - 1].lasts } else { 3003 }
+        m.pictures.append_move(std.mem.take(mut m.last))
+    }
+    m.flush(mut out)
+}
+
 /// A keyframe came, with these headers if it has any. Players only take a new beginning together with one.
 fn Mux.headers(mut m: Mux, sps: Vec<u8>, pps: Vec<u8>) {
     if m.changed { m.start.clear(); m.changed = false }

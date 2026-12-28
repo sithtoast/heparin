@@ -4,17 +4,6 @@ const chosen = new Set();
 let setUp = true;
 let last = -1, dragged = null;
 
-function toast(text, wrong) {
-  const t = $("toast");
-  t.textContent = text; t.classList.toggle("wrong", !!wrong); t.classList.add("up");
-  clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.remove("up"), wrong ? 7000 : 2500);
-}
-
-async function send(path, what) {
-  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(what) });
-  if (!r.ok) throw new Error((await r.text()).trim() || `the server said ${r.status}`);
-}
-
 /** Makes a change and shows what came of it. */
 async function change(path, what, done) {
   try { await send(path, what); await load(); if (done) toast(done); return true; }

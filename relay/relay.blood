@@ -138,6 +138,8 @@ pub struct Viewer {
     behind: u64 = 0,
     /// It wants all there is at once.
     all: bool = false,
+    /// It's a recording, which wants the same.
+    records: bool = false,
     /// For how long it has had nothing left to play, and how long that was when it's over, in milliseconds.
     dry: u64 = 0,
     dried: u64 = 0,
@@ -760,7 +762,7 @@ fn Relay.begin(mut r: Relay, mut v: Viewer, now: u64) {
     v.lead.push_str("HTTP/1.1 200 OK\r\nContent-Type: $kind\r\nCache-Control: no-store\r\nX-Cushion: $behind\r\nConnection: close\r\n\r\n")
     v.streaming = true
     r.place(mut v, at, now)
-    let who = if r.mux.len() > 0 { "a browser" } else if v.all { "what serves browsers" } else { "a player" }
+    let who = if r.mux.len() > 0 { "a browser" } else if v.records { "a recording" } else if v.all { "what serves browsers" } else { "a player" }
     r.tell(false, "$who starts ${secs(ahead(r.newest(), v.time) / 90)} behind the newest video, after waiting ${secs((now - v.since) / MS)}")
     if r.mux.len() > 0 { v.lead.push_bytes(r.mux[0].start); return }
     v.lead.push_bytes(r.fix.pat)
@@ -790,7 +792,8 @@ fn Relay.reply(mut r: Relay, mut v: Viewer, now: u64) {
     v.request.clear()
     let name = if r.mux.len() > 0 { "GET /stream.mp4" } else { "GET /stream.ts" }
     if text.starts_with("$name ") || text.starts_with("$name?") {
-        v.all = text.starts_with("$name?all ")
+        v.records = text.starts_with("$name?rec ")
+        v.all = v.records || text.starts_with("$name?all ")
         r.begin(mut v, now)
         return
     }
