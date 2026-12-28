@@ -17,6 +17,8 @@ const MOST_BODY: u64 = 4194304
 const LOG_PIECE: u64 = 400000
 const MOST_NOTES: u64 = 120
 const OWN: u64 = relay.LISTENER + 1
+/// How often to look for new files in the folders, in ms.
+const RENEW: u64 = 10800000
 /// Changes often come several at a time, so the guide is made again this long after the last one.
 const SETTLE: u64 = 1000
 
@@ -134,6 +136,8 @@ pub linear struct Front {
     /// The job only makes the guide again, and when the next such job is due (0: none is).
     quick: bool = false,
     rebuild_at: u64 = 0,
+    /// When to look for new files in the folders.
+    renew_at: u64 = 0,
     report: heparin.refresh.Report,
     shelf: Shelf,
     /// What keeps the last hour of channels, and how many times that was started.
@@ -145,6 +149,7 @@ pub linear struct Front {
 
 fn Front.load(mut f: Front) needs { std.sys.Fs } {
     f.base = heparin.refresh.load(f.folder)
+    heparin.folders.join(mut f.base, f.settings.folders)
     if f.settings.guide_channel { heparin.board.join(mut f.base) }
     f.arrange()
     f.load_coming()
@@ -323,7 +328,7 @@ fn Front.may_change(f: Front, c: Client) -> bool { f.settings.manage_from_networ
 fn Front.list(f: Front, c: Client, all: bool) -> str {
     let out = std.bytes.Bytes.with_capacity(f.rows.len() * 200 + 200)
     let may = f.may_change(c)
-    out.push_str("{\"version\":${f.version},\"may_change\":$may,\"may_set\":${c.own},\"rewind\":${f.settings.rewind},\"set_up\":${f.settings.playlist != ""},\"reading\":${f.job.len() > 0 && !f.quick},\"channels\":[")
+    out.push_str("{\"version\":${f.version},\"may_change\":$may,\"may_set\":${c.own},\"rewind\":${f.settings.rewind},\"set_up\":${f.settings.playlist != "" || f.settings.folders.len() > 0},\"reading\":${f.job.len() > 0 && !f.quick},\"channels\":[")
     let first = true
     let edits = Map.new<str, u64>()
     if all { for i in 0..f.edits.channels.len() { edits.insert(f.edits.channels[i].id.clone(), i) } }
@@ -415,15 +420,40 @@ fn Front.set(mut f: Front, body: str, now: u64) -> str needs { std.sys.Fs, std.s
     s.playlist = s.playlist.trim()
     s.guides = tidy(s.guides)
     s.groups = tidy(s.groups)
+    // The name of the folder is a good one for the channel.
+    for i in 0..s.folders.len() {
+        let path = s.folders[i].path.trim()
+        while path.len() > 1 && path.ends_with("/") { path = path[..path.len() - 1].clone() }
+        if s.folders[i].name.trim() == "" { s.folders[i].name = heparin.folders.last(path) }
+    }
     let why = heparin.wrong(s)
     if why != "" { return why }
-    if s.playlist == "" && f.settings.playlist != "" { return "the playlist is missing" }
+    if s.playlist == "" && f.settings.playlist != "" && s.folders.len() == 0 { return "the playlist is missing" }
     if s.playlist != "" { let w = source(s.playlist); if w != "" { return "the playlist: $w" } }
     for i in 0..s.guides.len() { let w = source(s.guides[i]); if w != "" { return "guide ${i + 1}: $w" } }
     s.guide_music = s.guide_music.trim()
     if s.guide_music != "" && s.guide_music != f.settings.guide_music {
         if (std.sys.Fs.list(f.at_home_in(s.guide_music)) ?? []).len() == 0 { return "the folder with music for the guide isn't there, or it's empty" }
     }
+    let used = Set.new<u64>()
+    for x in s.folders { used.insert(x.number) }
+    for i in 0..s.folders.len() {
+        let path = s.folders[i].path.trim()
+        while path.len() > 1 && path.ends_with("/") { path = path[..path.len() - 1].clone() }
+        s.folders[i].path = path.clone()
+        s.folders[i].name = s.folders[i].name.trim()
+        let known = false
+        for x in f.settings.folders { if x.path == path { known = true } }
+        // One that was there already may be on a disk that isn't there now.
+        if !known {
+            let there = try { let _ = std.sys.Fs.list(f.at_home_in(path))?; true } catch { std.sys.IoError { .. } => false }
+            if !there { return "the folder $path isn't there, or this program may not read it" }
+        }
+        // It keeps its number, whatever happens to the others.
+        if s.folders[i].number == 0 { let n = heparin.folders.FIRST; while !used.insert(n) { n += 1 }; s.folders[i].number = n }
+    }
+    let why = heparin.wrong(s)
+    if why != "" { return why }
     if s.port != f.settings.port {
         let port = s.port.to_u16()
         if !is_free(std.sys.SocketAddr.unspecified(port)) || !is_free(std.sys.SocketAddr.localhost(port)) { return "port $port can't be used: another program has it, or it isn't allowed" }
@@ -442,7 +472,12 @@ fn Front.set(mut f: Front, body: str, now: u64) -> str needs { std.sys.Fs, std.s
         f.next_refresh = 0
     } else {
         f.next_refresh = std.num.min(f.next_refresh, now + f.settings.refresh_hours * 3600000 * MS)
-        if old.guide_channel != f.settings.guide_channel { f.load(); f.rebuild_at = now }
+        if old.guide_channel != f.settings.guide_channel || std.json.encode(old.folders) != std.json.encode(f.settings.folders) {
+            // One that's at it still goes by the old settings.
+            if f.quick { if f.take_job() is .Some(c) { std.sys.IoChild.abort(move c) } }
+            f.load()
+            f.rebuild_at = now
+        }
     }
     ""
 }
@@ -557,6 +592,11 @@ fn Front.reply(mut f: Front, mut c: Client, now: u64) needs { std.sys.Fs, std.sy
         c.wish = .Some(Wish { id: 0, mark: f.shelf.marks, made: true })
         c.stage = .Waiting
         c.since = now
+    } else if path.starts_with("/made/own-") && path.ends_with(".ts") && c.own && !head_only {
+        f.shelf.marks += 1
+        c.wish = .Some(Wish { id: 0, mark: f.shelf.marks, made: true, own: path[6..path.len() - 3].clone() })
+        c.stage = .Waiting
+        c.since = now
     } else if path == "/api/soon" {
         if !f.give_file(mut c, "soon.json", "application/json", head_only) { answer(mut c, "200 OK", "application/json", "{}\n", head_only) }
     } else if path == "/api/guide" {
@@ -566,7 +606,7 @@ fn Front.reply(mut f: Front, mut c: Client, now: u64) needs { std.sys.Fs, std.sy
     } else if path == "/status" {
         answer(mut c, "200 OK", "application/json", f.status(), head_only)
     } else if f.rows.len() == 0 {
-        refuse(mut c, if f.job.len() > 0 { "still reading the playlist" } else { if f.settings.playlist == "" { "there's no playlist yet: open http://127.0.0.1:${f.settings.port}/settings on the computer that this runs on" } else { "there are no channels yet: see $here/status" } })
+        refuse(mut c, if f.job.len() > 0 { "still reading the playlist" } else { if f.settings.playlist == "" && f.settings.folders.len() == 0 { "there's no playlist yet: open http://127.0.0.1:${f.settings.port}/settings on the computer that this runs on" } else { "there are no channels yet: see $here/status" } })
     } else if path == "/playlist.m3u" {
         answer(mut c, "200 OK", "audio/x-mpegurl; charset=utf-8", f.playlist(here, false), head_only)
     } else if path == "/hls.m3u" {
@@ -776,7 +816,8 @@ fn Front.stop(mut f: Front, i: u64) needs { std.sys.Process } {
 
 /// Where a channel comes from: the provider, or this program itself.
 fn Front.address(f: Front, place: u64) -> str {
-    if f.rows[place].now.id == heparin.board.ID { "http://127.0.0.1:${f.settings.port}/made/guide.ts" } else { f.rows[place].now.url.clone() }
+    let id = f.rows[place].now.id.clone()
+    if id == heparin.board.ID { "http://127.0.0.1:${f.settings.port}/made/guide.ts" } else if heparin.folders.is_made(id) { "http://127.0.0.1:${f.settings.port}/made/$id.ts" } else { f.rows[place].now.url.clone() }
 }
 
 /// Starts a channel, or what makes it ready for browsers. Says why not, or nothing.
@@ -797,13 +838,13 @@ fn Front.begin(mut f: Front, id: str, web: bool, now: u64) -> str needs { std.sy
     let free: Option<u64> = .None
     let least: u64 = 2
     for i in 0..f.runs.len() {
-        if f.runs[i].web || f.runs[i].id == heparin.board.ID { continue }
+        if f.runs[i].web || heparin.folders.is_made(f.runs[i].id) { continue }
         busy += 1
         if f.viewers(f.runs[i].id, false) > 0 { continue }
         let need = f.need_of(f.runs[i].id)
         if need < least { free = .Some(i); least = need }
     }
-    let made = id == heparin.board.ID
+    let made = heparin.folders.is_made(id)
     if !made && f.settings.streams > 0 && busy >= f.settings.streams {
         // One that only goes on in case someone comes back makes room.
         let .Some(i) = free else { return "all ${f.settings.streams} streams are in use" }
@@ -959,8 +1000,9 @@ fn Front.tend(mut f: Front, now: u64) needs { std.sys.Process, std.sys.Stdio, st
 /// Starts reading the playlist and the guide again when it's time, and takes over what came of it.
 fn Front.refresh(mut f: Front, now: u64) needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } {
     if f.job.len() == 0 {
-        let whole = f.settings.playlist != "" && now >= f.next_refresh
-        if !whole && (f.rebuild_at == 0 || now < f.rebuild_at) { return }
+        let own = f.settings.folders.len() > 0
+        let whole = (f.settings.playlist != "" || own) && now >= f.next_refresh
+        if !whole && (f.rebuild_at == 0 || now < f.rebuild_at) && !(own && now >= f.renew_at) { return }
         f.quick = !whole
         f.rebuild_at = 0
         if start(f.program, [if whole { "_refresh" } else { "_rebuild" }, f.path.clone()], "") is .Some(c) {
@@ -983,6 +1025,11 @@ fn Front.refresh(mut f: Front, now: u64) needs { std.sys.Process, std.sys.Stdio,
     if f.take_job() is .Some(c) { std.sys.IoChild.abort(move c) }
     let old = f.report.clone()
     f.report = try { std.json.decode<heparin.refresh.Report>(f.said.to_str()?)? } catch { _ => heparin.refresh.Report { notes: ["reading the playlist broke off"] } }
+    let left: u64 = 0
+    for x in f.report.folders { left += x.left }
+    f.renew_at = now + (if left > 0 { 0 } else { RENEW }) * MS
+    for note in f.report.news { f.log.add(false, "", note) }
+    f.report.news.clear()
     if f.quick {
         // It fetched nothing, so what went wrong the last time still counts.
         f.report.notes = old.notes.clone()
@@ -996,7 +1043,7 @@ fn Front.refresh(mut f: Front, now: u64) needs { std.sys.Process, std.sys.Stdio,
         let films = if f.report.films > 0 { ", without ${f.report.films} films and episodes" } else { "" }
         let others = if f.report.others > 0 { ", without ${f.report.others} of a kind that can't be played" } else { "" }
         std.sys.Stdio.eprintln("${f.report.channels} channels, ${f.report.with_guide} of them with a guide$films$others")
-        said = "read the playlist: ${f.report.channels} channels, ${f.report.with_guide} of them with a guide$films$others. "
+        said = "${if f.settings.playlist == "" { "looked at the folders" } else { "read the playlist" }}: ${f.report.channels} channels, ${f.report.with_guide} of them with a guide$films$others. "
     }
     // Trouble is often over soon.
     let whole = f.report.ok
@@ -1130,7 +1177,7 @@ pub fn run(path: str, settings: heparin.Settings, home: str) needs { std.sys.Pro
     if f.rows.len() > 0 { std.sys.Stdio.eprintln("${f.shown} channels from the last time") }
     f.where_it_is()
     f.log.add(false, "", "Heparin ${f.version_text}, starts on port ${f.settings.port}, with a delay of ${f.settings.cushion} s, ${f.settings.streams} streams at once and ${f.shown} channels")
-    if settings.playlist == "" { std.sys.Stdio.eprintln("there's no playlist yet: put one in on the settings page") }
+    if settings.playlist == "" && settings.folders.len() == 0 { std.sys.Stdio.eprintln("there's no playlist yet: put one in on the settings page") }
     let ready: Vec<std.sys.PollEvent> = Vec.with_capacity(std.sys.POLL_BATCH)
     let open = true
     while open {

@@ -1,0 +1,299 @@
+/// Brings pictures of any size, shape and colours to one: in the middle of a black screen, with the colours of HD video.
+namespace films.fit
+
+/// Which dots to mix for each one that comes out, and how much of each, in parts of 16384.
+priv struct Mix { taps: u64, from: Vec<u64>, parts: Vec<i32> }
+
+pub struct Fit {
+    pub w: u64,
+    pub h: u64,
+    shape: films.film.Shape,
+    turned: u32,
+    /// The size that everything below is for.
+    size: [u64; 2] = [0; 2],
+    /// What to take of a picture, and where it goes.
+    take: [u64; 4] = [0; 4],
+    put: [u64; 4] = [0; 4],
+    across: Vec<Mix> = [],
+    down: Vec<Mix> = [],
+    recolor: Option<[i32; 8]> = .None,
+    /// Room for a picture that was turned or recoloured, and for one that's only as wide as it's going to be.
+    whole: std.bytes.Bytes,
+    narrow: std.bytes.Bytes,
+}
+
+/// For pictures that look as `shape` says and have to be turned to the right by some quarters. `w` and `h` have to be even.
+pub fn new(shape: films.film.Shape, turned: u32, w: u64, h: u64) -> Fit { Fit { w, h, shape, turned: turned & 3, whole: std.bytes.Bytes.new(), narrow: std.bytes.Bytes.new() } }
+
+/// The curve that keeps edges sharp (Catmull-Rom), or a slope that takes in all of what one dot replaces.
+priv fn weight(d: f64, wide: f64) -> f64 {
+    let x = std.f64.abs(d)
+    if wide > 1.0 { return std.f64.max(1.0 - x / wide, 0.0) }
+    if x < 1.0 { 1.0 - 2.5 * x * x + 1.5 * x * x * x } else if x < 2.0 { 2.0 - 4.0 * x + 2.5 * x * x - 0.5 * x * x * x } else { 0.0 }
+}
+
+/// `n` dots from `len` dots.
+priv fn mix(len: u64, n: u64) -> Mix {
+    let step = len.to_f64() / n.to_f64()
+    let wide = std.f64.max(step, 1.0)
+    let reach = if step > 1.0 { wide } else { 2.0 }
+    let taps = std.num.min((reach * 2.0).to_u64() + 1, len)
+    let m = Mix { taps, from: [], parts: [] }
+    for i in 0..n {
+        let middle = (i.to_f64() + 0.5) * step - 0.5
+        let first = std.f64.floor(middle - reach).to_i64() + 1
+        let from = std.num.clamp(first, 0, (len - taps).to_i64())
+        let all: Vec<f64> = Vec.filled(taps, 0.0)
+        let sum = 0.0
+        for k in first..first + (reach * 2.0).to_i64() + 1 {
+            let v = weight(k.to_f64() - middle, wide)
+            sum += v
+            // Beyond the edge it goes on as it was there.
+            let at = std.num.clamp(k, from, from + taps.to_i64() - 1) - from
+            all[at.to_u64()] += v
+        }
+        let left: i32 = 16384
+        let most: u64 = 0
+        let base = m.parts.len()
+        for k in 0..taps {
+            let v = std.f64.floor(all[k] / sum * 16384.0 + 0.5).to_i32()
+            m.parts.push(v)
+            left -= v
+            if v > m.parts[base + most] { most = k }
+        }
+        m.parts[base + most] += left
+        m.from.push(from.to_u64())
+    }
+    m
+}
+
+/// How to get from one recipe to that of HD video: brightness from the other three, then both colours. In parts of 16384.
+priv fn recipe(s: films.film.Shape) -> Option<[i32; 8]> {
+    if s.recipe == 709 && !s.full { return .None }
+    let (r, b): (f64, f64) = if s.recipe == 709 { (0.2126, 0.0722) } else { (0.299, 0.114) }
+    // What a step of brightness and of colour is, next to those that come out.
+    let (light, color): (f64, f64) = if s.full { (219.0 / 255.0, 224.0 / 255.0) } else { (1.0, 1.0) }
+    let out: [i32; 8] = [0; 8]
+    out[0] = part(light)
+    out[1] = if s.full { 0 } else { 16 }
+    for i in 0..2u64 {
+        let (u, v): (f64, f64) = if i == 0 { (1.0, 0.0) } else { (0.0, 1.0) }
+        let red = 2.0 * (1.0 - r) * v
+        let blue = 2.0 * (1.0 - b) * u
+        let green = 0.0 - (r * red + b * blue) / (1.0 - r - b)
+        let y = 0.2126 * red + 0.7152 * green + 0.0722 * blue
+        out[2 + i] = part(y * 219.0 / 224.0 * color)
+        out[4 + i] = part((blue - y) / 1.8556 * color)
+        out[6 + i] = part((red - y) / 1.5748 * color)
+    }
+    .Some(out)
+}
+
+priv fn part(v: f64) -> i32 { std.f64.floor(v * 16384.0 + 0.5).to_i32() }
+
+priv fn even(v: f64) -> u64 { (v / 2.0 + 0.5).to_u64() * 2 }
+
+/// Works everything out for pictures of `w` by `h`.
+priv fn Fit.plan(mut f: Fit, w: u64, h: u64) {
+    f.size = [w, h]
+    let s = f.shape
+    let fits = (s.of[0] == 0 || s.of[0] == w && s.of[1] == h) && s.w > 1 && s.h > 1 && s.x + s.w <= w && s.y + s.h <= h
+    // Only whole dots of colour can be cut off.
+    f.take = if fits { [s.x / 2 * 2, s.y / 2 * 2, s.w, s.h] } else { [0, 0, w, h] }
+    let (wide, high) = if fits && s.wide > 0.0 && s.high > 0.0 { (s.wide.to_f64(), s.high.to_f64()) } else { (w.to_f64(), h.to_f64()) }
+    let k = std.f64.min(f.w.to_f64() / wide, f.h.to_f64() / high)
+    let (pw, ph) = (std.num.clamp(even(wide * k), 2, f.w), std.num.clamp(even(high * k), 2, f.h))
+    f.put = [(f.w - pw) / 4 * 2, (f.h - ph) / 4 * 2, pw, ph]
+    f.across = [mix(f.take[2], pw), mix((f.take[2] + 1) / 2, pw / 2)]
+    f.down = [mix(f.take[3], ph), mix((f.take[3] + 1) / 2, ph / 2)]
+    f.recolor = recipe(s)
+}
+
+/// Shows a picture on the screen, which is `w * h * 3 / 2` bytes in `out`.
+pub fn Fit.show(mut f: Fit, s: films.pictures.Shot, mut out: std.bytes.Bytes) needs { std.tasks.Tasks } {
+    let (w, h) = if f.turned & 1 == 1 { (s.h, s.w) } else { (s.w, s.h) }
+    let line = (w + 1) / 2 * 2
+    if s.w < 2 || s.h < 2 || s.pixels.len() < s.w * s.h + (s.w + 1) / 2 * 2 * ((s.h + 1) / 2) { return }
+    if f.size[0] != w || f.size[1] != h { f.plan(w, h) }
+    out.resize(f.w * f.h * 3 / 2, 0)
+    let spare = std.mem.take(mut f.whole)
+    let changed = f.turned != 0 || f.recolor.is_some()
+    if changed {
+        spare.resize(w * h + line * ((h + 1) / 2), 0)
+        if f.turned != 0 { turn(s, f.turned, w, h, mut spare.slice_mut(0, w * h + line * ((h + 1) / 2))) } else { let n = spare.len(); let _ = std.slice.copy_bytes(mut spare.slice_mut(0, n), s.pixels.view_of()[0..n]) }
+        if f.recolor is .Some(r) { recolored(mut spare, w, h, r) }
+    }
+    let from: [u8] = if changed { spare } else { s.pixels }
+    let (x, y, tw, th) = (f.take[0], f.take[1], f.take[2], f.take[3])
+    let (px, py, pw, ph) = (f.put[0], f.put[1], f.put[2], f.put[3])
+    let place = f.w * f.h
+    if tw == f.w && th == f.h && pw == f.w && ph == f.h && w == f.w {
+        let _ = std.slice.copy_bytes(mut out.slice_mut(0, place), from[y * w..y * w + place])
+        let c = w * h + y / 2 * line
+        let _ = std.slice.copy_bytes(mut out.slice_mut(place, place * 3 / 2), from[c..c + place / 2])
+    } else {
+        let narrow = std.mem.take(mut f.narrow)
+        for (n, base, stride, rows, step, ox, oy, hole, start, end) in [
+            (0u64, y * w + x, w, th, 1u64, px, py, 16u8, 0u64, place),
+            (1u64, w * h + y / 2 * line + x, line, (th + 1) / 2, 2u64, px, py / 2, 128u8, place, place * 3 / 2),
+        ] {
+            scale(from[base..], stride, rows, step, f.across[n], f.down[n], mut narrow, mut out.slice_mut(start, end), f.w, ox, oy, hole)
+        }
+        f.narrow = move narrow
+    }
+    f.whole = move spare
+}
+
+/// First makes rows as wide as they're going to be, and then mixes those. `step` is 2 for two colours next to each other.
+priv fn scale(from: [u8], stride: u64, rows: u64, step: u64, across: Mix, down: Mix, mut narrow: std.bytes.Bytes, mut out: [u8], line: u64, x: u64, y: u64, hole: u8) needs { std.tasks.Tasks } {
+    let wide = across.from.len() * step
+    let high = down.from.len()
+    narrow.resize(wide * rows, 0)
+    std.tasks.par_for_chunks_mut(mut narrow.slice_mut(0, wide * rows), wide * 32, |k, mut some| {
+        for i in 0..some.len() / wide {
+            let r = k * 32 + i
+            squeeze(from[r * stride..std.num.min((r + 1) * stride, from.len())], step, across, mut some[i * wide..(i + 1) * wide])
+        }
+    })
+    let all: [u8] = narrow
+    std.tasks.par_for_chunks_mut(mut out, line * 32, |k, mut some| {
+        let sums: Vec<i32> = Vec.filled(wide, 0i32)
+        for i in 0..some.len() / line {
+            let r = k * 32 + i
+            let row = i * line
+            if r < y || r >= y + high { std.slice.fill(mut some[row..row + line], hole); continue }
+            std.slice.fill(mut some[row..row + x], hole)
+            std.slice.fill(mut some[row + x + wide..row + line], hole)
+            std.slice.fill(mut sums, 8192i32)
+            let n = r - y
+            for t in 0..down.taps {
+                let a = down.from[n] + t
+                add(mut sums, all[a * wide..(a + 1) * wide], down.parts[n * down.taps + t])
+            }
+            settle(sums, mut some[row + x..row + x + wide])
+        }
+    })
+}
+
+@overflow(wrap)
+priv fn squeeze(from: [u8], step: u64, m: Mix, mut out: [u8]) {
+    for i in 0..m.from.len() {
+        let parts: [i32] = m.parts[i * m.taps..(i + 1) * m.taps]
+        for s in 0..step {
+            let v: i32 = 8192
+            let at = m.from[i] * step + s
+            for p in parts { v += from[at].to_i32() * p; at += step }
+            out[i * step + s] = std.num.clamp(v >> 14, 0, 255).to_u8()
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn add(mut sums: [i32], row: [u8], part: i32) {
+    if part == 0 || row.len() < sums.len() { return }
+    for i in 0..sums.len() { sums[i] += row[i].to_i32() * part }
+}
+
+@overflow(wrap)
+priv fn settle(sums: [i32], mut out: [u8]) {
+    if sums.len() < out.len() { return }
+    for i in 0..out.len() { out[i] = std.num.clamp(sums[i] >> 14, 0, 255).to_u8() }
+}
+
+/// Turns a picture to the right by some quarters.
+priv fn turn(s: films.pictures.Shot, quarters: u32, w: u64, h: u64, mut out: [u8]) {
+    let from: [u8] = s.pixels
+    let (line, old) = ((w + 1) / 2 * 2, (s.w + 1) / 2 * 2)
+    for (step, ow, oh, a, astride, b, bstride) in [(1u64, w, h, 0u64, s.w, 0u64, w), (2u64, (w + 1) / 2, (h + 1) / 2, s.w * s.h, old, w * h, line)] {
+        for y in 0..oh { for x in 0..ow {
+            // Where this dot was.
+            let (px, py) = if quarters == 1 { (y, ow - 1 - x) } else if quarters == 2 { (ow - 1 - x, oh - 1 - y) } else { (oh - 1 - y, x) }
+            for k in 0..step { out[b + y * bstride + x * step + k] = from[a + py * astride + px * step + k] }
+        } }
+    }
+}
+
+/// Gives a picture the colours of HD video.
+priv fn recolored(mut d: std.bytes.Bytes, w: u64, h: u64, r: [i32; 8]) needs { std.tasks.Tasks } {
+    let line = (w + 1) / 2 * 2
+    let n = d.len()
+    let colors = d.view_of()[w * h..].to_vec()
+    std.tasks.par_for_chunks_mut(mut d.slice_mut(0, w * h), w * 32, |k, mut some| {
+        for i in 0..some.len() / w { let y = k * 32 + i; light(mut some[i * w..(i + 1) * w], colors[y / 2 * line..(y / 2 + 1) * line], r) }
+    })
+    std.tasks.par_for_chunks_mut(mut d.slice_mut(w * h, n), line * 32, |_, mut some| { tint(mut some, r) })
+}
+
+@overflow(wrap)
+priv fn light(mut row: [u8], colors: [u8], r: [i32; 8]) {
+    for x in 0..row.len() {
+        let (u, v) = (colors[x / 2 * 2].to_i32() - 128, colors[x / 2 * 2 + 1].to_i32() - 128)
+        row[x] = std.num.clamp(16 + (((row[x].to_i32() - r[1]) * r[0] + u * r[2] + v * r[3] + 8192) >> 14), 0, 255).to_u8()
+    }
+}
+
+@overflow(wrap)
+priv fn tint(mut d: [u8], r: [i32; 8]) {
+    for i in 0..d.len() / 2 {
+        let (u, v) = (d[i * 2].to_i32() - 128, d[i * 2 + 1].to_i32() - 128)
+        d[i * 2] = std.num.clamp(128 + ((u * r[4] + v * r[5] + 8192) >> 14), 0, 255).to_u8()
+        d[i * 2 + 1] = std.num.clamp(128 + ((u * r[6] + v * r[7] + 8192) >> 14), 0, 255).to_u8()
+    }
+}
+
+/// A picture that's `y` bright all over, with two colours.
+priv fn plain(w: u64, h: u64, y: u8, u: u8, v: u8) -> films.pictures.Shot {
+    let p = std.bytes.Bytes.zeroed(w * h * 3 / 2)
+    for i in 0..w * h { p.set(i, y) }
+    for i in 0..w * h / 4 { p.set(w * h + i * 2, u); p.set(w * h + i * 2 + 1, v) }
+    films.pictures.Shot { pixels: p, w, h, at: 0 }
+}
+
+test "pictures of other shapes go in the middle" {
+    provide { std.tasks.PoolTasks } {
+        let out = std.bytes.Bytes.new()
+        // Older TV, 4 by 3, whose dots aren't square.
+        let f = new(films.film.Shape { w: 720, h: 480, wide: 640.0, high: 480.0, recipe: 709 }, 0, 1920, 1080)
+        f.show(plain(720, 480, 200, 90, 160), mut out)
+        assert out.len() == 1920 * 1080 * 3 / 2 && f.put[0] == 240 && f.put[2] == 1440 && f.put[3] == 1080
+        let row: u64 = 1920 * 500
+        assert out.byte(row + 239) == 16 && out.byte(row + 240) == 200 && out.byte(row + 1679) == 200 && out.byte(row + 1680) == 16
+        let c: u64 = 1920 * 1080 + 1920 * 250
+        assert out.byte(c + 238) == 128 && out.byte(c + 240) == 90 && out.byte(c + 241) == 160 && out.byte(c + 1680) == 128
+        // A wide film in 4K.
+        let f = new(films.film.Shape { w: 3840, h: 1600, wide: 3840.0, high: 1600.0, recipe: 709 }, 0, 1920, 1080)
+        f.show(plain(3840, 1600, 99, 128, 128), mut out)
+        assert f.put[1] == 140 && f.put[3] == 800 && out.byte(1920 * 139 + 5) == 16 && out.byte(1920 * 140 + 5) == 99 && out.byte(1920 * 939 + 5) == 99 && out.byte(1920 * 940 + 5) == 16
+        // One from a phone that was held upright.
+        let f = new(films.film.Shape { w: 720, h: 1280, wide: 720.0, high: 1280.0, recipe: 709 }, 1, 1920, 1080)
+        f.show(plain(1280, 720, 50, 128, 128), mut out)
+        assert f.put[2] == 608 && out.byte(row + 960) == 50 && out.byte(row + 300) == 16
+    }
+}
+
+test "colours of older TV" {
+    // Red as it's stored for older TV and for HD.
+    let .Some(r) = recipe(films.film.Shape { recipe: 601 }) else { return }
+    let row: Vec<u8> = [81, 81]
+    let color: Vec<u8> = [90, 240]
+    light(mut row, color, r)
+    tint(mut color, r)
+    assert row[0] >= 62 && row[0] <= 64 && color[0] >= 101 && color[0] <= 103 && color[1] >= 239 && color[1] <= 241
+    // Grey stays grey, and the full range goes into the usual one.
+    let .Some(r) = recipe(films.film.Shape { recipe: 709, full: true }) else { return }
+    let row: Vec<u8> = [0, 255]
+    light(mut row, [128, 128], r)
+    assert row[0] == 16 && row[1] == 235
+}
+
+test "mixing dots" {
+    for (len, n) in [(720u64, 1920u64), (3840, 1920), (1920, 1920), (3, 100), (100, 3), (1, 2)] {
+        let m = mix(len, n)
+        assert m.from.len() == n
+        for i in 0..n {
+            let sum: i32 = 0
+            for k in 0..m.taps { sum += m.parts[i * m.taps + k] }
+            assert sum == 16384 && m.from[i] + m.taps <= len
+        }
+    }
+}

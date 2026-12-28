@@ -1,0 +1,22 @@
+/// Which of a film's sounds to hear and which of its words to show: what there is, and what to take when
+/// nobody has said.
+namespace films.tracks
+
+/// What someone chose last. The next film goes by it too.
+pub struct Like {
+    /// The language to hear, if one was chosen.
+    pub voice: str = "",
+}
+
+/// The order to try sounds in: the language that was chosen, then those that the film says to take, then the rest.
+pub fn voices(t: [films.webm.Track], like: Like) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for turn in 0..3u64 {
+        for i in 0..t.len() {
+            if t[i].kind != 2 || out.contains(i) { continue }
+            let good: bool = if turn == 0 { !like.voice.is_empty() && films.tongue.name(t[i].tongue) == like.voice } else { turn == 2 || t[i].marked }
+            if good { out.push(i) }
+        }
+    }
+    out
+}

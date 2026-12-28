@@ -439,7 +439,7 @@ function sift() {
   shown = channels.filter(c => (!g || c.group === g) && (!q || c.plain.includes(q) || c.number === q || current(soon[c.guide]).slice(0, 1).some(s => plain(s[2]).includes(q))));
   list.set(shown);
   $("list").classList.toggle("empty", !shown.length);
-  if (!shown.length) list.inner.replaceChildren(channels.length ? make("p", { text: "No channel or show matches." }) : setUp ? make("p", { text: "There are no channels yet." }) : maySet ? make("p", {}, make("a", { href: "/settings", text: "Put in your playlist" }), document.createTextNode(" to get your channels.")) : make("p", { text: "There's no playlist yet. It can be put in on the computer that this program runs on." }));
+  if (!shown.length) list.inner.replaceChildren(channels.length ? make("p", { text: "No channel or show matches." }) : setUp ? make("p", { text: "There are no channels yet." }) : maySet ? make("p", {}, make("a", { href: "/settings", text: "Put in your playlist or a folder with films" }), document.createTextNode(" to get your channels.")) : make("p", { text: "There's no playlist yet. It can be put in on the computer that this program runs on." }));
 }
 
 function about() {

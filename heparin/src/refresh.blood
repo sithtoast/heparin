@@ -17,6 +17,9 @@ pub struct Report {
     films: u64 = 0,
     others: u64 = 0,
     notes: Vec<str> = [],
+    /// What came of the folders with films, and what's new about them for the log.
+    folders: Vec<heparin.folders.State> = [],
+    news: Vec<str> = [],
 }
 
 const PIECE: u64 = 1048576
@@ -187,14 +190,19 @@ pub fn changes(folder: str) -> heparin.edits.Edits needs { std.sys.Fs } {
     try { std.json.decode<heparin.edits.Edits>(std.sys.Fs.read_text("$folder/edits.json")?)? } catch { _ => heparin.edits.Edits {} }
 }
 
+/// A moment as guides write it.
+fn stamp(at: i64) -> str { std.time.format_civil(std.time.utc(std.time.Timestamp { ns: at * 1000000000 }), "%Y%m%d%H%M%S +0000") }
+
 /// Something that's on: when it begins and ends, in seconds since 1970, and what it's called.
 struct Show { from: i64, to: i64, title: str }
 
 /// How far ahead `soon.json` goes, in seconds.
 const SOON: i64 = 43200
+/// How long there have to be shows in it, which is more than it takes until folders are looked at again.
+const LASTS: i64 = 14400
 
 /// What's on now and in the next hours, for the page: `{"channel": [[from, to, "title"], ...]}`.
-fn soon(shows: Map<str, Vec<Show>>) -> std.bytes.Bytes {
+fn soon(shows: Map<str, Vec<Show>>, now: i64) -> std.bytes.Bytes {
     // So that a long list of channels doesn't make it huge.
     let most: u64 = if shows.len() > 3000 { 4 } else { 16 }
     let out = std.bytes.Bytes.new()
@@ -206,7 +214,11 @@ fn soon(shows: Map<str, Vec<Show>>) -> std.bytes.Bytes {
         list.sort_by { a, b => a.from.cmp(b.from) }
         out.push_str("${if first { "" } else { ",\n" }}${std.json.encode(id)}:[")
         first = false
-        for i in 0..std.num.min(most, list.len()) { out.push_str("${if i == 0 { "" } else { "," }}[${list[i].from},${list[i].to},${std.json.encode(list[i].title)}]") }
+        for i in 0..list.len() {
+            // Short shows are gone soon, and there have to be some left until this is made again.
+            if i >= most && (most < 16 || i >= 400 || list[i].from > now + LASTS) { break }
+            out.push_str("${if i == 0 { "" } else { "," }}[${list[i].from},${list[i].to},${std.json.encode(list[i].title)}]")
+        }
         out.push_str("]")
     }
     out.push_str("}\n")
@@ -240,14 +252,16 @@ fn save_shows(folder: str, days: Map<str, std.bytes.Bytes>) needs { std.sys.Fs, 
 
 /// Reads the playlist and the guides. Without `fresh` it uses what was fetched the last time, for when only the choice of
 /// channels has changed.
-pub fn run(s: heparin.Settings, folder: str, fresh: bool) -> Report needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+pub fn run(s: heparin.Settings, folder: str, fresh: bool, home: str) -> Report needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let r = Report {}
-    if s.playlist == "" { r.notes.push("there's no playlist in the settings yet"); return r }
+    let own = s.folders.len() > 0
+    if s.playlist == "" && !own { r.notes.push("there's no playlist in the settings yet"); return r }
     if fresh { clean(folder) }
-    let source = get(s.playlist, "the playlist", folder, false, fresh, mut r.notes)
-    if source == "" { return r }
-    let list = heparin.m3u.parse(read(source))
-    if list.entries.len() == 0 { r.notes.push("the playlist: it has no channels that can be played"); return r }
+    // With folders there's something to show without the provider, too.
+    let source = if s.playlist == "" { "" } else { get(s.playlist, "the playlist", folder, false, fresh, mut r.notes) }
+    if source == "" && !own { return r }
+    let list = if source == "" { heparin.m3u.parse("") } else { heparin.m3u.parse(read(source)) }
+    if source != "" && list.entries.len() == 0 { r.notes.push("the playlist: it has no channels that can be played"); if !own { return r } }
     r.films = list.films
     r.others = list.others
 
@@ -257,7 +271,14 @@ pub fn run(s: heparin.Settings, folder: str, fresh: bool) -> Report needs { std.
         let file = get(from[i], if from.len() == 1 { "the guide" } else { "guide ${i + 1}" }, folder, true, fresh, mut r.notes)
         if file != "" { guides.push(file) }
     }
-    if from.len() == 0 { r.notes.push(NO_GUIDE.clone()) }
+    if from.len() == 0 && s.playlist != "" { r.notes.push(NO_GUIDE.clone()) }
+    let plans: Vec<heparin.folders.Plan> = []
+    let until = std.sys.Clock.now() + heparin.folders.LOOK * 1000000
+    for f in s.folders {
+        let (plan, state) = heparin.folders.renew(folder, f, if f.path.starts_with("~/") && home != "" { "$home${f.path[1..]}" } else { f.path.clone() }, until, mut r.news)
+        plans.push(plan)
+        r.folders.push(state)
+    }
 
     let made = try {
         // First the channels in the guides, to find those in the playlist.
@@ -283,13 +304,15 @@ pub fn run(s: heparin.Settings, folder: str, fresh: bool) -> Report needs { std.
             }
         }
         let l = heparin.lineup.build(list.entries, s.groups, finder, load(folder))
-        if l.channels.len() == 0 { r.notes.push("no channel is in one of the `groups` in the settings"); return r }
+        if l.channels.len() == 0 && list.entries.len() > 0 { r.notes.push("no channel is in one of the `groups` in the settings"); if !own { return r } }
+        for f in s.folders { stations.push_str("${if stations.len() == 1 { "" } else { ",\n" }}[${std.json.encode(heparin.folders.guide(f.path))},${std.json.encode(f.name)}]") }
         if s.guide_channel { stations.push_str("${if stations.len() == 1 { "" } else { ",\n" }}[${std.json.encode(heparin.board.GUIDE)},\"Guide\"]") }
         stations.push_str("]\n")
         save("$folder/stations.json", stations)?
         let wanted = Set.new<str>()
-        // It isn't one of the provider's, so it isn't kept with those.
+        // These aren't the provider's, so they aren't kept with those.
         let shown = l.clone()
+        heparin.folders.join(mut shown, s.folders)
         if s.guide_channel { heparin.board.join(mut shown) }
         for row in heparin.edits.view(shown, changes(folder)) {
             if row.hidden { r.hidden += 1; continue }
@@ -371,12 +394,35 @@ pub fn run(s: heparin.Settings, folder: str, fresh: bool) -> Report needs { std.
                 some.push_str("<channel id=\"$id\"><display-name>Guide</display-name></channel>\n")
                 let day = std.bytes.Bytes.new()
                 let list: Vec<Show> = []
-                let stamp = "%Y%m%d%H%M%S +0000"
                 for p in heparin.board.itself(now, 3) {
-                    let (from, to) = (std.time.utc(std.time.Timestamp { ns: p.from * 1000000000 }), std.time.utc(std.time.Timestamp { ns: p.to * 1000000000 }))
-                    some.push_str("<programme start=\"${std.time.format_civil(from, stamp)}\" stop=\"${std.time.format_civil(to, stamp)}\" channel=\"$id\"><title>${p.title}</title><desc>${p.about}</desc></programme>\n")
+                    some.push_str("<programme start=\"${stamp(p.from)}\" stop=\"${stamp(p.to)}\" channel=\"$id\"><title>${p.title}</title><desc>${p.about}</desc></programme>\n")
                     day.push_str("${if day.len() == 0 { "" } else { ",\n" }}[${p.from},${p.to},${std.json.encode(p.title)},\"\",${std.json.encode(p.about)},\"\",true]")
                     if p.from < now + SOON { list.push(Show { from: p.from, to: p.to, title: p.title.clone() }) }
+                }
+                days.insert(id.clone(), move day)
+                shows.insert(id.clone(), move list)
+                std.sys.Fs.write_all(out, some)?
+            }
+            for i in 0..plans.len() {
+                // They aren't looked through for shows to record by name: those are there already.
+                let name = s.folders[i].name.clone()
+                let id = heparin.folders.guide(s.folders[i].path)
+                if !wanted.contains(id) { continue }
+                let some = std.bytes.Bytes.new()
+                some.push_str("<channel id=\"$id\"><display-name>${heparin.guide.written(name)}</display-name></channel>\n")
+                let day = std.bytes.Bytes.new()
+                let list: Vec<Show> = []
+                for a in plans[i].airings {
+                    let about = heparin.folders.about(a, name)
+                    some.push_str("<programme start=\"${stamp(a.from)}\" stop=\"${stamp(a.to)}\" channel=\"$id\"><title>${heparin.guide.written(a.title)}</title>")
+                    if a.sub != "" { some.push_str("<sub-title>${heparin.guide.written(a.sub)}</sub-title>") }
+                    some.push_str("<desc>${heparin.guide.written(about)}</desc>")
+                    if a.episode != "" { some.push_str("<episode-num system=\"onscreen\">${a.episode}</episode-num>") }
+                    some.push_str("</programme>\n")
+                    r.programmes += 1
+                    if a.to <= now { continue }
+                    day.push_str("${if day.len() == 0 { "" } else { ",\n" }}[${a.from},${a.to},${std.json.encode(a.title)},${std.json.encode(a.sub)},${std.json.encode(about)},${std.json.encode(a.episode)},true]")
+                    if a.from < now + SOON { list.push(Show { from: a.from, to: a.to, title: a.title.clone() }) }
                 }
                 days.insert(id.clone(), move day)
                 shows.insert(id.clone(), move list)
@@ -388,7 +434,7 @@ pub fn run(s: heparin.Settings, folder: str, fresh: bool) -> Report needs { std.
         std.sys.Fs.close(move out)?
         if failed { fail std.sys.io(.Other(0), path) }
         std.sys.Fs.rename(path, "$folder/guide.xml")?
-        save("$folder/soon.json", soon(shows))?
+        save("$folder/soon.json", soon(shows, now))?
         save_shows(folder, days)?
         std.sys.write_text("$folder/coming.json", std.json.encode(coming))?
         std.sys.write_text("$folder/channels.json", std.json.encode(l))?

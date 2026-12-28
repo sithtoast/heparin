@@ -1,0 +1,535 @@
+/// Folders with films and episodes as channels: what's in them, and what they show when. `own` then plays that.
+///
+/// What a channel shows is planned some days ahead and kept, so that the guide and the channel always agree.
+namespace heparin.folders
+
+const MS: u64 = 1000000
+/// How far ahead it's planned, in seconds.
+pub const DAYS: i64 = 3
+const DAY: i64 = 86400
+/// Very short films would make a very long plan. It then only goes on for a day.
+const MOST_AIRINGS: u64 = 3000
+/// When the files change, this much of the plan stays as it is.
+const KEEP: i64 = 10800
+const MOST_FILES: u64 = 20000
+/// Shorter ones aren't worth a place in a guide.
+const SHORTEST: u64 = 5000
+/// How many programs look at files at once, and how many files each one gets.
+const EYES: u64 = 4
+const BATCH: u64 = 8
+/// How long to look at new files before the channels are made of those that are known, and how long at a single one.
+const LOOK: u64 = 20000
+const SLOW: u64 = 15000
+/// Files that broke a program or took too long get another chance after this many seconds. It may have been the disk.
+const AGAIN: i64 = 43200
+const TOO_SLOW: str = "it took too long to open"
+const BROKE: str = "it's damaged"
+
+/// Their numbers begin here, which is after those of most providers.
+pub const FIRST: u64 = 901
+
+@derive(std.Json)
+pub struct File {
+    /// From the folder on.
+    path: str,
+    size: u64 = 0,
+    changed: i64 = 0,
+    ms: u64 = 0,
+    /// Why it can't be shown, or nothing.
+    why: str = "",
+    looked: i64 = 0,
+}
+
+@derive(std.Json)
+pub struct Airing {
+    file: str,
+    from: i64,
+    to: i64,
+    title: str,
+    sub: str = "",
+    episode: str = "",
+    /// All files are shown once before any comes again.
+    round: u64 = 0,
+}
+
+@derive(std.Json)
+pub struct Plan {
+    folder: str = "",
+    shuffle: bool = false,
+    files: Vec<File> = [],
+    airings: Vec<Airing> = [],
+}
+
+/// What came of a folder, for the settings page.
+@derive(std.Json)
+pub struct State {
+    path: str,
+    films: u64 = 0,
+    seconds: u64 = 0,
+    /// Files of kinds that can't be read here.
+    others: u64 = 0,
+    /// How many there are still to look at.
+    left: u64 = 0,
+    /// Those that can't be shown, with why, though not all if there are many.
+    out: Vec<str> = [],
+    outs: u64 = 0,
+    why: str = "",
+}
+
+pub fn id(path: str) -> str { "own-${heparin.lineup.mark(path)}" }
+pub fn guide(path: str) -> str { "heparin.${id(path)}" }
+/// Whether this program makes a channel itself, so that the provider has nothing to do with it.
+pub fn is_made(id: str) -> bool { id == heparin.board.ID || id.starts_with("own-") }
+
+fn place(folder: str, id: str) -> str { "$folder/$id.json" }
+
+pub fn load(folder: str, id: str) -> Plan needs { std.sys.Fs } {
+    try { std.json.decode<Plan>(std.sys.Fs.read_text(place(folder, id))?)? } catch { _ => Plan {} }
+}
+
+/// Adds the folders to the channels of the provider.
+pub fn join(mut l: heparin.lineup.Lineup, folders: Vec<heparin.Folder>) {
+    for f in folders { l.channels.push(heparin.lineup.Channel { id: id(f.path), number: "${f.number}", name: f.name.clone(), group: "Heparin", guide: guide(f.path), url: "" }) }
+}
+
+fn ending(name: str) -> str {
+    let at = name.len()
+    for i in 0..name.len() { if name.byte(i) == 46 { at = i + 1 } }
+    heparin.m3u.lower(name[at..].clone())
+}
+
+/// Whether `all`, with spaces around each word, has a word.
+fn among(all: str, word: str) -> bool { word != "" && !word.contains(" ") && all.contains(" $word ") }
+
+/// The files of a folder and those in it, as far as they could be films. Also counts films of kinds that can't be read.
+fn collect(root: str, inside: str, depth: u64, mut been: Set<str>, mut out: Vec<File>, mut others: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let here = if inside == "" { root.clone() } else { "$root/$inside" }
+    for e in std.sys.Fs.list(here)? {
+        if e.name.starts_with(".") || out.len() >= MOST_FILES { continue }
+        let path = if inside == "" { e.name.clone() } else { "$inside/${e.name}" }
+        let kind = ending(e.name)
+        let good = among(" mkv mp4 m4v mov webm 3gp ", kind)
+        if !good && e.kind == .File {
+            if among(" avi ts m2ts mts mpg mpeg vob wmv flv asf ogv ogm rm rmvb divx m2v iso ", kind) { others += 1 }
+            continue
+        }
+        // This also goes where a link leads.
+        let s: Option<std.sys.Stat> = try { let s = std.sys.Fs.stat("$root/$path")?; .Some(if s.kind == .Symlink { std.sys.Fs.stat(std.sys.Fs.resolve("$root/$path")?)? } else { s }) } catch { std.sys.IoError { .. } => .None }
+        let .Some(s) = s else { continue }
+        if s.kind == .Dir {
+            // One that can't be read isn't a reason to leave out all others.
+            // And with links, there may be more than one way to it.
+            if depth > 0 && been.insert("${s.dev}/${s.inode}") { try { collect(root, path, depth - 1, mut been, mut out, mut others)? } catch { std.sys.IoError { .. } => () } }
+        } else if good && s.kind == .File {
+            let name = heparin.m3u.lower(e.name[..e.name.len() - kind.len() - 1].clone())
+            if name == "sample" || name.ends_with("-sample") || name.ends_with(".sample") { continue }
+            out.push(File { path, size: s.len, changed: s.modified.ns / 1000000000 })
+        }
+    }
+}
+
+/// `text` so that sorting it puts 2 before 10, small and big letters together, and a folder's files next to each other.
+fn sorting(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let low = heparin.m3u.lower(text)
+    let i: u64 = 0
+    while i < low.len() {
+        let c = low.byte(i)
+        if c >= 48 && c <= 57 {
+            let from = i
+            while i < low.len() && low.byte(i) >= 48 && low.byte(i) <= 57 { i += 1 }
+            while from + 1 < i && low.byte(from) == 48 { from += 1 }
+            for _ in i - from..12 { out.push_byte(48) }
+            out.push_str(low[from..i])
+            continue
+        }
+        // A dot or a line in a name is often there for a space.
+        out.push_byte(if c == 47 { 1 } else if c == 46 || c == 95 { 32 } else { c })
+        i += 1
+    }
+    out.to_str() ?? low
+}
+
+fn is_digit(c: u8) -> bool { c >= 48 && c <= 57 }
+fn is_letter(c: u8) -> bool { (c | 32) >= 97 && (c | 32) <= 122 || c > 127 }
+
+/// How many digits there are from `at` on.
+fn digits(s: str, at: u64) -> u64 { let n: u64 = 0; while at + n < s.len() && is_digit(s.byte(at + n)) { n += 1 }; n }
+fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// Where something like `S01E02`, `s1e2` or `1x02` is in a name: where it begins and ends, and the season and episode.
+fn numbered(s: str) -> Option<(u64, u64, u64, u64)> {
+    for i in 0..s.len() {
+        if i > 0 && (is_digit(s.byte(i - 1)) || is_letter(s.byte(i - 1))) { continue }
+        let short = is_digit(s.byte(i))
+        if !short && s.byte(i) | 32 != 115 { continue }
+        let a = if short { i } else { i + 1 }
+        let n = digits(s, a)
+        if n == 0 || n > (if short { 2 } else { 4 }) { continue }
+        let b = a + n
+        // `S01.E02`, too.
+        if !short && b < s.len() && (s.byte(b) == 32 || s.byte(b) == 46) { b += 1 }
+        if b >= s.len() || s.byte(b) | 32 != (if short { 120 } else { 101 }) { continue }
+        let m = digits(s, b + 1)
+        let end = b + 1 + m
+        if m < (if short { 2 } else { 1 }) || m > (if short { 3 } else { 4 }) || (end < s.len() && is_letter(s.byte(end)) && s.byte(end) | 32 != 101) { continue }
+        let season = std.num.parse_u64(s[a..a + n].clone()) ?? 0
+        let episode = std.num.parse_u64(s[b + 1..end].clone()) ?? 0
+        // Two episodes in one file.
+        while end + 1 < s.len() && (s.byte(end) | 32 == 101 || (s.byte(end) == 45 && (s.byte(end + 1) | 32 == 101))) {
+            let k = if s.byte(end) == 45 { end + 2 } else { end + 1 }
+            let more = digits(s, k)
+            if more == 0 { break }
+            end = k + more
+        }
+        return .Some((i, end, season, episode))
+    }
+    .None
+}
+
+/// Words that only say how a film was made, and with which a name is over.
+fn is_technical(w: str) -> bool {
+    among(" 2160p 1080p 1080i 720p 576p 480p uhd bluray blu-ray bdrip brrip dvdrip web-dl webdl webrip hdtv hdrip remux x264 x265 h264 h265 264 265 hevc avc av1 vp9 xvid hdr hdr10 10bit 8bit repack aac ac3 dts ddp5 dd5 ", w)
+}
+/// These say it only in front of others.
+fn is_half(w: str) -> bool { among(" web h dvd 4k nf amzn proper internal ", w)
+}
+
+/// The parts of a path.
+fn parts(path: str) -> Vec<str> { let out: Vec<str> = []; for p in path.split("/") { out.push(p.clone()) }; out }
+pub fn last(path: str) -> str { let all = parts(path); if all.len() == 0 { "" } else { all[all.len() - 1].clone() } }
+
+/// A name as people write it: without dots and lines for spaces, and without what comes after the title.
+fn pretty(raw: str) -> str {
+    let spaced = raw.contains(" ")
+    let flat = std.bytes.Bytes.new()
+    for i in 0..raw.len() { let c = raw.byte(i); flat.push_byte(if c == 95 || (c == 46 && !spaced) { 32 } else { c }) }
+    let words: Vec<str> = []
+    for w in (flat.to_str() ?? raw.clone()).split(" ") {
+        if w == "" { continue }
+        let bare = heparin.m3u.lower(w)
+        while bare.len() > 1 && (bare.starts_with("[") || bare.starts_with("(")) { bare = bare[1..].clone() }
+        while bare.len() > 1 && (bare.ends_with("]") || bare.ends_with(")") || bare.ends_with(",")) { bare = bare[..bare.len() - 1].clone() }
+        if words.len() > 0 && is_technical(bare) {
+            while words.len() > 1 && is_half(heparin.m3u.lower(words[words.len() - 1])) { let _ = words.pop() ?? "" }
+            break
+        }
+        // A year ends a title, too, unless it's all there is or in the middle of it.
+        if words.len() > 0 && bare.len() == 4 && (bare.starts_with("19") || bare.starts_with("20")) && (std.num.parse_u64(bare) ?? 0) > 0 && (w.len() == 6 || !spaced) { words.push("($bare)"); break }
+        words.push(w.clone())
+    }
+    let out = std.text.join(words, " ").trim()
+    while out.starts_with("- ") { out = out[2..].trim() }
+    while out.ends_with(" -") { out = out[..out.len() - 2].trim() }
+    if out == "-" { "" } else { out }
+}
+
+/// Whether a folder is only a part of a show's.
+fn is_season(name: str) -> bool {
+    let low = heparin.m3u.lower(name)
+    for w in ["season", "series", "staffel", "saison", "temporada", "disc", "disk", "specials", "extras"] { if low.starts_with(w) { return true } }
+    low.len() > 1 && low.starts_with("s") && is_digit(low.byte(1))
+}
+
+/// What a file holds, by its name and the folders it's in: the title, that of the episode, and which one it is, as `S01E02`.
+fn titled(path: str) -> (str, str, str) {
+    let parts = parts(path)
+    let file = parts[parts.len() - 1].clone()
+    let name = file[..file.len() - ending(file).len() - 1].clone()
+    let folder = ""
+    for i in 0..parts.len() - 1 { if !is_season(parts[i]) { folder = pretty(parts[i]) } }
+    let .Some((from, to, season, episode)) = numbered(name) else {
+        let title = pretty(name)
+        return (if title == "" { name } else { title }, "", "")
+    }
+    let front = name[..from].clone().trim()
+    while front.ends_with(".") { front = front[..front.len() - 1].trim() }
+    let show = pretty(front)
+    // Names begin with the number when the folder has that of the show.
+    if show == "" || is_season(show) { show = folder }
+    let which = "S${two(season)}E${two(episode)}"
+    let sub = pretty(name[to..].clone())
+    if is_technical(heparin.m3u.lower(sub)) { sub = "" }
+    (if show == "" { name } else { show }, sub, which)
+}
+
+fn seconds(f: File) -> i64 { ((f.ms + 999) / 1000).to_i64() }
+
+/// The files that can be shown, in the order of a round, with what they're sorted by.
+fn order(p: Plan, round: u64) -> Vec<(str, u64)> {
+    let out: Vec<(str, u64)> = []
+    for i in 0..p.files.len() {
+        let f = p.files[i].clone()
+        if f.why == "" && f.ms > 0 { out.push((if p.shuffle { heparin.lineup.mark("$round/${f.path}") } else { sorting(f.path) }, i)) }
+    }
+    out.sort_by { a, b => a.0.cmp(b.0) }
+    out
+}
+
+/// Goes on with the plan until some days from `now`. With `changed`, most of what was to come is planned anew.
+pub fn Plan.extend(mut p: Plan, now: i64, changed: bool) {
+    let good = Map.new<str, i64>()
+    for f in p.files { if f.why == "" && f.ms > 0 { good.insert(f.path.clone(), seconds(f)) } }
+    let kept: Vec<Airing> = []
+    for a in p.airings {
+        // What was on today can still be looked up.
+        if a.to < now - DAY / 4 { continue }
+        if a.to > now && (good.lookup(a.file) != .Some(a.to - a.from) || (changed && a.from >= now + KEEP)) { break }
+        kept.push(a.clone())
+    }
+    p.airings = move kept
+    if good.len() == 0 { return }
+    let at = now
+    let round: u64 = 0
+    let last = ""
+    if p.airings.len() > 0 {
+        let a = p.airings[p.airings.len() - 1].clone()
+        at = std.num.max(at, a.to)
+        round = a.round
+        last = a.file.clone()
+    }
+    let row = order(p, round)
+    let next: u64 = 0
+    if last != "" {
+        let key = if p.shuffle { heparin.lineup.mark("$round/$last") } else { sorting(last) }
+        while next < row.len() && row[next].0.cmp(key) != .Greater { next += 1 }
+    }
+    let count: u64 = p.airings.len()
+    while at < now + DAYS * DAY && (count < MOST_AIRINGS || at < now + DAY) {
+        if next >= row.len() {
+            round += 1
+            row = order(p, round)
+            next = 0
+            if row.len() > 1 && p.files[row[0].1].path == last { next = 1 }
+        }
+        let f = p.files[row[next].1].clone()
+        next += 1
+        let (title, sub, episode) = titled(f.path)
+        let to = at + seconds(f)
+        p.airings.push(Airing { file: f.path.clone(), from: at, to, title, sub, episode, round })
+        last = f.path.clone()
+        at = to
+        count += 1
+    }
+}
+
+/// What's on at a moment.
+pub fn Plan.at(p: Plan, now: i64) -> Option<Airing> {
+    for a in p.airings { if a.from <= now && now < a.to { return .Some(a.clone()) } }
+    .None
+}
+
+@derive(std.Json)
+pub struct Task { files: Vec<str> }
+/// What a file turned out to be.
+@derive(std.Json)
+struct Seen { ms: u64 = 0, why: str = "" }
+
+fn one(path: str) -> Seen needs { std.sys.Fs, std.tasks.Tasks, angiogram.Mac } {
+    try {
+        let r = films.reader.open(path)?
+        let ms = std.num.max(r.length.to_i64(), 0).to_u64() / MS
+        if ms == 0 { return Seen { why: "it doesn't say how long it is" } }
+        if ms < SHORTEST { return Seen { why: "it's shorter than ${SHORTEST / 1000} seconds" } }
+        let v = films.voice.open(path)?
+        if v.is_lost() { return Seen { why: "its sound can't be played: ${v.about()}" } }
+        let p = films.pictures.open(path)?
+        // Some way in, to see whether that works, too.
+        p.seek((ms / 10 * MS).to_i64())
+        let got = p.next().is_some()
+        p.close()
+        if got { Seen { ms } } else { Seen { why: "its pictures can't be decoded" } }
+    } catch { films.pcm.Error { why } => Seen { why } }
+}
+
+/// Looks at files, one after the other, and says a line for each. It's a program of its own, as a damaged file can end it.
+pub fn look(task: Task) needs { std.sys.Fs, std.tasks.Tasks, angiogram.Mac, std.sys.Stdio } fails { std.sys.IoError } {
+    for f in task.files { std.sys.Stdio.write_out("${std.json.encode(one(f))}\n")? }
+}
+
+/// One of the programs that look at files, and which it's at.
+struct Eye { child: std.sys.IoChild, line: std.bytes.Bytes, files: Vec<u64>, next: u64 = 0, since: u64 }
+
+fn take(mut v: Vec<Eye>, i: u64) -> Option<Eye> { try { .Some(v.swap_remove(i)?) } catch { std.NotFound {} => .None } }
+
+/// Looks at those `wanted` of the files, until it's `until`. Those that it didn't get to stay as they were, with nothing in `looked`.
+fn see(root: str, mut files: Vec<File>, wanted: Vec<u64>, until: u64) needs { std.sys.Process, std.sys.Clock } {
+    let program = std.sys.Process.self_path() ?? ""
+    let now = std.sys.Clock.wall().ns / 1000000000
+    let eyes = Vec.new_linear<Eye>()
+    let rest: Vec<u64> = wanted.clone()
+    rest.reverse()
+    loop {
+        let time = std.sys.Clock.now()
+        while time < until && eyes.len() < EYES && rest.len() > 0 {
+            let some: Vec<u64> = []
+            while some.len() < BATCH && rest.len() > 0 { some.push(rest.pop() ?? 0) }
+            let names: Vec<str> = []
+            for i in some { names.push("$root/${files[i].path}") }
+            let .Some(c) = heparin.front.start(program, ["_look"], std.json.encode(Task { files: names })) else { rest.clear(); break }
+            eyes.push_linear(Eye { child: move c, line: std.bytes.Bytes.new(), files: some, since: time })
+        }
+        if eyes.len() == 0 { break }
+        let i: u64 = 0
+        while i < eyes.len() {
+            let ended = heparin.front.hear(mut eyes[i].child, mut eyes[i].line)
+            while heparin.front.next_line(mut eyes[i].line) is .Some(l) {
+                if eyes[i].next >= eyes[i].files.len() { break }
+                let s = try { std.json.decode<Seen>(l)? } catch { _ => Seen { why: BROKE } }
+                let k = eyes[i].files[eyes[i].next]
+                files[k].ms = s.ms
+                files[k].why = s.why
+                files[k].looked = now
+                eyes[i].next += 1
+                eyes[i].since = std.sys.Clock.now()
+            }
+            let slow = std.sys.Clock.now() > eyes[i].since + SLOW * MS
+            if !ended && !slow { i += 1; continue }
+            let .Some(e) = take(mut eyes, i) else { break }
+            let Eye { child, files: all, next, .. } = move e
+            std.sys.IoChild.abort(move child)
+            // It was at this one when it ended.
+            if next < all.len() {
+                files[all[next]].ms = 0
+                files[all[next]].why = if ended { BROKE } else { TOO_SLOW }
+                files[all[next]].looked = now
+                for k in next + 1..all.len() { rest.push(all[k]) }
+            }
+        }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    Vec.drain_with(move eyes) { move e => { let Eye { child, .. } = move e; std.sys.IoChild.abort(move child) } }
+}
+
+/// Looks at a folder and goes on with its plan. What's new for the log goes into `news`.
+pub fn renew(folder: str, f: heparin.Folder, path: str, until: u64, mut news: Vec<str>) -> (Plan, State) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let id = id(f.path)
+    let p = load(folder, id)
+    let state = State { path: f.path.clone() }
+    let now = std.sys.Clock.wall().ns / 1000000000
+    // Another folder altogether.
+    if p.folder != path { p = Plan { folder: path.clone() } }
+    let found: Vec<File> = []
+    let been = Set.new<str>()
+    let there = try { let s = std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?; been.insert("${s.dev}/${s.inode}"); collect(path, "", 8, mut been, mut found, mut state.others)?; true } catch { std.sys.IoError { .. } => false }
+    let changed = p.shuffle != f.shuffle
+    p.shuffle = f.shuffle
+    if there {
+        found.sort_by { a, b => sorting(a.path).cmp(sorting(b.path)) }
+        let had = Map.new<str, u64>()
+        for i in 0..p.files.len() { had.insert(p.files[i].path.clone(), i) }
+        let wanted: Vec<u64> = []
+        let before: u64 = 0
+        for i in 0..found.len() {
+            if had.lookup(found[i].path) is .Some(k) {
+                let old = p.files[k].clone()
+                let again = (old.why == BROKE || old.why == TOO_SLOW) && now > old.looked + AGAIN
+                if old.size == found[i].size && old.changed == found[i].changed && old.looked > 0 && !again { found[i] = old; before += 1; continue }
+            }
+            wanted.push(i)
+        }
+        if before != p.files.len() || wanted.len() > 0 { changed = true }
+        see(path, mut found, wanted, until)
+        for i in wanted {
+            if found[i].looked == 0 { state.left += 1 } else if found[i].why != "" { news.push("${f.name}: ${found[i].path} is left out: ${found[i].why}") }
+        }
+        if wanted.len() > state.left { news.push("${f.name}: looked at ${wanted.len() - state.left} new ${if wanted.len() - state.left == 1 { "file" } else { "files" }}${if state.left > 0 { ", and there are ${state.left} more" } else { "" }}") }
+        p.files = move found
+    } else {
+        state.why = "the folder isn't there, or it can't be read"
+    }
+    for x in p.files {
+        if x.why != "" {
+            state.outs += 1
+            if state.out.len() < 50 { state.out.push("${x.path}: ${x.why}") }
+        } else if x.ms > 0 { state.films += 1; state.seconds += x.ms / 1000 }
+    }
+    if state.why == "" && state.films == 0 && state.left == 0 { state.why = if p.files.len() == 0 && state.others == 0 { "there are no films in it" } else { "nothing in it can be shown" } }
+    p.extend(now, changed)
+    try { std.sys.Fs.write_atomic(place(folder, id), std.bytes.of_str(std.json.encode(p)))? } catch { std.sys.IoError { .. } => { state.why = "its plan can't be saved in $folder" } }
+    (p, state)
+}
+
+/// What the guide says about a show besides its title.
+pub fn about(a: Airing, name: str) -> str { if a.episode != "" { "${a.episode}${if a.sub == "" { "" } else { ": ${a.sub}" }}, on $name" } else { "On $name" } }
+
+test "what files are called" {
+    for (path, title, sub, episode) in [
+        ("The.Show.S01E02.The.Second.One.1080p.WEB-DL.x264-GRP.mkv", "The Show", "The Second One", "S01E02"),
+        ("Show/Season 1/Show - S01E03 - Third.mkv", "Show", "Third", "S01E03"), ("My Show (2010)/Season 02/02x11 Name.mp4", "My Show (2010)", "Name", "S02E11"),
+        ("One - Two. S01E01.mkv", "One - Two", "", "S01E01"), ("Show/S1/s1e4.mkv", "Show", "", "S01E04"), ("Show/Show.S02E01E02.Both.mkv", "Show", "Both", "S02E01"),
+        ("A.Film.1999.2160p.BluRay.mkv", "A Film (1999)", "", ""), ("Charlotte's Web.mkv", "Charlotte's Web", "", ""), ("Some.Film.WEB.H.264.mkv", "Some Film", "", ""), ("A Film (1999) [1080p].mkv", "A Film (1999)", "", ""), ("2001 A Space Odyssey (1968).mkv", "2001 A Space Odyssey (1968)", "", ""),
+        ("Holiday_in_Spain.mov", "Holiday in Spain", "", ""), ("1917.mkv", "1917", "", ""), ("Mr. Smith goes home.mp4", "Mr. Smith goes home", "", ""), ("Ünder 9x9.mkv", "Ünder 9x9", "", ""),
+    ] {
+        let got = titled(path)
+        assert got.0 == title && got.1 == sub && got.2 == episode
+    }
+}
+
+test "files in the order that people expect" {
+    let names: Vec<str> = ["Show/Season 10/e1.mkv", "Show/Season 2/e10.mkv", "b.mkv", "Show/Season 2/e9.mkv", "A.mkv", "Show/season 2/E1.mkv"]
+    names.sort_by { a, b => sorting(a).cmp(sorting(b)) }
+    assert std.text.join(names, "|") == "A.mkv|b.mkv|Show/season 2/E1.mkv|Show/Season 2/e9.mkv|Show/Season 2/e10.mkv|Show/Season 10/e1.mkv"
+}
+
+fn sample(names: Vec<str>) -> Plan {
+    let p = Plan { folder: "/x" }
+    for i in 0..names.len() { p.files.push(File { path: names[i].clone(), ms: 3600500 + i * 60000 }) }
+    p
+}
+
+test "a plan goes on where it was" {
+    let p = sample(["a.mkv", "b.mkv", "c.mkv"])
+    p.files.push(File { path: "bad.mkv", why: "no" })
+    p.extend(1000, false)
+    assert p.airings[0].file == "a.mkv" && p.airings[0].from == 1000 && p.airings[0].to == 4601
+    for i in 1..p.airings.len() { assert p.airings[i].from == p.airings[i - 1].to && p.airings[i].file == ["a.mkv", "b.mkv", "c.mkv"][i % 3] }
+    let last = p.airings[p.airings.len() - 1].clone()
+    assert last.to >= 1000 + DAYS * DAY && last.from < 1000 + DAYS * DAY
+    // A day later all that was planned is still the same, and there's more of it.
+    let old = p.airings.clone()
+    p.extend(1000 + DAY, false)
+    let k: u64 = 0
+    while old[k].from != p.airings[0].from { k += 1 }
+    for i in k..old.len() { assert old[i].file == p.airings[i - k].file && old[i].from == p.airings[i - k].from }
+    assert p.airings.len() > old.len() - k && (p.at(1000 + DAY) ?? old[0].clone()).to > 1000 + DAY
+    // After a long time without this program it goes on with the next one, right now.
+    p.extend(1000 + DAY * 40, false)
+    assert p.airings[0].from == 1000 + DAY * 40
+}
+
+test "new files and files that are gone" {
+    let p = sample(["a.mkv", "c.mkv"])
+    p.extend(0, false)
+    p.files.push(File { path: "b.mkv", ms: 600000 })
+    p.extend(0, true)
+    // What comes soon stays, and then they're all in turn.
+    assert p.airings[0].file == "a.mkv" && p.airings[1].file == "c.mkv" && p.airings[2].file == "a.mkv" && p.airings[3].file == "b.mkv" && p.airings[4].file == "c.mkv"
+    // The one that's on now is deleted.
+    let _ = p.files.remove(0) ?? File { path: "" }
+    p.extend(200, true)
+    assert p.airings[0].from == 200 && p.airings[0].file != "a.mkv"
+    for a in p.airings { assert a.file != "a.mkv" }
+    p.files.clear()
+    p.extend(300, true)
+    assert p.airings.len() == 0
+}
+
+test "in no order, but each once" {
+    let names: Vec<str> = []
+    for i in 0..20 { names.push("$i.mkv") }
+    let p = sample(names)
+    p.shuffle = true
+    p.extend(0, false)
+    let first = Set.new<str>()
+    for i in 0..20 { first.insert(p.airings[i].file.clone()) }
+    assert first.len() == 20 && p.airings[20].round == 1 && p.airings[20].file != p.airings[19].file
+    let same = true
+    for i in 0..20 { if p.airings[i].file != p.airings[i + 20].file { same = false } }
+    assert !same
+    // Very short ones don't make it endless.
+    let p = sample(["a.mkv"])
+    p.files[0].ms = 5000
+    p.extend(0, false)
+    assert p.airings.len() < 18000 && p.airings[p.airings.len() - 1].to >= DAY
+}

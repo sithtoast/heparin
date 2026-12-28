@@ -1,0 +1,110 @@
+/// A film's sound as TV has it: left and right, 48000 times a second.
+namespace films.voice
+
+pub const RATE: u64 = 48000
+
+pub struct Voice {
+    priv d: films.film.Decoder,
+    /// Left and right as often as the film has them, with one silent moment before the first. `place` is in there, in parts
+    /// of a moment of what comes out.
+    priv have: Vec<f32> = [0.0, 0.0],
+    priv place: u64 = 0,
+    priv some: Vec<f32> = [],
+    priv over: bool = false,
+}
+
+/// Films without sound are silent.
+pub fn open(path: str, tongue: str = "") -> Voice needs { std.sys.Fs } fails { films.pcm.Error } {
+    Voice { d: films.film.open_as(path, films.tracks.Like { voice: tongue.clone() })? }
+}
+
+/// What the film holds, in words.
+pub fn Voice.about(v: Voice) -> str { v.d.info.note.clone() }
+
+/// Whether there's sound that can't be played.
+pub fn Voice.is_lost(v: Voice) -> bool { v.d.info.note.ends_with("sound that can't be played yet") }
+
+/// Goes to `to`, in billionths of a second.
+pub fn Voice.seek(mut v: Voice, to: i64) needs { std.sys.Fs } {
+    v.d.seek((std.num.max(to, 0).to_f64() / 1.0e9 * v.d.info.format.rate.to_f64() + 0.5).to_u64())
+    v.have = [0.0, 0.0]
+    v.place = 0
+    v.over = false
+}
+
+/// How much of a channel is heard on the left and on the right, by how many there are. Those at the sides and behind are for the
+/// room, and the low one is left out, as small speakers can't make it.
+priv fn share(channels: u64, c: u64) -> (f32, f32) {
+    let half: f32 = 0.5
+    let center = if channels == 4 { 9 } else { 2 }
+    if c == 0 { return (0.7, 0.0) }
+    if c == 1 { return (0.0, 0.7) }
+    if c == center { return (half, half) }
+    if channels >= 6 && c == 3 { return (0.0, 0.0) }
+    // One in the middle behind.
+    if channels == 7 && c == 4 { return (0.35, 0.35) }
+    let left = if channels == 5 || channels == 7 { c % 2 == 1 } else { c % 2 == 0 }
+    if left { (half, 0.0) } else { (0.0, half) }
+}
+
+/// Loud moments of several channels together are held back softly.
+priv fn soft(x: f32) -> f32 {
+    let a = std.f32.abs(x)
+    if a <= 0.8 { return x }
+    let b = 1.0 - 0.04 / (a - 0.6)
+    if x < 0.0 { 0.0 - b } else { b }
+}
+
+priv fn stereo(d: [f32], channels: u64, mut out: Vec<f32>) {
+    if channels == 2 { for x in d { out.push(x) }; return }
+    if channels == 1 { for x in d { out.push(x); out.push(x) }; return }
+    let shares: Vec<(f32, f32)> = []
+    for c in 0..channels { shares.push(share(channels, c)) }
+    for i in 0..d.len() / channels {
+        let (l, r): (f32, f32) = (0.0, 0.0)
+        for c in 0..channels { let x = d[i * channels + c]; l += x * shares[c].0; r += x * shares[c].1 }
+        out.push(soft(l))
+        out.push(soft(r))
+    }
+}
+
+/// The curve through four moments, `t` of the way from `b` to `c`.
+priv fn between(a: f32, b: f32, c: f32, d: f32, t: f32) -> f32 {
+    b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a)))
+}
+
+/// Adds `count` moments to `out`. After the end of the film they're silent.
+pub fn Voice.more(mut v: Voice, count: u64, mut out: Vec<f32>) needs { std.sys.Fs } {
+    let (rate, channels) = (v.d.info.format.rate.to_u64(), v.d.info.format.channels.to_u64())
+    for _ in 0..count {
+        while (v.place / RATE + 4) * 2 > v.have.len() {
+            v.some.clear()
+            if !v.over && v.d.next(mut v.some) == 0 { v.over = true }
+            if v.over { for _ in 0..rate * 2 { v.have.push(0.0) } } else { stereo(v.some, channels, mut v.have) }
+        }
+        let i = v.place / RATE * 2
+        let t = (v.place % RATE).to_f32() / RATE.to_f32()
+        for side in 0..2u64 { out.push(std.num.clamp(between(v.have[i + side], v.have[i + 2 + side], v.have[i + 4 + side], v.have[i + 6 + side], t), -1.0, 1.0)) }
+        v.place += rate
+    }
+    // What's used up goes, but not every time.
+    let used = v.place / RATE
+    if used > 48000 {
+        v.have = v.have.view_of()[used * 2..].to_vec()
+        v.place -= used * RATE
+    }
+}
+
+test "from many channels to two" {
+    for channels in 3..9u64 {
+        let (l, r): (f32, f32) = (0.0, 0.0)
+        for c in 0..channels { let (a, b) = share(channels, c); l += a; r += b }
+        // Both sides get as much.
+        assert std.f32.abs(l - r) < 0.001 && l >= 1.0
+    }
+    // Speech comes from the middle, and the low channel is left out.
+    let out: Vec<f32> = []
+    stereo([0.0, 0.0, 0.4, 0.9, 0.0, 0.0, 0.1, 0.0, 0.0, 0.0, 0.0, 0.2], 6, mut out)
+    assert out.len() == 4 && out[0] == 0.2 && out[1] == 0.2 && out[2] == 0.07 && out[3] == 0.1
+    assert soft(0.5) == 0.5 && soft(1.5) < 1.0 && soft(1.5) > soft(1.0) && std.f32.abs(soft(0.8001) - 0.8) < 0.001 && soft(-2.0) > -1.0
+}

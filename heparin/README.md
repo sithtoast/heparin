@@ -1,6 +1,6 @@
 # Heparin
 
-Takes your provider's playlist (M3U) and TV guide (XMLTV), and gives any player at home its channels, in Blood. Heparin is the medicine that keeps blood from clotting; this keeps TV from freezing.
+Takes your provider's playlist (M3U) and TV guide (XMLTV), and gives any player at home its channels, in Blood. It also makes channels of folders with your own films. Heparin is the medicine that keeps blood from clotting; this keeps TV from freezing.
 
 Each channel that someone watches is kept going by [`relay`](../relay/README.md), in a program of its own, so trouble with one doesn't touch the others. Any number of players can share a channel, and the provider sees one connection.
 
@@ -38,7 +38,7 @@ Players get changes of channels when they next load the playlist. These are kept
 
 ## Settings
 
-They're in [`tv.json`](tv.json). The Settings page changes them, or you can do it by hand and start the program again. The page doesn't overwrite what was changed by hand while it was open. Only `playlist` is needed.
+They're in [`tv.json`](tv.json). The Settings page changes them, or you can do it by hand and start the program again. The page doesn't overwrite what was changed by hand while it was open. Only `playlist` or `folders` is needed.
 
 | | |
 |---|---|
@@ -58,6 +58,7 @@ They're in [`tv.json`](tv.json). The Settings page changes them, or you can do i
 | `keep_free` | Recording stops when fewer gigabytes than this are free, and less is kept to go back. Normally 10 |
 | `guide_channel` | `false` leaves out the guide channel |
 | `guide_music` | A folder with MP3 files to play on it. Without one it's silent |
+| `folders` | Folders with films that are [channels](#channels-from-folders), each with `path`, `name`, `number`, and `shuffle` for no particular order |
 | `stay_awake` | `true` keeps the Mac from falling asleep while it records, and when something is planned within 24 hours |
 
 What it read is kept in a folder next to the settings, so it starts without the provider too. That folder and the settings can hold your password, so only you can open the folder, and the settings once the page has saved them. Players never get to see the provider's addresses.
@@ -75,6 +76,20 @@ Channel 0, "Guide", shows what's on: the time, something that's on now, and all 
 - It knows the letters of Western and Central Europe. Others show as boxes.
 
 The picture is drawn by `src/board.blood` with the letters in `src/letters.blood`, the windows in `src/canvas.blood` and the drop in `src/drop.blood`, and `src/cast.blood` makes the stream.
+
+## Channels from folders
+
+A folder with films or episodes becomes a channel that shows them one after the other, round the clock. Add it on the Settings page under "Your own films". It's in every player and in the guide, and can be paused and recorded like the others.
+
+- **What it reads**: MKV, WebM, MP4 and MOV, with nearly all pictures and sound that are found in them, HDR and surround sound included. Not yet AVI, TS and older kinds, which means that Heparin's own recordings can't be used either. Files that can't be shown are left out, and the Settings page says why. Subtitles aren't shown.
+- **The order** is by name, folder by folder, with 2 before 10. With "In no particular order" it's shuffled, and still each one comes once before any comes again.
+- **Titles** come from the names of files and folders, such as `Show/Season 1/Show.S01E02.Name.mkv` or `Film (1999).mkv`.
+- **The plan** covers three days, or one when the films are very short, and it's kept. So the channel is always where the guide says, and starting the program again doesn't change it. New files are looked for every three hours, and when you press Read again on the Channels page. What's planned for the next three hours stays as it is.
+- **The video** is always the same: 1080p in H.264 at about 9 megabits a second, with stereo sound. Smaller and older films are made bigger, 4K smaller. Everything is converted for that, also files that players could show as they are, as many players stop or start over when the kind of video changes between two films. Each film keeps its own number of pictures a second.
+- This computer makes it, and only while someone watches. It doesn't count towards `streams`.
+- When a film can't be opened, as when its disk is away, the channel says so and tries again each minute.
+
+`src/folders.blood` finds the files and plans, and `src/own.blood` plays them, with [`films`](../films/README.md).
 
 ## Recording
 
@@ -112,7 +127,7 @@ The Apple TV version has only been compiled, not run yet. Recordings in MPEG-2 d
 
 ## What it does with the lists
 
-- Films and episodes are left out.
+- Films and episodes in the playlist are left out.
 - Channels are found in the guide by their id, else by their name, with or without `HD` and the like.
 - Channels keep their number and address, also when the provider moves them.
 - When something can't be read, or isn't complete, the last good one is used.
@@ -124,6 +139,7 @@ Some channels send several seconds at once, and then nothing for as long. The pr
 ## What it can't do yet
 
 - Take channels that come as HLS (`.m3u8`). Such channels are in the playlist, but answer with an error.
+- Show things from folders at a certain time, or something between two films.
 - Be watched away from home.
 - Skip ads.
 - Wake a Mac that's asleep.
@@ -136,6 +152,7 @@ Some channels send several seconds at once, and then nothing for as long. The pr
 |---|---|
 | `many_test.py [--convert]` | Six channels with two viewers each, an outage, and a channel whose program is killed |
 | `guide_test.py` | The guide channel: start, picture, sound, settings, recording it, and a crash |
+| `own_test.py [play or change]` | Channels from folders: films of all kinds one after the other, sound and picture together, new and missing files, and a crash |
 | `trouble_test.py` | Limits, channels that don't work, a provider that's gone, and a crash |
 | `live_test.py [keep, room, tight or taped]` | Going back in live TV, streams for phones, a full disk, making room for other channels, and recordings for phones |
 | `log_test.py` | What the log says about breaks, and what must not be in it |

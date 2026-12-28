@@ -1,0 +1,179 @@
+/// Plays a channel that's made of a folder, as `folders` planned it. Like the guide it's a program of its own (`heparin _own`)
+/// for the program that passes the channel on.
+///
+/// Whatever the files are like, what comes out is always the same kind of video and sound. If that changed between two films,
+/// many players would stop, or start over.
+namespace heparin.own
+
+const MS: u64 = 1000000
+const WIDE: u64 = 1920
+const HIGH: u64 = 1080
+const BITRATE: u64 = 9000000
+/// The most pictures in a second, and the least ticks of 1/90000 second from one to the next.
+const RATE: u64 = 60
+const CLOSE: i64 = 1400
+/// A picture that stays comes again after so many ticks, so that players never wait for one.
+const STAYS: i64 = 22500
+/// It ends when it's so much behind, or when the clock jumps. Then it's started again.
+const LATE: u64 = 5000
+
+@derive(std.Json)
+pub struct Job {
+    /// Where the plan is kept, and which one it is.
+    folder: str,
+    id: str,
+    name: str,
+    ahead_ms: u64 = 6000,
+    /// What's on now made this program end more than once, so it isn't tried again.
+    skip: bool = false,
+}
+
+/// What goes out, and how far that is.
+struct Out {
+    stream: heparin.cast.Stream,
+    /// The clocks when it began: the one on the wall in ms, and the other.
+    wall: i64,
+    begun: u64,
+    ahead: u64,
+    /// The last picture, and when it was shown, in ticks from the beginning.
+    pixels: std.bytes.Bytes,
+    at: i64 = -1400,
+    /// How many samples of sound there were.
+    heard: u64 = 0,
+    sound: Vec<f32> = [],
+    packets: Vec<relay.sound.Packet> = [],
+    over: bool = false,
+}
+
+/// Waits until it's time for what's shown at `at`. Afterwards `over` says whether to begin anew.
+fn Out.wait(mut o: Out, at: i64) needs { std.sys.Clock } {
+    let gone = ((std.sys.Clock.now() - o.begun) / MS).to_i64()
+    let due = at / 90 - o.ahead.to_i64()
+    if due > gone { std.sys.Clock.sleep(std.time.millis(due - gone)) }
+    let jump = std.sys.Clock.wall().ns / 1000000 - o.wall - ((std.sys.Clock.now() - o.begun) / MS).to_i64()
+    if gone - at / 90 > LATE.to_i64() || jump > 2000 || jump < -2000 { o.over = true }
+}
+
+/// Sends the picture that's in `pixels`, and the sound until then.
+fn Out.give(mut o: Out, at: i64, mut voice: Vec<films.voice.Voice>, key: bool, mut encoder: angiogram.Encoder, mut maker: relay.sound.Maker, to: std.os.Fd) needs { angiogram.Mac, relay.sound.Mac, std.sys.Net, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, angiogram.Error } {
+    o.wait(at)
+    if o.over { return }
+    let until = (at + 3000).to_u64() * 8 / 15
+    o.sound.clear()
+    if until > o.heard {
+        let n = until - o.heard
+        if voice.len() > 0 { voice[0].more(n, mut o.sound) } else { for _ in 0..n * 2 { o.sound.push(0.0) } }
+        o.heard = until
+    }
+    if key { encoder.push_key(o.pixels, at)? } else { encoder.push(o.pixels, at)? }
+    o.at = at
+    while encoder.take()? is .Some(p) { o.stream.picture(p) }
+    // It takes so much at once, which is less than comes with a picture that stayed for long.
+    let k: u64 = 0
+    while k < o.sound.len() { let next = std.num.min(k + 16384, o.sound.len()); maker.feed_plain(o.sound[k..next], mut o.packets); k = next }
+    for p in o.packets { o.stream.hear(p) }
+    o.packets.clear()
+    if o.stream.out.len() > 0 { std.sys.Net.send(to, o.stream.out)?; o.stream.out.clear() }
+}
+
+/// Shows the last picture until `end`.
+fn Out.stay(mut o: Out, end: i64, mut voice: Vec<films.voice.Voice>, mut encoder: angiogram.Encoder, mut maker: relay.sound.Maker, to: std.os.Fd) needs { angiogram.Mac, relay.sound.Mac, std.sys.Net, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, angiogram.Error } {
+    while !o.over && o.at + STAYS + CLOSE < end { let at = std.num.max(o.at + STAYS, 0); o.give(at, mut voice, false, mut encoder, mut maker, to)? }
+}
+
+/// A picture that says something, as there's none of the film.
+fn card(name: str, lines: [str]) -> std.bytes.Bytes needs { std.tasks.Tasks } {
+    let l = heparin.letters.Letters.new()
+    let (w, h): (u64, u64) = (640, 360)
+    let c = heparin.canvas.new(w, h, heparin.canvas.NIGHT)
+    let (x, y, high) = (100u64, 120u64, 36 + lines.len() * heparin.letters.LINE + heparin.canvas.BAR)
+    c.window(l, x, y, w - x * 2, high, l.tidy(name))
+    for i in 0..lines.len() { c.write(l, x + 24, y + heparin.canvas.BAR + 20 + i * heparin.letters.LINE, l.fit(l.tidy(lines[i]), w - x * 2 - 48), heparin.canvas.WHITE) }
+    let s = c.shown()
+    let pixels = std.bytes.Bytes.new()
+    pixels.push_bytes(s.light)
+    pixels.push_bytes(s.color)
+    let out = std.bytes.Bytes.new()
+    let f = films.fit.new(films.film.Shape { w: w * 2, h: h * 2, wide: 16.0, high: 9.0, recipe: 709 }, 0, WIDE, HIGH)
+    f.show(films.pictures.Shot { pixels, w: w * 2, h: h * 2, at: 0 }, mut out)
+    out
+}
+
+/// The film's pictures until the airing is over. Returns whether there were any.
+fn Out.film(mut o: Out, a: heparin.folders.Airing, path: str, mut encoder: angiogram.Encoder, mut maker: relay.sound.Maker, to: std.os.Fd) -> bool needs { angiogram.Mac, relay.sound.Mac, std.tasks.Tasks, std.sys.Net, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, angiogram.Error } {
+    let (start, end) = ((a.from * 1000 - o.wall) * 90, (a.to * 1000 - o.wall) * 90)
+    let begin = std.num.max(o.at + CLOSE, start)
+    let offset = (begin - start) * 100000 / 9
+    let voice: Vec<films.voice.Voice> = []
+    let good = try { voice.push(films.voice.open(path)?); true } catch { films.pcm.Error { .. } => false }
+    if !good { return false }
+    // Its sound begins where that of the one before ended.
+    voice[0].seek(offset + (o.heard.to_i64() * 15 / 8 - begin) * 100000 / 9)
+    let opened: Option<films.pictures.Pictures> = try { .Some(films.pictures.open(path)?) } catch { films.pcm.Error { .. } => .None }
+    let .Some(p) = move opened else { return false }
+    defer films.pictures.Pictures.close(move p)
+    p.seek(offset)
+    let fit = films.fit.new(p.shape, p.turned, WIDE, HIGH)
+    let any = false
+    while !o.over {
+        let .Some(s) = p.next() else { break }
+        let at = std.num.max(start + s.at, begin)
+        if at >= end { break }
+        if at < o.at + CLOSE { continue }
+        o.stay(at, mut voice, mut encoder, mut maker, to)?
+        fit.show(s, mut o.pixels)
+        o.give(at, mut voice, !any, mut encoder, mut maker, to)?
+        any = true
+    }
+    // Often the sound goes on for a moment.
+    if any && !p.failed { o.stay(end, mut voice, mut encoder, mut maker, to)? }
+    any && !p.failed
+}
+
+/// Makes the channel for one viewer, for as long as that stays.
+pub fn run(job: Job) needs { angiogram.Mac, relay.sound.Mac, std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, angiogram.Error } {
+    let .Some(raw) = heparin.film.guest()? else { return }
+    let to = std.os.from_raw(raw)
+    defer std.sys.Net.close_quiet(move to)
+    let asked = std.bytes.Bytes.new()
+    while relay.head_end(asked).is_none() { if std.sys.Net.recv_upto(to, mut asked, 65536)? == 0 { return } }
+    std.sys.Net.send(to, "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")?
+
+    let encoder = angiogram.open_encoder(angiogram.Options { width: WIDE, height: HIGH, bitrate: BITRATE, rate: RATE, key_seconds: 1 })?
+    defer angiogram.Encoder.close(move encoder)
+    let .Some(maker) = relay.sound.open_plain(films.voice.RATE) else { fail angiogram.Error { what: "there's no encoder for sound" } }
+    defer relay.sound.Maker.close(move maker)
+    let wall = std.sys.Clock.wall().ns / 1000000
+    let o = Out { stream: heparin.cast.Stream { base: wall * 90, out: std.bytes.Bytes.new() }, wall, begun: std.sys.Clock.now(), ahead: job.ahead_ms, pixels: std.bytes.Bytes.new() }
+    let silent: Vec<films.voice.Voice> = []
+    let skip = job.skip
+    while !o.over {
+        // The plan may have changed in the meantime.
+        let plan = heparin.folders.load(job.folder, job.id)
+        let now = (wall + std.num.max(o.at + CLOSE, 0) / 90) / 1000
+        let a = plan.at(now)
+        let (shown, lines, end) = if a is .Some(a) {
+            let good = if skip { false } else { o.film(a, "${plan.folder}/${a.file}", mut encoder, mut maker, to)? }
+            // What's wrong with a file now may be over soon, as when its disk wasn't there.
+            (good, ["This can't be shown right now:", a.title.clone(), "${a.episode} ${a.sub}".trim()], std.num.min(if skip { a.to } else { now + 60 }, a.to))
+        } else { (false, ["There's nothing to show yet.", "New films are looked at first.", ""], now + 10) }
+        skip = false
+        if shown || o.over { continue }
+        o.pixels = card(job.name, lines)
+        let end = (end * 1000 - wall) * 90
+        let at = std.num.max(o.at + CLOSE, 0)
+        if at < end { o.give(at, mut silent, true, mut encoder, mut maker, to)?; o.stay(end, mut silent, mut encoder, mut maker, to)? }
+        // So that the next round begins with what comes then.
+        if !o.over { o.at = std.num.max(o.at, end - CLOSE) }
+    }
+}
+
+test "a card for what can't be shown" {
+    provide { std.tasks.PoolTasks } {
+        let c = card("Films", ["This can't be shown right now:", "Something"])
+        assert c.len() == WIDE * HIGH * 3 / 2
+        let bright: u64 = 0
+        for i in 0..WIDE * HIGH { if c.byte(i) > 200 { bright += 1 } }
+        assert bright > 5000 && bright < WIDE * HIGH / 4
+    }
+}

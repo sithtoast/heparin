@@ -1,7 +1,7 @@
 namespace heparin
 
 /// Also in `package.blood` and in the app's project. `test/settings_test.py` says when they differ.
-pub const VERSION: str = "0.5.1"
+pub const VERSION: str = "0.6.0"
 
 /// The version, and when this program was built, which tells apart builds of the same version.
 pub fn version(program: str) -> str needs { std.sys.Fs, std.sys.Clock } {
@@ -72,6 +72,12 @@ pub fn main() -> u8 needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.
     if args.len() == 1 && args[0] == "_guide" {
         provide { angiogram.Mac, relay.sound.Mac } { return try { heparin.cast.run(std.json.decode<heparin.cast.Job>(told()?)?)?; 0 } catch { _ => 1 } }
     }
+    if args.len() == 1 && args[0] == "_own" {
+        provide { angiogram.Mac, relay.sound.Mac, std.tasks.PoolTasks } { return try { heparin.own.run(std.json.decode<heparin.own.Job>(told()?)?)?; 0 } catch { _ => 1 } }
+    }
+    if args.len() == 1 && args[0] == "_look" {
+        provide { angiogram.Mac, std.tasks.PoolTasks } { return try { heparin.folders.look(std.json.decode<heparin.folders.Task>(told()?)?)?; 0 } catch { _ => 1 } }
+    }
     if args.len() == 1 && args[0] == "--version" {
         std.sys.Stdio.write_out("heparin ${version(std.sys.Process.self_path() ?? "")}\n") ?? ()
         return 0
@@ -86,7 +92,7 @@ pub fn main() -> u8 needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.
     try {
         let settings = read_settings(path)?
         if refresh {
-            std.sys.Stdio.write_out(std.json.encode(heparin.refresh.run(settings, folder(path), args[0] == "_refresh")))?
+            std.sys.Stdio.write_out(std.json.encode(heparin.refresh.run(settings, folder(path), args[0] == "_refresh", std.sys.Env.var_non_empty("HOME") ?? "")))?
             return 0
         }
         // Only for this user: the addresses in it often have a password.

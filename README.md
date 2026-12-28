@@ -1,9 +1,10 @@
 # Heparin
 
-Live TV and recordings from your provider's playlist, for every screen at home, in Blood.
+Live TV and recordings from your provider's playlist, and channels made of your own films, for every screen at home, in Blood.
 
 - [`heparin`](heparin/README.md): the program, its pages, and the app for iPhone, iPad and Apple TV
 - [`relay`](relay/README.md): keeps one channel running through outages
+- [`films`](films/README.md): reads films and decodes what's in them
 - `angiogram`: decodes and encodes video. It's [a repository of its own](https://github.com/sithtoast/angiogram), and has to be in this folder too:
 
 ```sh

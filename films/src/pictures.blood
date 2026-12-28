@@ -1,0 +1,273 @@
+/// The pictures of a film, whole and in the order they're shown, whatever they're stored as.
+///
+/// The video chip decodes H.264, H.265 and MPEG-2. VP8, VP9, AV1 and HDR films in H.265 are decoded here, which also brings
+/// HDR down to what a common screen shows.
+namespace films.pictures
+
+/// A picture as `angiogram` has them (`Nv12`), and when it's shown, in 1/90000 seconds from the start of the film.
+pub struct Shot { pub pixels: std.bytes.Bytes, pub w: u64, pub h: u64, pub at: i64 }
+
+@derive(Copy, Eq)
+priv enum Kind { Chip, Vp8, Vp9, Av1, H265 }
+
+/// How many packets it looks ahead to know which picture is next. No stream puts them further out of order.
+priv const AHEAD: u64 = 18
+/// Added to times on their way through the decoders here, which only count up from 0.
+priv const EARLY: i64 = 1_000_000_000_000_000
+
+/// A packet as it's in the file, and when it's shown.
+priv struct Packet { data: Vec<u8>, at: i64 }
+
+/// Release it with `close`.
+pub struct Pictures {
+    /// What to show of them, and how.
+    pub shape: films.film.Shape,
+    pub turned: u32,
+    /// Something couldn't be decoded at all.
+    pub failed: bool = false,
+    priv reader: films.reader.Reader,
+    priv track: u64,
+    priv kind: Kind,
+    /// How many bytes say how long the parts of a packet are. 0 if it has marks between them, or none.
+    priv size: u64,
+    /// What a decoder needs before the first picture.
+    priv heads: std.bytes.Bytes,
+    priv codec: angiogram.Codec,
+    priv chip: Vec<angiogram.Decoder>,
+    priv vp8: films.vp8.Decoder = films.vp8.decoder(),
+    priv vp9: films.vp9.Decoder = films.vp9.decoder(2),
+    priv av1: films.av1.Decoder = films.av1.decoder(2, 2),
+    priv h265: films.h265.Decoder = films.h265.decoder(),
+    priv ahead: Vec<Packet> = [],
+    priv ready: Vec<Shot> = [],
+    /// Interlaced pictures need the one before and the one after them to be made whole.
+    priv before: Option<angiogram.Picture> = .None,
+    priv now: Option<angiogram.Picture> = .None,
+    priv room: films.vp8.Picture = films.vp8.Picture {},
+    /// The film goes on from here, with the last picture from before that.
+    priv from: Option<i64> = .None,
+    priv held: Option<Shot> = .None,
+    /// There are no more packets, and no more pictures.
+    priv read_all: bool = false,
+    priv over: bool = false,
+}
+
+priv fn first<T>(mut v: Vec<T>) -> Option<T> { try { .Some(v.remove(0)?) } catch { std.NotFound {} => .None } }
+
+/// Billionths of a second as 1/90000 seconds.
+pub fn ticks(ns: i64) -> i64 { ns / 1000 * 9 / 100 }
+
+/// The headers out of what a file says about its H.264 or H.265, with marks between them.
+priv fn heads(s: [u8], hevc: bool) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    let at: u64 = if hevc { 23 } else { 5 }
+    if s.len() < at + 1 { return out }
+    let groups: u64 = if hevc { s[22].to_u64() } else { 2 }
+    for g in 0..groups {
+        if at + 3 > s.len() { return out }
+        let n: u64 = if hevc { at += 3; std.bytes.load_u16_be(s, at - 2).to_u64() } else { at += 1; if g == 0 { (s[at - 1] & 31).to_u64() } else { s[at - 1].to_u64() } }
+        for _ in 0..n {
+            if at + 2 > s.len() { return out }
+            let len: u64 = std.bytes.load_u16_be(s, at).to_u64()
+            at += 2
+            if at + len > s.len() { return out }
+            out.push_bytes([0, 0, 0, 1])
+            out.push_bytes(s[at..at + len])
+            at += len
+        }
+    }
+    out
+}
+
+/// Opens the pictures of a film. It fails for those that nothing here can decode.
+pub fn open(path: str) -> Pictures needs { std.sys.Fs, angiogram.Mac } fails { films.pcm.Error } {
+    let r = films.reader.open(path)?
+    films.film.learn(mut r)
+    let .Some(i) = films.film.pictures(r) else { fail films.pcm.Error { why: "it has no pictures" } }
+    let t = r.tracks[i].clone()
+    let .Some(shape) = films.film.shape(t) else { fail films.pcm.Error { why: "its pictures are ${films.film.named(t.codec)} of a kind that can't be shown yet" } }
+    let p = Pictures { shape, turned: t.turned, reader: r, track: t.number, kind: .Chip, size: 0, heads: std.bytes.Bytes.new(), codec: .H264, chip: Vec.new_linear<angiogram.Decoder>() }
+    let (curve, matrix) = (std.num.min(t.curve, 255).to_u32(), std.num.min(t.matrix, 255).to_u32())
+    match t.codec {
+        "V_MPEG4/ISO/AVC" => { p.size = (t.setup[4] & 3).to_u64() + 1; p.heads = heads(t.setup, false) },
+        "V_MPEGH/ISO/HEVC" => {
+            p.size = p.h265.set_up(t.setup) ?? 4
+            p.heads = heads(t.setup, true)
+            p.codec = .Hevc
+            if p.h265.is_wide() || films.h265.needs_shades(curve, matrix) { p.kind = .H265 }
+        },
+        "V_MPEG2" => { p.heads.push_bytes(t.setup); p.codec = .Mpeg2 },
+        "V_VP8" => p.kind = .Vp8,
+        "V_VP9" => { p.vp9 = films.vp9.decoder(curve); p.kind = .Vp9 },
+        _ => { p.av1 = films.av1.decoder(curve, matrix); p.kind = .Av1 },
+    }
+    if p.kind == .Chip {
+        let ok = try { p.chip.push_linear(angiogram.open_decoder(p.codec)?); true } catch { angiogram.Error { .. } => false }
+        if !ok { p.close(); fail films.pcm.Error { why: "macOS has no decoder for its pictures" } }
+    }
+    p
+}
+
+pub fn Pictures.close(move p: Pictures) needs { angiogram.Mac } {
+    let Pictures { chip, .. } = move p
+    Vec.drain_with(move chip) { move d => angiogram.Decoder.close(move d) }
+}
+
+/// The next packet, or nothing at the end.
+priv fn Pictures.read(mut p: Pictures) -> Option<Packet> needs { std.sys.Fs } {
+    let data: Vec<u8> = []
+    let .Some(at) = p.reader.next(p.track, mut data) else { return .None }
+    .Some(Packet { data, at })
+}
+
+priv fn Pictures.is_key(p: Pictures, d: [u8]) -> bool {
+    match p.kind {
+        .Vp8 => films.vp8.is_key(d),
+        .Vp9 => films.vp9.is_key(d),
+        .Av1 => films.av1.is_key(d),
+        .H265 => films.h265.is_key(d, p.size),
+        .Chip => match p.codec {
+            .H264 => angiogram.h264.is_key(d, p.size),
+            .Hevc => films.h265.is_key(d, p.size),
+            // It says what kind of picture comes before each group that can be started with.
+            .Mpeg2 => std.bytes.find(d, 0, std.num.min(d.len(), 64), [0, 0, 1, 179]) < d.len(),
+        },
+    }
+}
+
+/// Goes to `to`, in billionths of a second. The next picture is the one that's shown then.
+pub fn Pictures.seek(mut p: Pictures, to: i64) needs { std.sys.Fs, angiogram.Mac } {
+    p.ahead.clear()
+    p.ready.clear()
+    p.held = .None
+    p.before = .None
+    p.now = .None
+    p.read_all = false
+    p.over = false
+    p.from = .Some(ticks(to))
+    if p.chip.len() > 0 { p.chip[0].restart() }
+    p.vp8.reset()
+    p.vp9.reset()
+    p.av1.reset()
+    p.h265.reset()
+    let at = std.num.max(to, 0).to_u64()
+    let step: u64 = 2_000_000_000
+    loop {
+        p.reader.seek(p.track, at)
+        let first: Option<Packet> = .None
+        loop {
+            let .Some(q) = p.read() else { break }
+            if p.is_key(q.data) { first = .Some(q); break }
+        }
+        let good = if first is .Some(q) { q.at <= to } else { false }
+        if at == 0 || good {
+            if first is .Some(q) { p.ahead.push(q) } else { p.over = true }
+            return
+        }
+        at -= std.num.min(at, step)
+        step *= 4
+    }
+}
+
+/// The next picture, or nothing at the end of the film.
+pub fn Pictures.next(mut p: Pictures) -> Option<Shot> needs { std.sys.Fs, std.tasks.Tasks, angiogram.Mac } {
+    loop {
+        if p.ready.is_empty() {
+            if p.over { p.from = .None; return std.mem.replace(mut p.held, .None) }
+            p.step()
+            continue
+        }
+        let .Some(from) = p.from else { return first(mut p.ready) }
+        if p.ready[0].at <= from { p.held = first(mut p.ready); continue }
+        p.from = .None
+        if std.mem.replace(mut p.held, .None) is .Some(h) { return .Some(h) }
+    }
+}
+
+/// Decodes one packet.
+priv fn Pictures.step(mut p: Pictures) needs { std.sys.Fs, std.tasks.Tasks, angiogram.Mac } {
+    let most: u64 = if p.kind == .Chip { AHEAD } else { 1 }
+    while !p.read_all && p.ahead.len() < most { match p.read() { .Some(q) => p.ahead.push(q), .None => p.read_all = true } }
+    let next: Option<Packet> = first(mut p.ahead)
+    match p.kind {
+        .Chip => p.step_chip(next),
+        .Vp8 => {
+            let .Some(q) = next else { p.over = true; return }
+            // Nothing at all means the same picture again.
+            if p.vp8.decode(q.data) && films.vp8.is_shown(q.data) {
+                p.vp8.picture(mut p.room)
+                p.give(q.at)
+            }
+        },
+        _ => {
+            if next is .Some(q) {
+                let at = std.num.max(q.at + EARLY, 0).to_u64()
+                match p.kind { .H265 => p.h265.decode(q.data, p.size, at), .Vp9 => p.vp9.decode(q.data, at), _ => p.av1.decode(q.data, at) }
+            } else {
+                match p.kind { .H265 => p.h265.end(), .Vp9 => p.vp9.end(), _ => p.av1.end() }
+                p.over = true
+            }
+            loop {
+                let got: Option<u64> = match p.kind { .H265 => p.h265.picture(mut p.room), .Vp9 => p.vp9.picture(mut p.room), _ => p.av1.picture(mut p.room) }
+                let .Some(at) = got else { break }
+                p.give(at.to_i64() - EARLY)
+            }
+        },
+    }
+}
+
+/// Puts the two colours of the picture that was decoded here next to each other.
+priv fn Pictures.give(mut p: Pictures, at: i64) {
+    let (w, h) = (p.room.w, p.room.h)
+    let (half, low) = ((w + 1) / 2, (h + 1) / 2)
+    if w == 0 || p.room.y.len() < w * h || p.room.u.len() < half * low || p.room.v.len() < half * low { return }
+    let out = std.bytes.Bytes.zeroed(w * h + half * 2 * low)
+    let _ = std.slice.copy_bytes(mut out.slice_mut(0, w * h), p.room.y[0..w * h])
+    pair(p.room.u[0..half * low], p.room.v[0..half * low], mut out.slice_mut(w * h, w * h + half * 2 * low))
+    p.ready.push(Shot { pixels: out, w, h, at: ticks(at) })
+}
+
+@overflow(wrap)
+priv fn pair(u: [u8], v: [u8], mut out: [u8]) {
+    let n = std.num.min(std.num.min(u.len(), v.len()), out.len() / 2)
+    for i in 0..n { out[i * 2] = u[i]; out[i * 2 + 1] = v[i] }
+}
+
+priv fn Pictures.step_chip(mut p: Pictures, next: Option<Packet>) needs { angiogram.Mac } {
+    if next is .Some(q) {
+        let at = ticks(q.at)
+        // Nothing that comes later is shown before this.
+        let safe = if p.ahead.is_empty() { at } else { std.i64.MAX }
+        for a in p.ahead { safe = std.num.min(safe, ticks(a.at)) }
+        let d = std.bytes.Bytes.with_capacity(q.data.len() + p.heads.len() + 64)
+        if p.is_key(q.data) { d.push_bytes(p.heads) }
+        if p.size == 0 { d.push_bytes(q.data) } else {
+            let i: u64 = 0
+            while angiogram.h264.next_part(q.data, p.size, mut i) is .Some(r) { d.push_bytes([0, 0, 0, 1]); d.push_bytes(q.data[r.0..r.1]) }
+        }
+        let ok = try { p.chip[0].push(d, at, std.num.min(safe, at))?; true } catch { angiogram.Error { .. } => false }
+        if !ok { p.failed = true; p.over = true; return }
+    } else {
+        p.chip[0].finish()
+        p.over = true
+    }
+    loop {
+        let got: Option<angiogram.Picture> = try { p.chip[0].take()? } catch { angiogram.Error { .. } => .None }
+        let .Some(q) = got else { break }
+        if std.mem.replace(mut p.now, .None) is .Some(n) { p.weave(n, q); p.before = .Some(n) }
+        if q.interlaced { p.now = .Some(q) } else { p.ready.push(Shot { pixels: q.pixels.clone(), w: q.width, h: q.height, at: q.at }); p.before = .None }
+    }
+    if p.over { if std.mem.replace(mut p.now, .None) is .Some(n) { p.weave(n, n) } }
+}
+
+/// Makes both moments of an interlaced picture whole.
+priv fn Pictures.weave(mut p: Pictures, n: angiogram.Picture, after: angiogram.Picture) {
+    let half: i64 = if after.at - n.at >= 2 && after.at - n.at <= 9009 { (after.at - n.at) / 2 } else { 1501 }
+    for first in [true, false] {
+        let out = std.bytes.Bytes.zeroed(n.pixels.len())
+        let earlier: [u8] = if p.before is .Some(b) { if b.pixels.len() == n.pixels.len() { b.pixels } else { n.pixels } } else { n.pixels }
+        let later: [u8] = if after.pixels.len() == n.pixels.len() { after.pixels } else { n.pixels }
+        angiogram.deinterlace.picture(earlier, n.pixels, later, n.width, n.height, n.top_first, first, mut out.slice_mut(0, n.pixels.len()))
+        p.ready.push(Shot { pixels: out, w: n.width, h: n.height, at: if first { n.at } else { n.at + half } })
+    }
+}

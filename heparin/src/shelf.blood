@@ -9,11 +9,14 @@ const SOON_ENOUGH: i64 = 86400
 /// A program that records.
 pub struct Reel { id: u64, child: std.sys.IoChild, line: std.bytes.Bytes, full: bool = false, port: u64 }
 
-/// A program that gives a recording to one viewer, which has the same `mark`.
-pub struct Film { mark: u64, child: std.sys.IoChild, line: std.bytes.Bytes, port: u16 = 0, ended: bool = false }
+/// For how long it's remembered that a program ended by itself, in ns.
+const FALLS: u64 = 600000000000
+
+/// A program that gives a recording to one viewer, which has the same `mark`. For a folder channel, `own` is that.
+pub struct Film { mark: u64, child: std.sys.IoChild, line: std.bytes.Bytes, port: u16 = 0, ended: bool = false, own: str = "" }
 
 /// What a viewer wants of a recording.
-pub struct Wish { id: u64, mark: u64 = 0, at: u64 = 0, raw: bool = false, size: u64 = 0, head: str = "", piece: bool = false, made: bool = false }
+pub struct Wish { id: u64, mark: u64 = 0, at: u64 = 0, raw: bool = false, size: u64 = 0, head: str = "", piece: bool = false, made: bool = false, own: str = "" }
 
 /// Everything about recordings that the server keeps.
 pub struct Shelf {
@@ -28,6 +31,8 @@ pub struct Shelf {
     shows: Map<str, (u64, u64)>,
     reels: Vec<Reel>,
     films: Vec<Film>,
+    /// Folder channels whose program ended by itself, and when.
+    falls: Vec<(str, u64)> = [],
     marks: u64 = 0,
     /// Programs that tidy up.
     chores: Vec<std.sys.IoChild>,
@@ -416,7 +421,15 @@ fn Front.hear_films(mut f: Front) needs { std.sys.Process } {
     f.clients.for_each() { _, c => if c.wish is .Some(w) { let _ = here.insert(w.mark) } }
     let i: u64 = 0
     while i < f.shelf.films.len() {
-        if hear(mut f.shelf.films[i].child, mut f.shelf.films[i].line) { f.shelf.films[i].ended = true }
+        if hear(mut f.shelf.films[i].child, mut f.shelf.films[i].line) {
+            if !f.shelf.films[i].ended && f.shelf.films[i].own != "" {
+                let keep: Vec<(str, u64)> = []
+                for (id, at) in f.shelf.falls { if f.now < at + FALLS { keep.push((id.clone(), at)) } }
+                keep.push((f.shelf.films[i].own.clone(), f.now))
+                f.shelf.falls = move keep
+            }
+            f.shelf.films[i].ended = true
+        }
         if next_line(mut f.shelf.films[i].line) is .Some(line) { if line.starts_with("port ") { f.shelf.films[i].port = (std.num.parse_u64(line[5..].clone()) ?? 0).to_u16() } }
         if !here.contains(f.shelf.films[i].mark) {
             if take_film(mut f.shelf.films, i) is .Some(r) { let Film { child, .. } = move r; std.sys.IoChild.abort(move child) }
@@ -427,7 +440,19 @@ fn Front.hear_films(mut f: Front) needs { std.sys.Process } {
 /// Where the program for viewer `mark` listens, once it does. Says why there's none.
 fn Front.film(mut f: Front, w: Wish) -> (u16, str) needs { std.sys.Process } {
     for i in 0..f.shelf.films.len() {
-        if f.shelf.films[i].mark == w.mark { return (f.shelf.films[i].port, if f.shelf.films[i].port == 0 && f.shelf.films[i].ended { if w.made { "the guide can't be made" } else { "the recording can't be opened. Is its disk there?" } } else { "" }) }
+        if f.shelf.films[i].mark == w.mark { return (f.shelf.films[i].port, if f.shelf.films[i].port == 0 && f.shelf.films[i].ended { if w.own != "" { "the channel can't be made" } else if w.made { "the guide can't be made" } else { "the recording can't be opened. Is its disk there?" } } else { "" }) }
+    }
+    if w.own != "" {
+        let .Some(k) = f.places.lookup(w.own) else { return (0, "the channel is gone") }
+        let c = f.rows[k].now.clone()
+        // A file that ends the program again and again isn't tried any more until the next one.
+        let falls: u64 = 0
+        for (id, at) in f.shelf.falls { if id == w.own && f.now < at + FALLS { falls += 1 } }
+        if falls == 2 { f.log.add(true, c.name, "what's on now can't be shown, as it ended the program twice") }
+        let job = heparin.own.Job { folder: f.folder.clone(), id: w.own.clone(), name: c.name.clone(), ahead_ms: f.settings.cushion * 1000 + 2000, skip: falls >= 2 }
+        let .Some(child) = start(f.program, ["_own"], std.json.encode(job)) else { return (0, "the channel can't be made") }
+        f.shelf.films.push(Film { mark: w.mark, child: move child, line: std.bytes.Bytes.new(), own: w.own.clone() })
+        return (0, "")
     }
     if w.made {
         // Players begin so much behind what's there, and need all of it at once. A little more makes up for what they hold themselves.

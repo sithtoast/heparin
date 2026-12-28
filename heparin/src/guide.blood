@@ -105,6 +105,9 @@ pub fn Scan.next(mut s: Scan) -> Option<Found> {
     }
 }
 
+/// Text as it has to be in a guide.
+pub fn written(s: str) -> str { heparin.log.clean(s, 100000).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;") }
+
 /// Text with `&amp;` and the like as the letters they stand for.
 pub fn plain(s: str) -> str {
     if !s.contains("&") { return s.clone() }
@@ -300,6 +303,10 @@ fn has(d: [u8], what: str) -> bool { std.bytes.find(d, 0, d.len(), what) < d.len
 /// Whether a guide calls a show a repeat.
 pub fn is_repeat(d: [u8]) -> bool {
     has(d, "<previously-shown") && !has(d, "<new") && !has(d, "<premiere")
+}
+
+test "text for a guide" {
+    assert written("a\n<b> & \"c\"") == "a &lt;b&gt; &amp; &quot;c&quot;"
 }
 
 test "episodes" {

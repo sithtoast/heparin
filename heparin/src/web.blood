@@ -86,7 +86,7 @@ pub const MANAGE: str = r##"<!DOCTYPE html>
         <h1>Channels</h1>
         <p class="counts" id="counts"></p>
       </div>
-      <button id="refresh">Read playlist again</button>
+      <button id="refresh">Read again</button>
     </div>
     <ul class="notes" id="notes" hidden></ul>
     <dl class="addresses">
@@ -188,6 +188,13 @@ pub const SETTINGS: str = r##"<!DOCTYPE html>
       <input id="streams" type="number" min="0" max="1000" step="1" required aria-describedby="streamshelp">
       <p id="streamshelp">How many your provider allows. 0 means no limit.</p>
       <p class="found-now" id="result" role="status"></p>
+    </section>
+    <section>
+      <h2>Your own films</h2>
+      <p>A folder with films or episodes becomes a channel that shows them one after the other, day and night. Folders inside it count, too. New files are found by themselves within three hours, or right away with <b>Read again</b> on the Channels page.</p>
+      <div id="folders"></div>
+      <button type="button" id="add">Add a folder</button>
+      <p>It reads MKV, MP4, MOV and WebM files. The channel is the same HD video whatever the files are, so that players don't stop between two of them.</p>
     </section>
     <section>
       <h2>Watching</h2>
@@ -975,7 +982,7 @@ function sift() {
   shown = channels.filter(c => (!g || c.group === g) && (!q || c.plain.includes(q) || c.number === q || current(soon[c.guide]).slice(0, 1).some(s => plain(s[2]).includes(q))));
   list.set(shown);
   $("list").classList.toggle("empty", !shown.length);
-  if (!shown.length) list.inner.replaceChildren(channels.length ? make("p", { text: "No channel or show matches." }) : setUp ? make("p", { text: "There are no channels yet." }) : maySet ? make("p", {}, make("a", { href: "/settings", text: "Put in your playlist" }), document.createTextNode(" to get your channels.")) : make("p", { text: "There's no playlist yet. It can be put in on the computer that this program runs on." }));
+  if (!shown.length) list.inner.replaceChildren(channels.length ? make("p", { text: "No channel or show matches." }) : setUp ? make("p", { text: "There are no channels yet." }) : maySet ? make("p", {}, make("a", { href: "/settings", text: "Put in your playlist or a folder with films" }), document.createTextNode(" to get your channels.")) : make("p", { text: "There's no playlist yet. It can be put in on the computer that this program runs on." }));
 }
 
 function about() {
@@ -1183,7 +1190,7 @@ function sift() {
   for (const id of chosen) if (!there.has(id)) chosen.delete(id);
   last = -1;
   list.set(shown);
-  if (!shown.length) list.inner.replaceChildren(make("p", { class: "none", text: channels.length ? "No channel matches." : setUp ? "There are no channels yet." : "There are no channels yet. Put in your playlist in the settings first." }));
+  if (!shown.length) list.inner.replaceChildren(make("p", { class: "none", text: channels.length ? "No channel matches." : setUp ? "There are no channels yet." : "There are no channels yet. Put in your playlist or a folder with films in the settings first." }));
   tell();
 }
 
@@ -1211,7 +1218,7 @@ async function load() {
   names = groups($("group"), channels);
   const on = channels.filter(c => !c.hidden), without = on.filter(c => !c.guide).length;
   $("counts").textContent = `${many(on.length)} shown, ${(channels.length - on.length).toLocaleString()} hidden` + (without ? `, ${without.toLocaleString()} without a guide` : "");
-  $("refresh").disabled = got.reading; $("refresh").textContent = got.reading ? "Reading\u2026" : "Read playlist again";
+  $("refresh").disabled = got.reading; $("refresh").textContent = got.reading ? "Reading\u2026" : "Read again";
   const notes = got.report.notes || [];
   $("notes").hidden = !notes.length; $("notes").replaceChildren(...notes.map(n => make("li", { text: n })));
   showGroups(); sift();
@@ -1326,12 +1333,29 @@ let kept = null, mark = "";
 
 const lines = text => text.split("\n").map(s => s.trim()).filter(Boolean);
 
+/** The fields of one folder with films. */
+function folder(f = { path: "", name: "", shuffle: false, number: 0 }) {
+  const n = folder.count = (folder.count || 0) + 1, box = make("fieldset", { class: "folder" });
+  const path = make("input", { id: `path${n}`, autocomplete: "off", autocapitalize: "none", spellcheck: "false", placeholder: "~/Movies/Films", required: true }); path.value = f.path;
+  const name = make("input", { id: `name${n}`, autocomplete: "off", placeholder: "The folder's name" }); name.value = f.name;
+  const shuffle = make("input", { type: "checkbox", id: `shuffle${n}` }); shuffle.checked = f.shuffle;
+  const legend = make("legend", { text: f.name || "New folder" });
+  box.append(legend, make("label", { for: path.id, text: "Folder" }), path, make("label", { for: name.id, text: "Name of the channel" }), name,
+    make("label", { class: "check" }, shuffle, document.createTextNode(" In no particular order, instead of by name")), make("p", { class: "state", role: "status" }),
+    make("button", { type: "button", text: "Remove", "aria-label": `Remove ${f.name || "this folder"}`, onclick: () => { box.remove(); changed(); $("add").focus(); } }));
+  box.value = () => ({ path: path.value.trim(), name: name.value.trim(), shuffle: shuffle.checked, number: f.number });
+  box.path = f.path; $("folders").append(box);
+  return path;
+}
+const folders = () => [...$("folders").children];
+
 /** What's in the fields. */
 function read() {
   const s = { playlist: $("playlist").value.trim(), recordings: $("recordings").value.trim(), guide_music: $("guide_music").value.trim() };
   for (const [k, id] of Object.entries(lists)) s[k] = lines($(id).value);
   for (const [k, id] of Object.entries(numbers)) s[k] = $(id).valueAsNumber;
   for (const [k, id] of Object.entries(checks)) s[k] = $(id).checked;
+  s.folders = folders().map(f => f.value());
   return s;
 }
 function fill(s) {
@@ -1339,6 +1363,7 @@ function fill(s) {
   for (const [k, id] of Object.entries(lists)) { $(id).value = s[k].join("\n"); $(id).rows = Math.min(8, Math.max(2, s[k].length + 1)); }
   for (const [k, id] of Object.entries(numbers)) $(id).value = s[k];
   for (const [k, id] of Object.entries(checks)) $(id).checked = s[k];
+  $("folders").replaceChildren(); for (const f of s.folders) folder(f);
   changed();
 }
 
@@ -1367,7 +1392,7 @@ async function load() {
   $("where").hidden = !(got.addresses || []).length;
   $("where").replaceChildren(document.createTextNode("In a browser on a phone, tablet or TV, open "), ...(got.addresses || []).flatMap((a, i) => [i ? document.createTextNode(" or ") : null, make("code", { text: a })]).filter(Boolean), document.createTextNode(". Other players take the playlist from the Channels page."));
   kept = got.settings; fill(kept); say("");
-  if (!kept.playlist) { $("result").textContent = "Put in your playlist to get your channels."; $("playlist").focus(); } else follow();
+  if (!kept.playlist && !kept.folders.length) { $("result").textContent = "Put in your playlist to get your channels, or add a folder with films below."; $("playlist").focus(); } else follow();
 }
 
 /** Says what came of reading the playlist, and while it's at it. */
@@ -1376,7 +1401,8 @@ async function follow() {
   let s;
   try { s = await get("/status"); } catch { follow.timer = setTimeout(follow, 2000); return; }
   const r = s.refresh, box = $("result"), n = x => x.toLocaleString();
-  if (s.refreshing) box.replaceChildren(document.createTextNode("Reading the playlist and the guide\u2026"));
+  for (const f of folders()) films(f.querySelector(".state"), f.path && (r.folders || []).find(x => x.path === f.path), s.refreshing);
+  if (s.refreshing) box.replaceChildren(document.createTextNode(kept.playlist ? "Reading the playlist and the guide\u2026" : "Looking at the folders\u2026"));
   else {
     const all = [];
     if (r.ok) all.push(make("span", { text: `${n(r.channels + r.hidden)} channels, ${n(r.with_guide)} of the ${n(r.channels)} shown have a guide. ` }), make("a", { href: "/channels", text: "Choose channels" }));
@@ -1384,6 +1410,18 @@ async function follow() {
     box.replaceChildren(...all);
   }
   follow.timer = setTimeout(follow, s.refreshing ? 700 : 15000);
+}
+
+/** Says what's in a folder. */
+function films(box, f, busy) {
+  if (!f) { box.textContent = busy && box.parentNode.path ? "Looking at its files\u2026" : ""; return; }
+  const n = x => x.toLocaleString(), hours = Math.round(f.seconds / 3600), text = [];
+  if (f.films) text.push(`${n(f.films)} ${f.films === 1 ? "film or episode" : "films and episodes"}, ${hours ? `${n(hours)} ${hours === 1 ? "hour" : "hours"}` : `${Math.max(1, Math.round(f.seconds / 60))} min`}.`);
+  if (f.left) text.push(`${n(f.left)} more to look at.`);
+  if (f.why) text.push(f.why[0].toUpperCase() + f.why.slice(1) + ".");
+  if (f.others) text.push(`${n(f.others)} of a kind that can't be read, such as AVI or TS.`);
+  const open = !!box.querySelector("details[open]");
+  box.replaceChildren(make("span", { text: text.join(" ") }), f.outs ? make("details", { open }, make("summary", { text: `${n(f.outs)} can't be shown` }), make("ul", {}, ...f.out.map(t => make("li", { text: t })), f.outs > f.out.length ? make("li", { text: `and ${n(f.outs - f.out.length)} more` }) : null)) : "");
 }
 
 async function save() {
@@ -1410,6 +1448,7 @@ async function save() {
 }
 
 $("form").addEventListener("input", changed);
+$("add").addEventListener("click", () => { folder().focus(); changed(); });
 $("form").addEventListener("submit", e => { e.preventDefault(); if (dirty()) save(); });
 $("undo").addEventListener("click", () => fill(kept));
 window.addEventListener("beforeunload", e => { if (dirty()) e.preventDefault(); });
@@ -2000,6 +2039,14 @@ fieldset p { color: var(--soft); font-size: .9375rem; overflow-wrap: anywhere; }
 .settings .found-now { color: var(--text); margin-top: 8px; }
 .settings a, .side .list a { color: var(--main); }
 .found-now .note { display: block; margin-top: 4px; color: var(--warn); }
+.settings .folder { display: grid; gap: 6px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 16px 16px; margin: 0 0 8px; min-width: 0; }
+.settings .folder legend { font-weight: 600; padding: 0 6px; margin-left: -6px; }
+.settings .folder button, #add { justify-self: start; }
+.settings .folder .state { padding-left: 0; }
+.settings .state:empty { display: none; }
+.settings .state details { padding: 4px 0 0; border: 0; }
+.settings .state summary { font-size: inherit; font-weight: 500; margin: 0; }
+.settings .state ul { padding-left: 20px; max-height: 240px; overflow: auto; overflow-wrap: anywhere; }
 .settings .file { padding: 16px 0; }
 .save { position: sticky; bottom: 0; display: flex; gap: 8px; align-items: center; padding: 12px 0 max(12px, env(safe-area-inset-bottom)); background: var(--back); }
 .save p { flex: 1; }

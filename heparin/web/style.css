@@ -187,6 +187,14 @@ fieldset p { color: var(--soft); font-size: .9375rem; overflow-wrap: anywhere; }
 .settings .found-now { color: var(--text); margin-top: 8px; }
 .settings a, .side .list a { color: var(--main); }
 .found-now .note { display: block; margin-top: 4px; color: var(--warn); }
+.settings .folder { display: grid; gap: 6px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 16px 16px; margin: 0 0 8px; min-width: 0; }
+.settings .folder legend { font-weight: 600; padding: 0 6px; margin-left: -6px; }
+.settings .folder button, #add { justify-self: start; }
+.settings .folder .state { padding-left: 0; }
+.settings .state:empty { display: none; }
+.settings .state details { padding: 4px 0 0; border: 0; }
+.settings .state summary { font-size: inherit; font-weight: 500; margin: 0; }
+.settings .state ul { padding-left: 20px; max-height: 240px; overflow: auto; overflow-wrap: anywhere; }
 .settings .file { padding: 16px 0; }
 .save { position: sticky; bottom: 0; display: flex; gap: 8px; align-items: center; padding: 12px 0 max(12px, env(safe-area-inset-bottom)); background: var(--back); }
 .save p { flex: 1; }

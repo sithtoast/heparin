@@ -64,7 +64,7 @@ function sift() {
   for (const id of chosen) if (!there.has(id)) chosen.delete(id);
   last = -1;
   list.set(shown);
-  if (!shown.length) list.inner.replaceChildren(make("p", { class: "none", text: channels.length ? "No channel matches." : setUp ? "There are no channels yet." : "There are no channels yet. Put in your playlist in the settings first." }));
+  if (!shown.length) list.inner.replaceChildren(make("p", { class: "none", text: channels.length ? "No channel matches." : setUp ? "There are no channels yet." : "There are no channels yet. Put in your playlist or a folder with films in the settings first." }));
   tell();
 }
 
@@ -92,7 +92,7 @@ async function load() {
   names = groups($("group"), channels);
   const on = channels.filter(c => !c.hidden), without = on.filter(c => !c.guide).length;
   $("counts").textContent = `${many(on.length)} shown, ${(channels.length - on.length).toLocaleString()} hidden` + (without ? `, ${without.toLocaleString()} without a guide` : "");
-  $("refresh").disabled = got.reading; $("refresh").textContent = got.reading ? "Reading\u2026" : "Read playlist again";
+  $("refresh").disabled = got.reading; $("refresh").textContent = got.reading ? "Reading\u2026" : "Read again";
   const notes = got.report.notes || [];
   $("notes").hidden = !notes.length; $("notes").replaceChildren(...notes.map(n => make("li", { text: n })));
   showGroups(); sift();
