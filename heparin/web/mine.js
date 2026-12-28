@@ -206,7 +206,7 @@ function drawIdeas() {
     const n = found.titles.filter(t => t.show).length, m = found.titles.length - n, g = found.titles.filter(t => t.genres.length).length;
     text.push(`${n.toLocaleString()} ${n === 1 ? "show" : "shows"} and ${m.toLocaleString()} ${m === 1 ? "film" : "films"}, ${g.toLocaleString()} with a genre.`, ...found.notes);
     if (found.titles.length && !all.length) text.push("None of them go together yet.");
-    else if (found.titles.length && !g) text.push("With genres there would be more: connect Plex below.");
+    else if (found.titles.length && !g) text.push("With genres there would be more: sign in with Plex below.");
   } else if (!set) text.push("Say where your films and shows are to get suggestions.");
   $("sought").textContent = text.join(" ");
   const kinds = Object.keys(KINDS).filter(k => all.some(i => i.kind === k));
@@ -254,7 +254,7 @@ function fill(s) {
   for (const f of s.folders) folder(f, open.has(idOf(f)));
   $("library").value = s.library.join("\n"); $("library").rows = Math.min(8, Math.max(2, s.library.length + 1)); $("plex").value = s.plex; $("plex_token").value = s.plex_token;
   for (const c of folders()) films(c, state.get(c.id_), true);
-  changed(); drawIdeas();
+  changed(); drawIdeas(); drawPlex();
 }
 
 async function load() {
@@ -271,6 +271,8 @@ async function load() {
   fill(kept); say("");
   $("sources").open = !kept.library.length && !kept.plex;
   follow(); ideas(true);
+  // Someone may have loaded this page again while signing in.
+  if (!signing) try { const s = await get("/api/plex"); if (s.busy || (s.done && !s.after)) { signing = s; heard(); if (s.busy) $("sources").open = true; } } catch { /* Then it isn't shown. */ }
 }
 
 /** Says how reading the folders goes, and what's planned. */
@@ -304,6 +306,50 @@ async function seek() {
   ideas();
 }
 
+/** How signing in to Plex goes. The program does it, and this page only shows it. */
+let signing = null, page = null;
+function drawPlex() {
+  const s = signing || { busy: false, done: false, why: "", url: "", servers: [] }, on = !!(kept && kept.plex), choose = !s.busy && !s.after ? s.servers : [];
+  const away = choose.filter(x => !x.there), there = choose.filter(x => x.there);
+  let host = ""; try { host = new URL(kept.plex).hostname.replace(/^(\d+-\d+-\d+-\d+)\..*plex\.direct$/, (_, a) => a.replace(/-/g, ".")); } catch { /* It's written by hand. */ }
+  $("plexsays").textContent = s.busy ? s.url ? "Say yes on Plex's page, in the other tab. This page goes on by itself." : "Asking Plex\u2026"
+    : s.why ? `That didn't work: ${s.why}.`
+    : there.length ? `Choose your server.${away.length ? ` ${away.map(x => x.name).join(" and ")} can't be reached from here.` : ""}`
+    : away.length ? `You're signed in, but ${away.map(x => x.name).join(" and ")} can't be reached from here. Is it running?`
+    : s.done && !s.after ? "You're signed in, but this account has no Plex server of its own. Servers that others share with you can't be used yet."
+    : on ? `Connected to your Plex server at ${host}.` : "Not connected. With Plex, Heparin knows the genres of your films and shows, and can play what isn't in a folder on this computer.";
+  $("plexsays").classList.toggle("wrong", !s.busy && !!s.why);
+  $("signin").hidden = s.busy || !!there.length; $("signin").textContent = on ? "Sign in again" : "Sign in with Plex";
+  $("signstop").hidden = !s.busy; $("signpage").hidden = !(s.busy && s.url); if (s.url) $("signpage").href = s.url;
+  $("forget").hidden = !on || s.busy || !!there.length;
+  $("servers").hidden = !there.length;
+  $("servers").replaceChildren(...there.map(x => make("button", { type: "button", text: `Use ${x.name}`, onclick: () => plexDo({ what: "take", server: x.id }) })));
+}
+async function plexDo(what) {
+  clearTimeout(plexDo.timer);
+  try {
+    const r = await fetch("/api/plex", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(what) });
+    if (!r.ok) throw new Error((await r.text()).trim() || `the server said ${r.status}`);
+    signing = await r.json();
+  } catch (e) { if (page) { page.close(); page = null; } signing = { busy: false, done: true, why: e.message, url: "", servers: [] }; drawPlex(); return; }
+  await heard();
+}
+async function heard() {
+  drawPlex();
+  // The tab was opened when the button was pressed, as browsers don't let a page do that later.
+  if (page && signing.url) { page.location.replace(signing.url); page = null; }
+  if (!signing.busy && page) { page.close(); page = null; }
+  if (signing.busy) { plexDo.timer = setTimeout(async () => { try { signing = await get("/api/plex"); } catch { /* It's asked again. */ } heard(); }, 1000); return; }
+  if (!signing.after || mark !== signing.before) return;
+  // Only this has changed. What else is in the fields stays, saved or not.
+  try {
+    const got = await get("/api/settings");
+    mark = got.mark; kept = { ...kept, plex: got.settings.plex, plex_token: got.settings.plex_token };
+    $("plex").value = kept.plex; $("plex_token").value = kept.plex_token;
+  } catch { return; }
+  changed(); drawPlex(); ideas();
+}
+
 async function save() {
   for (const e of $("form").elements) if (!e.checkValidity()) {
     // It could be in a part that's folded away.
@@ -325,6 +371,9 @@ $("soon").addEventListener("click", () => { view = "soon"; draw(); });
 $("week").addEventListener("click", () => { view = "week"; draw(); });
 $("moreideas").addEventListener("click", () => { shownIdeas += 24; drawIdeas(); });
 $("seek").addEventListener("click", seek);
+$("signin").addEventListener("click", () => { page = window.open("", "_blank"); if (page) page.opener = null; plexDo({ what: "sign" }); });
+$("signstop").addEventListener("click", () => plexDo({ what: "stop" }));
+$("forget").addEventListener("click", () => plexDo({ what: "forget" }));
 $("form").addEventListener("input", e => { if (!e.target.closest(".idea")) changed(); });
 $("form").addEventListener("submit", e => { e.preventDefault(); if (dirty()) save(); });
 $("undo").addEventListener("click", () => fill(kept));

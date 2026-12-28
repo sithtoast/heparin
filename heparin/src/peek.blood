@@ -21,6 +21,7 @@ pub struct Job {
     id: str,
     port: u64,
     ahead_ms: u64,
+    plex: heparin.plex.Door = heparin.plex.Door {},
 }
 
 fn wall() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1000000 }

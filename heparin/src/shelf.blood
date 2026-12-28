@@ -13,7 +13,7 @@ pub struct Reel { id: u64, child: std.sys.IoChild, line: std.bytes.Bytes, full: 
 const FALLS: u64 = 600000000000
 
 /// A program that gives a recording to one viewer, which has the same `mark`. For a folder channel, `own` is that.
-pub struct Film { mark: u64, child: std.sys.IoChild, line: std.bytes.Bytes, port: u16 = 0, ended: bool = false, own: str = "" }
+pub struct Film { mark: u64, child: std.sys.IoChild, line: std.bytes.Bytes, port: u16 = 0, ended: bool = false, own: str = "", told: u64 = 0 }
 
 /// What a viewer wants of a recording.
 pub struct Wish { id: u64, mark: u64 = 0, at: u64 = 0, raw: bool = false, size: u64 = 0, head: str = "", piece: bool = false, made: bool = false, own: str = "" }
@@ -430,7 +430,13 @@ fn Front.hear_films(mut f: Front) needs { std.sys.Process } {
             }
             f.shelf.films[i].ended = true
         }
-        if next_line(mut f.shelf.films[i].line) is .Some(line) { if line.starts_with("port ") { f.shelf.films[i].port = (std.num.parse_u64(line[5..].clone()) ?? 0).to_u16() } }
+        while next_line(mut f.shelf.films[i].line) is .Some(line) {
+            if line.starts_with("port ") { f.shelf.films[i].port = (std.num.parse_u64(line[5..].clone()) ?? 0).to_u16() }
+            if line.starts_with("trouble ") {
+                let name = if f.places.lookup(f.shelf.films[i].own) is .Some(k) { f.rows[k].now.name.clone() } else { "" }
+                if f.shelf.films[i].told == 0 || f.now > f.shelf.films[i].told + 60000 * MS { f.log.add(true, name, "Plex stopped giving ${heparin.log.clean(line[8..].clone(), 300)}. It's tried again every few seconds"); f.shelf.films[i].told = f.now }
+            }
+        }
         if !here.contains(f.shelf.films[i].mark) {
             if take_film(mut f.shelf.films, i) is .Some(r) { let Film { child, .. } = move r; std.sys.IoChild.abort(move child) }
         } else { i += 1 }
@@ -449,14 +455,14 @@ fn Front.film(mut f: Front, w: Wish) -> (u16, str) needs { std.sys.Process } {
         let falls: u64 = 0
         for (id, at) in f.shelf.falls { if id == w.own && f.now < at + FALLS { falls += 1 } }
         if falls == 2 { f.log.add(true, c.name, "what's on now can't be shown, as it ended the program twice") }
-        let job = heparin.own.Job { folder: f.folder.clone(), id: w.own.clone(), name: c.name.clone(), ahead_ms: f.settings.cushion * 1000 + 2000, skip: falls >= 2 }
+        let job = heparin.own.Job { folder: f.folder.clone(), id: w.own.clone(), name: c.name.clone(), ahead_ms: f.settings.cushion * 1000 + 2000, skip: falls >= 2, plex: heparin.folders.door_of(f.settings) }
         let .Some(child) = start(f.program, ["_own"], std.json.encode(job)) else { return (0, "the channel can't be made") }
         f.shelf.films.push(Film { mark: w.mark, child: move child, line: std.bytes.Bytes.new(), own: w.own.clone() })
         return (0, "")
     }
     if w.made {
         // Players begin so much behind what's there, and need all of it at once. A little more makes up for what they hold themselves.
-        let job = heparin.cast.Job { folder: f.folder.clone(), music: f.at_home_in(f.settings.guide_music), ahead_ms: f.settings.cushion * 1000 + 2000, port: if f.settings.guide_picture { f.settings.port } else { 0 } }
+        let job = heparin.cast.Job { folder: f.folder.clone(), music: f.at_home_in(f.settings.guide_music), ahead_ms: f.settings.cushion * 1000 + 2000, port: if f.settings.guide_picture { f.settings.port } else { 0 }, plex: heparin.folders.door_of(f.settings) }
         let .Some(child) = start(f.program, ["_guide"], std.json.encode(job)) else { return (0, "the guide can't be made") }
         f.shelf.films.push(Film { mark: w.mark, child: move child, line: std.bytes.Bytes.new() })
         return (0, "")

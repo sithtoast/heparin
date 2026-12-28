@@ -298,19 +298,26 @@ pub const MINE: str = r##"<!DOCTYPE html>
     </section>
     <section aria-labelledby="ideashead">
       <div class="head"><h2 id="ideashead">Suggestions</h2><button type="button" id="seek">Look again</button></div>
-      <p>Films and shows of yours that would go together, by genre, network and decade. Nothing about them leaves your home.</p>
+      <p>Films and shows of yours that would go together, by genre, network and decade. Heparin only looks in your folders and on your own Plex server.</p>
       <p id="sought" role="status"></p>
       <details id="sources">
         <summary>Where to look</summary>
         <label for="library">Folders with your films and shows</label>
         <textarea id="library" rows="2" autocapitalize="none" spellcheck="false" placeholder="~/Movies" aria-describedby="libraryhelp"></textarea>
         <p id="libraryhelp">One on each line. Genres come from <code>.nfo</code> files next to the films, if there are any, and decades from years in the names.</p>
-        <label for="plex">Address of your Plex server</label>
-        <input id="plex" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="url" placeholder="http://192.168.1.10:32400" aria-describedby="plexhelp">
-        <p id="plexhelp">Heparin only reads which genres, collections, networks and years Plex has for your titles.</p>
-        <label for="plex_token">Plex token</label>
-        <input id="plex_token" type="password" autocomplete="off" aria-describedby="tokenhelp">
-        <p id="tokenhelp">In Plex, open the menu of any film, then Get Info and View XML. The token is at the end of that page's address, after <code>X-Plex-Token=</code>. It's kept in the settings file on this computer.</p>
+        <h3 id="plexhead">Plex</h3>
+        <p id="plexsays" role="status"></p>
+        <div class="buttons" role="group" aria-labelledby="plexhead"><button type="button" id="signin">Sign in with Plex</button><a class="button" id="signpage" target="_blank" rel="noopener noreferrer" hidden>Open Plex's page</a><button type="button" id="signstop" hidden>Cancel</button><button type="button" id="forget" hidden>Disconnect</button></div>
+        <div class="buttons" id="servers" role="group" aria-label="Your Plex servers"></div>
+        <p id="signhelp">You sign in on Plex's own page, so Heparin never sees your password. Only signing in contacts plex.tv. After that, Heparin gets genres, collections and films straight from your own server, and changes nothing on it.</p>
+        <details id="byhand">
+          <summary>Connect without signing in</summary>
+          <label for="plex">Address of your Plex server</label>
+          <input id="plex" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="url" placeholder="http://192.168.1.10:32400">
+          <label for="plex_token">Plex token</label>
+          <input id="plex_token" type="password" autocomplete="off" aria-describedby="tokenhelp">
+          <p id="tokenhelp">In Plex, open the menu of any film, then Get Info and View XML. The token is at the end of that page's address, after <code>X-Plex-Token=</code>. It's kept in the settings file on this computer.</p>
+        </details>
       </details>
       <div class="filters" id="filters" role="group" aria-label="Kind of suggestion" hidden></div>
       <div class="ideas" id="ideas"></div>
@@ -1688,7 +1695,7 @@ function drawIdeas() {
     const n = found.titles.filter(t => t.show).length, m = found.titles.length - n, g = found.titles.filter(t => t.genres.length).length;
     text.push(`${n.toLocaleString()} ${n === 1 ? "show" : "shows"} and ${m.toLocaleString()} ${m === 1 ? "film" : "films"}, ${g.toLocaleString()} with a genre.`, ...found.notes);
     if (found.titles.length && !all.length) text.push("None of them go together yet.");
-    else if (found.titles.length && !g) text.push("With genres there would be more: connect Plex below.");
+    else if (found.titles.length && !g) text.push("With genres there would be more: sign in with Plex below.");
   } else if (!set) text.push("Say where your films and shows are to get suggestions.");
   $("sought").textContent = text.join(" ");
   const kinds = Object.keys(KINDS).filter(k => all.some(i => i.kind === k));
@@ -1736,7 +1743,7 @@ function fill(s) {
   for (const f of s.folders) folder(f, open.has(idOf(f)));
   $("library").value = s.library.join("\n"); $("library").rows = Math.min(8, Math.max(2, s.library.length + 1)); $("plex").value = s.plex; $("plex_token").value = s.plex_token;
   for (const c of folders()) films(c, state.get(c.id_), true);
-  changed(); drawIdeas();
+  changed(); drawIdeas(); drawPlex();
 }
 
 async function load() {
@@ -1753,6 +1760,8 @@ async function load() {
   fill(kept); say("");
   $("sources").open = !kept.library.length && !kept.plex;
   follow(); ideas(true);
+  // Someone may have loaded this page again while signing in.
+  if (!signing) try { const s = await get("/api/plex"); if (s.busy || (s.done && !s.after)) { signing = s; heard(); if (s.busy) $("sources").open = true; } } catch { /* Then it isn't shown. */ }
 }
 
 /** Says how reading the folders goes, and what's planned. */
@@ -1786,6 +1795,50 @@ async function seek() {
   ideas();
 }
 
+/** How signing in to Plex goes. The program does it, and this page only shows it. */
+let signing = null, page = null;
+function drawPlex() {
+  const s = signing || { busy: false, done: false, why: "", url: "", servers: [] }, on = !!(kept && kept.plex), choose = !s.busy && !s.after ? s.servers : [];
+  const away = choose.filter(x => !x.there), there = choose.filter(x => x.there);
+  let host = ""; try { host = new URL(kept.plex).hostname.replace(/^(\d+-\d+-\d+-\d+)\..*plex\.direct$/, (_, a) => a.replace(/-/g, ".")); } catch { /* It's written by hand. */ }
+  $("plexsays").textContent = s.busy ? s.url ? "Say yes on Plex's page, in the other tab. This page goes on by itself." : "Asking Plex\u2026"
+    : s.why ? `That didn't work: ${s.why}.`
+    : there.length ? `Choose your server.${away.length ? ` ${away.map(x => x.name).join(" and ")} can't be reached from here.` : ""}`
+    : away.length ? `You're signed in, but ${away.map(x => x.name).join(" and ")} can't be reached from here. Is it running?`
+    : s.done && !s.after ? "You're signed in, but this account has no Plex server of its own. Servers that others share with you can't be used yet."
+    : on ? `Connected to your Plex server at ${host}.` : "Not connected. With Plex, Heparin knows the genres of your films and shows, and can play what isn't in a folder on this computer.";
+  $("plexsays").classList.toggle("wrong", !s.busy && !!s.why);
+  $("signin").hidden = s.busy || !!there.length; $("signin").textContent = on ? "Sign in again" : "Sign in with Plex";
+  $("signstop").hidden = !s.busy; $("signpage").hidden = !(s.busy && s.url); if (s.url) $("signpage").href = s.url;
+  $("forget").hidden = !on || s.busy || !!there.length;
+  $("servers").hidden = !there.length;
+  $("servers").replaceChildren(...there.map(x => make("button", { type: "button", text: `Use ${x.name}`, onclick: () => plexDo({ what: "take", server: x.id }) })));
+}
+async function plexDo(what) {
+  clearTimeout(plexDo.timer);
+  try {
+    const r = await fetch("/api/plex", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(what) });
+    if (!r.ok) throw new Error((await r.text()).trim() || `the server said ${r.status}`);
+    signing = await r.json();
+  } catch (e) { if (page) { page.close(); page = null; } signing = { busy: false, done: true, why: e.message, url: "", servers: [] }; drawPlex(); return; }
+  await heard();
+}
+async function heard() {
+  drawPlex();
+  // The tab was opened when the button was pressed, as browsers don't let a page do that later.
+  if (page && signing.url) { page.location.replace(signing.url); page = null; }
+  if (!signing.busy && page) { page.close(); page = null; }
+  if (signing.busy) { plexDo.timer = setTimeout(async () => { try { signing = await get("/api/plex"); } catch { /* It's asked again. */ } heard(); }, 1000); return; }
+  if (!signing.after || mark !== signing.before) return;
+  // Only this has changed. What else is in the fields stays, saved or not.
+  try {
+    const got = await get("/api/settings");
+    mark = got.mark; kept = { ...kept, plex: got.settings.plex, plex_token: got.settings.plex_token };
+    $("plex").value = kept.plex; $("plex_token").value = kept.plex_token;
+  } catch { return; }
+  changed(); drawPlex(); ideas();
+}
+
 async function save() {
   for (const e of $("form").elements) if (!e.checkValidity()) {
     // It could be in a part that's folded away.
@@ -1807,6 +1860,9 @@ $("soon").addEventListener("click", () => { view = "soon"; draw(); });
 $("week").addEventListener("click", () => { view = "week"; draw(); });
 $("moreideas").addEventListener("click", () => { shownIdeas += 24; drawIdeas(); });
 $("seek").addEventListener("click", seek);
+$("signin").addEventListener("click", () => { page = window.open("", "_blank"); if (page) page.opener = null; plexDo({ what: "sign" }); });
+$("signstop").addEventListener("click", () => plexDo({ what: "stop" }));
+$("forget").addEventListener("click", () => plexDo({ what: "forget" }));
 $("form").addEventListener("input", e => { if (!e.target.closest(".idea")) changed(); });
 $("form").addEventListener("submit", e => { e.preventDefault(); if (dirty()) save(); });
 $("undo").addEventListener("click", () => fill(kept));
@@ -2553,6 +2609,10 @@ dialog .tick input, .ways input, .days input { width: 18px; height: 18px; min-he
 .mine #sources summary { font-size: 1rem; font-weight: 500; }
 .mine #sources label { display: block; margin-bottom: 6px; }
 .mine #sources p { margin-top: 6px; }
+.mine #sources h3 { margin: 22px 0 0; font-size: 1rem; font-weight: 500; }
+.mine .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.mine .buttons[hidden], .mine .buttons:empty { display: none; }
+.mine #byhand { padding: 12px 0 0; border: 0; }
 .ideas { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 12px; margin: 12px 0; align-items: start; }
 .idea { display: grid; gap: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--page); padding: 14px 16px; min-width: 0; }
 .idea p { overflow-wrap: anywhere; }

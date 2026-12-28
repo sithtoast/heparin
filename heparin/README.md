@@ -61,7 +61,7 @@ They're in [`tv.json`](tv.json). The Settings page changes them, or you can do i
 | `guide_picture` | `false` leaves out the live picture on it |
 | `folders` | Folders with films that are [channels](#channels-from-folders), each with `path`, `name`, `number`, `shuffle` for no particular order, and `turns` for shows that take turns. Also `more` folders, `slots` with times (`show`, `days`, `start` and `length` in minutes, `only`), `every` for round starting times, `trailers` for the folder with ads, `breaks` and `break_length` in minutes, `logo`, and `corner` to show that in the picture |
 | `library` | Folders with your films and shows, to look for [suggestions](#suggestions) |
-| `plex`, `plex_token` | The address and token of a Plex server that knows their genres |
+| `plex`, `plex_token` | The address of your Plex server, and what it lets Heparin in with. [Signing in](#plex) fills them in |
 | `stay_awake` | `true` keeps the Mac from falling asleep while it records, and when something is planned within 24 hours |
 
 What it read is kept in a folder next to the settings, so it starts without the provider too. That folder and the settings can hold your password, so only you can open the folder, and the settings once the page has saved them. Players never get to see the provider's addresses.
@@ -91,9 +91,9 @@ A folder with films or episodes becomes a channel that shows them one after the 
 - **The plan** covers three days, or one when the films are very short, and it's kept. So the channel is always where the guide says, and starting the program again doesn't change it. New files are looked for every three hours, and when you press Read again on the Channels page. What's planned for the next three hours stays as it is.
 - **The video** is always the same: 1080p in H.264 at about 9 megabits a second, with stereo sound. Smaller and older films are made bigger, 4K smaller. Everything is converted for that, also files that players could show as they are, as many players stop or start over when the kind of video changes between two films. Each film keeps its own number of pictures a second.
 - This computer makes it, and only while someone watches. It doesn't count towards `streams`.
-- When a film can't be opened, as when its disk is away, the channel says so and tries again each minute.
+- When a film can't be opened, as when its disk is away, the channel says so and tries again each minute, or every few seconds if it's on Plex.
 
-Under **More folders** a channel gets others besides its first, so with a folder for each show you choose what's on it. A line there can also be a single film. The parts of a schedule:
+Under **More folders** a channel gets others besides its first, so with a folder for each show you choose what's on it. A line there can also be a single film, and one that begins with `plex:` is a show or film on your Plex server. The parts of a schedule:
 
 - **Times for shows**: a show, or a folder that ends with `/`, on certain days at a certain time. Without an end it's one film or episode, and the next one the next time. With an end it's a marathon, with as many as fit. "Only at its times" keeps it out of the rest of the day. When what's on before takes longer, the show begins right after it, up to three hours late; films that are too long for the time that's left are put off.
 - **Round starting times**: films begin on the hour, the half hour, or every 5, 10 or 15 minutes.
@@ -108,9 +108,22 @@ A changed schedule begins after what's on now. The log says what came of it, suc
 **My channels** also suggests channels: your shows and films by genre, by network, by decade, by both genre and decade, and by the collections you made in Plex. You choose which titles to take, and can change the channel before saving it. It needs to know where to look:
 
 - **Folders with your films and shows.** Genres come from `.nfo` files next to them, as Kodi and others write them, and decades from years in the names.
-- **A Plex server**, if you have one, with its address and token. Heparin reads the genres, collections, networks and years of your titles there and matches them to your folders by name, as Plex may see other paths. It changes nothing in Plex, and sends the token to no other address.
+- **Your Plex server**, if you have one. Heparin reads the genres, collections, networks and years of your titles there and matches them to your folders by name, as Plex may see other paths. What isn't in your folders is played from Plex.
 
-Nothing goes to any service outside your home. It looks again once a day when the page is opened. `src/library.blood` does this.
+It looks again once a day when the page is opened. `src/library.blood` does this.
+
+### Plex
+
+Under **Where to look**, press **Sign in with Plex** and say yes on Plex's own page. Heparin never sees your password. It finds your servers by itself, and lets you choose if there are several.
+
+- **What's contacted**: plex.tv, only while you sign in. After that Heparin talks to your server, at its address at home if that works. Away from home that needs Plex's remote access, and if there's no direct way, Plex passes the films on.
+- **What's kept**: the server's address and a token for it, in the settings file. The token goes to no other address, and never into the log. **Disconnect** forgets both here. To take it back at Plex, too, remove Heparin from the authorized devices of your account.
+- **Without signing in**: give the address and a token yourself, under **Connect without signing in**. Then plex.tv isn't asked at all.
+- **Playing from Plex** works for titles that no folder on this computer has. They can be MKV, WebM, MP4 or MOV, as for folders. Heparin gets the files as they are and converts them itself, so Plex has little to do. Nothing is copied to this computer, and nothing in Plex is changed, so what a channel shows isn't marked as watched.
+- **When Plex is away** for a few seconds, nobody notices, as the next part of a film is fetched ahead. After that the channel says so, and the film comes back where it would be by then.
+- Only your own servers are offered, not libraries that others share with you.
+
+`src/plex.blood` signs in and reads the files.
 
 `src/folders.blood` finds the files, `src/schedule.blood` plans, `src/breaks.blood` looks for places for breaks, and `src/own.blood` plays them, with [`films`](../films/README.md).
 
@@ -164,6 +177,7 @@ Some channels send several seconds at once, and then nothing for as long. The pr
 - Take channels that come as HLS (`.m3u8`). Such channels are in the playlist, but answer with an error.
 - Be watched away from home.
 - Skip ads.
+- Play from Plex libraries that others share with you.
 - Wake a Mac that's asleep.
 
 ## Tests
@@ -177,6 +191,7 @@ Some channels send several seconds at once, and then nothing for as long. The pr
 | `own_test.py [play or change]` | Channels from folders: films of all kinds one after the other, sound and picture together, new and missing files, and a crash |
 | `schedule_test.py [plan, play or guide]` | Times for shows, marathons, ads between and inside films, logos, and the live picture in the guide |
 | `library_test.py` | Suggestions from folders, `.nfo` files and a made-up Plex server, shows that take turns, and channels of single films |
+| `plex_test.py [play or drop]` | Signing in with a made-up plex.tv, films from a made-up server, where the token must not be, and a server that drops out |
 | `trouble_test.py` | Limits, channels that don't work, a provider that's gone, and a crash |
 | `live_test.py [keep, room, tight or taped]` | Going back in live TV, streams for phones, a full disk, making room for other channels, and recordings for phones |
 | `log_test.py` | What the log says about breaks, and what must not be in it |

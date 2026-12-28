@@ -41,6 +41,8 @@ pub struct File {
     /// Where it can be interrupted, in ms, and for breaks how many minutes apart that was looked for.
     cuts: Vec<u64> = [],
     cut_for: u64 = 0,
+    /// Where Plex keeps it, for one that's read from there.
+    at: str = "",
 }
 
 @derive(std.Json)
@@ -315,7 +317,7 @@ pub fn Plan.at(p: Plan, now: i64) -> Option<Airing> {
 }
 
 @derive(std.Json)
-pub struct Task { files: Vec<str>, breaks: u64 = 0 }
+pub struct Task { files: Vec<str>, breaks: u64 = 0, plex: heparin.plex.Door = heparin.plex.Door {} }
 /// What a file turned out to be.
 @derive(std.Json)
 struct Seen { ms: u64 = 0, why: str = "", cuts: Vec<u64> = [] }
@@ -348,7 +350,7 @@ struct Eye { child: std.sys.IoChild, line: std.bytes.Bytes, files: Vec<u64>, nex
 fn take(mut v: Vec<Eye>, i: u64) -> Option<Eye> { try { .Some(v.swap_remove(i)?) } catch { std.NotFound {} => .None } }
 
 /// Looks at those `wanted` of the files, until it's `until`. Those that it didn't get to stay as they were, with nothing in `looked`.
-fn see(root: str, mut files: Vec<File>, wanted: Vec<u64>, breaks: u64, until: u64) needs { std.sys.Process, std.sys.Clock } {
+fn see(root: str, mut files: Vec<File>, wanted: Vec<u64>, breaks: u64, until: u64, door: heparin.plex.Door) needs { std.sys.Process, std.sys.Clock } {
     let program = std.sys.Process.self_path() ?? ""
     let now = std.sys.Clock.wall().ns / 1000000000
     let eyes = Vec.new_linear<Eye>()
@@ -360,8 +362,8 @@ fn see(root: str, mut files: Vec<File>, wanted: Vec<u64>, breaks: u64, until: u6
             let some: Vec<u64> = []
             while some.len() < BATCH && rest.len() > 0 { some.push(rest.pop() ?? 0) }
             let names: Vec<str> = []
-            for i in some { names.push("$root/${files[i].path}") }
-            let .Some(c) = heparin.front.start(program, ["_look"], std.json.encode(Task { files: names, breaks })) else { rest.clear(); break }
+            for i in some { names.push(if files[i].at != "" { "${heparin.plex.START}${files[i].at}" } else { "$root/${files[i].path}" }) }
+            let .Some(c) = heparin.front.start(program, ["_look"], std.json.encode(Task { files: names, breaks, plex: if heparin.plex.is_far(root) { door.clone() } else { heparin.plex.Door {} } })) else { rest.clear(); break }
             eyes.push_linear(Eye { child: move c, line: std.bytes.Bytes.new(), files: some, since: time })
         }
         if eyes.len() == 0 { break }
@@ -408,6 +410,7 @@ fn is_among(all: Vec<Root>, r: Root) -> bool { for x in all { if x == r { return
 /// Where a file of the plan is.
 pub fn Plan.path_of(p: Plan, a: Airing) -> str {
     if a.kind == "extra" { return "${p.trailers}/${a.file}" }
+    for f in p.files { if f.at != "" && f.path == a.file { return "${heparin.plex.START}${f.at}" } }
     for r in p.more { if a.file.starts_with("${r.name}//") { return "${r.path}/${a.file[r.name.len() + 2..]}" } }
     "${p.folder}/${a.file}"
 }
@@ -420,16 +423,18 @@ const FILMS: str = " mkv mp4 m4v mov webm 3gp "
 fn readable(path: str) -> str { let at = path.find("//") ?? 0; if at > 0 && path[..at] == path[at + 2..] { path[..at].clone() } else { path.replace("//", "/") } }
 
 /// Whether a path is that of a single film, by its name, as its disk may not be there now.
-pub fn is_film(path: str) -> bool { among(FILMS, ending(last(path))) }
+pub fn is_film(path: str) -> bool { if heparin.plex.place(path) is .Some(p) { !p.show } else { among(FILMS, ending(last(path))) } }
 /// The folder of what's in the settings: that itself, or the one that a single film is in.
 fn place_of(path: str) -> str { if is_film(path) && path.len() > last(path).len() + 1 { path[..path.len() - last(path).len() - 1].clone() } else { path.clone() } }
 
 /// Finds the films in `path`, or only the one that's called `single`, and looks at those that are new. Returns whether any are new
 /// or gone, or nothing if the folder isn't there.
-fn scan(path: str, single: str, mut been: Set<str>, name: str, breaks: u64, mut files: Vec<File>, until: u64, mut state: State, mut news: Vec<str>) -> Option<bool> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+fn scan(path: str, single: str, mut been: Set<str>, name: str, breaks: u64, mut files: Vec<File>, until: u64, mut state: State, mut plex: Plex, mut news: Vec<str>) -> Option<bool> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let now = std.sys.Clock.wall().ns / 1000000000
     let found: Vec<File> = []
-    let there = if single != "" {
+    let there = if heparin.plex.is_far(path) {
+        if plex.files(if single != "" { "$path/$single" } else { path.clone() }, mut state.others) is .Some(all) { found = all; true } else { false }
+    } else if single != "" {
         try { let s = std.sys.Fs.stat(std.sys.Fs.resolve("$path/$single")?)?; if s.kind == .File { found.push(File { path: single.clone(), size: s.len, changed: s.modified.ns / 1000000000 }) }; s.kind == .File } catch { std.sys.IoError { .. } => false }
     } else { try { let s = std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?; let _ = been.insert("${s.dev}/${s.inode}"); collect(path, "", 8, mut been, mut found, mut state.others)?; true } catch { std.sys.IoError { .. } => false } }
     if !there { return .None }
@@ -442,7 +447,7 @@ fn scan(path: str, single: str, mut been: Set<str>, name: str, breaks: u64, mut 
         if had.lookup(found[i].path) is .Some(k) {
             let old = files[k].clone()
             let again = (old.why == BROKE || old.why == TOO_SLOW) && now > old.looked + AGAIN
-            if old.size == found[i].size && old.changed == found[i].changed && old.looked > 0 && !again {
+            if old.size == found[i].size && old.changed == found[i].changed && old.at == found[i].at && old.looked > 0 && !again {
                 before += 1
                 // Its breaks may still have to be found.
                 let cut = breaks == 0 || old.cut_for == breaks || old.why != ""
@@ -454,7 +459,7 @@ fn scan(path: str, single: str, mut been: Set<str>, name: str, breaks: u64, mut 
         wanted.push(i)
     }
     let changed = before != files.len() || wanted.len() > 0
-    see(path, mut found, wanted, breaks, until)
+    see(path, mut found, wanted, breaks, until, plex.door)
     let left: u64 = 0
     for i in wanted {
         if found[i].looked == 0 || (breaks > 0 && found[i].cut_for != breaks) { left += 1 } else if found[i].why != "" { news.push("$name: ${found[i].path} is left out: ${found[i].why}") }
@@ -467,7 +472,7 @@ fn scan(path: str, single: str, mut been: Set<str>, name: str, breaks: u64, mut 
 }
 
 /// Looks at a folder and goes on with its plan. What's new for the log goes into `news`. `home` stands for `~`.
-pub fn renew(folder: str, f: heparin.Folder, home: str, until: u64, mut news: Vec<str>) -> (Plan, State) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+pub fn renew(folder: str, f: heparin.Folder, home: str, until: u64, mut plex: Plex, mut news: Vec<str>) -> (Plan, State) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let id = id(f)
     let whole = heparin.at_home_in(home, f.path)
     // A channel can begin with a single film, too.
@@ -496,6 +501,11 @@ pub fn renew(folder: str, f: heparin.Folder, home: str, until: u64, mut news: Ve
         roots.push(Root { name, path: place_of(at) })
         single.push(if is_film(at) { last(at) } else { "" })
     }
+    let keys: Vec<str> = []
+    let listed: Vec<str> = [whole.clone()]
+    for m in f.more { listed.push(m.clone()) }
+    for m in listed { if heparin.plex.place(m) is .Some(x) { if !x.show && !plex.films.contains(x.key) { keys.push(x.key) } } }
+    plex.fetch_films(keys)
     let been = Set.new<str>()
     // The trailers can be in a folder inside that of the films, and aren't films then.
     if trailers != "" { try { let s = std.sys.Fs.stat(std.sys.Fs.resolve(trailers)?)?; let _ = been.insert("${s.dev}/${s.inode}") } catch { std.sys.IoError { .. } => () } }
@@ -510,7 +520,11 @@ pub fn renew(folder: str, f: heparin.Folder, home: str, until: u64, mut news: Ve
             for x in p.files { if if front == "" { !x.path.contains("//") } else { x.path.starts_with(front) } { let y = x.clone(); y.path = x.path[front.len()..].clone(); had.push(y) } }
         }
         let label = if r.name == "" { f.name.clone() } else { "${f.name}, ${r.name}" }
-        if scan(r.path, single[k], mut been, label, breaks, mut had, until, mut state, mut news) is .Some(changed) { if changed { keep = .Some(KEEP) } } else if roots.len() == 1 { state.why = "the folder isn't there, or it can't be read" } else { state.notes.push(if single[k] != "" { "The film ${r.path}/${single[k]} isn't there, or it can't be read." } else { "The folder ${r.path} isn't there, or it can't be read." }) }
+        if scan(r.path, single[k], mut been, label, breaks, mut had, until, mut state, mut plex, mut news) is .Some(changed) { if changed { keep = .Some(KEEP) } } else if heparin.plex.is_far(r.path) {
+            // For all of a channel that's said once.
+            let why = if plex.down != "" { plex.down.clone() } else { "Some of it is on another Plex server than the one that's connected" }
+            if roots.len() == 1 { state.why = why } else if !state.notes.contains("$why.") { state.notes.push("$why.") }
+        } else if roots.len() == 1 { state.why = "the folder isn't there, or it can't be read" } else { state.notes.push(if single[k] != "" { "The film ${r.path}/${single[k]} isn't there, or it can't be read." } else { "The folder ${r.path} isn't there, or it can't be read." }) }
         for x in had { let y = x.clone(); y.path = "$front${x.path}"; all.push(y) }
     }
     all.sort_by { a, b => sorting(a.path).cmp(sorting(b.path)) }
@@ -519,7 +533,7 @@ pub fn renew(folder: str, f: heparin.Folder, home: str, until: u64, mut news: Ve
     p.more = move roots
     if trailers != "" {
         let there = State { path: trailers.clone() }
-        if scan(trailers, "", mut Set.new<str>(), "Ads and trailers for ${f.name}", 0, mut p.extras, until, mut there, mut news) is .Some(changed) { if changed { keep = .Some(KEEP) } } else { state.notes.push("The folder with ads or trailers isn't there, or it can't be read.") }
+        if scan(trailers, "", mut Set.new<str>(), "Ads and trailers for ${f.name}", 0, mut p.extras, until, mut there, mut plex, mut news) is .Some(changed) { if changed { keep = .Some(KEEP) } } else { state.notes.push("The folder with ads or trailers isn't there, or it can't be read.") }
         state.left += there.left
         for x in p.extras { if x.why == "" && x.ms > 0 { state.extras += 1 } }
     }

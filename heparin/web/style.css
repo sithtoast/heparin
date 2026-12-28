@@ -342,6 +342,10 @@ dialog .tick input, .ways input, .days input { width: 18px; height: 18px; min-he
 .mine #sources summary { font-size: 1rem; font-weight: 500; }
 .mine #sources label { display: block; margin-bottom: 6px; }
 .mine #sources p { margin-top: 6px; }
+.mine #sources h3 { margin: 22px 0 0; font-size: 1rem; font-weight: 500; }
+.mine .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.mine .buttons[hidden], .mine .buttons:empty { display: none; }
+.mine #byhand { padding: 12px 0 0; border: 0; }
 .ideas { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 12px; margin: 12px 0; align-items: start; }
 .idea { display: grid; gap: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--page); padding: 14px 16px; min-width: 0; }
 .idea p { overflow-wrap: anywhere; }

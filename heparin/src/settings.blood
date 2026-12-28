@@ -120,11 +120,11 @@ pub fn wrong(s: Settings) -> str {
     for p in s.library { if !p.starts_with("/") && !p.starts_with("~/") { return "each folder with films and shows has to be a whole path that begins with / or ~/" } }
     if s.plex != "" && !s.plex.starts_with("http://") && !s.plex.starts_with("https://") { return "the address of Plex has to start with http:// or https://" }
     // It goes into a line of a file for curl.
-    for b in std.bytes.of_str(s.plex_token) { if !(b >= 48 && b <= 57) && !(b | 32 >= 97 && b | 32 <= 122) && b != 45 && b != 95 { return "Plex's token can only have letters, digits, - and _" } }
+    if s.plex_token != "" && !heparin.plex.is_token(s.plex_token) { return "Plex's token can only have letters, digits, dots, - and _" }
     if s.folders.len() > 100 { return "there can't be more than 100 `folders`" }
     for i in 0..s.folders.len() {
         let f = s.folders[i].clone()
-        if !f.path.starts_with("/") && !f.path.starts_with("~/") { return "the path of a folder with films has to be a whole one that begins with / or ~/" }
+        if !f.path.starts_with("/") && !f.path.starts_with("~/") && heparin.plex.place(f.path).is_none() { return "the path of a folder with films has to be a whole one that begins with / or ~/" }
         if f.name == "" { return "a folder with films needs a name" }
         if f.number > 99999999 { return "the number of a folder with films can't have more than 8 digits" }
         if f.every > 60 || (f.every > 0 && 60 % f.every != 0) { return "films in ${f.name} can only begin every 5, 10, 15, 20, 30 or 60 minutes" }
@@ -138,7 +138,7 @@ pub fn wrong(s: Settings) -> str {
         for b in std.bytes.of_str(f.tag) { if !(b >= 48 && b <= 57) && !(b >= 97 && b <= 122) { return "the `tag` of ${f.name} can only have small letters and digits" } }
         if f.tag.len() > 40 { return "the `tag` of ${f.name} is too long" }
         for m in 0..f.more.len() {
-            if !f.more[m].starts_with("/") && !f.more[m].starts_with("~/") { return "each folder of ${f.name} has to be a whole path that begins with / or ~/" }
+            if !f.more[m].starts_with("/") && !f.more[m].starts_with("~/") && heparin.plex.place(f.more[m]).is_none() { return "each folder of ${f.name} has to be a whole path that begins with / or ~/" }
             if f.more[m] == f.path || f.more[m] == f.trailers { return "${f.name} has the folder ${f.more[m]} twice" }
             for k in 0..m { if f.more[k] == f.more[m] { return "${f.name} has the folder ${f.more[m]} twice" } }
         }

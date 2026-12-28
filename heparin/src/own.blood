@@ -30,6 +30,8 @@ pub struct Job {
     ahead_ms: u64 = 6000,
     /// What's on now made this program end more than once, so it isn't tried again.
     skip: bool = false,
+    /// For films that are on Plex.
+    plex: heparin.plex.Door = heparin.plex.Door {},
 }
 
 /// What goes out, and how far that is.
@@ -49,6 +51,8 @@ struct Out {
     over: bool = false,
     /// The channel's logo, one or none.
     logo: Vec<heparin.png.Stamp> = [],
+    /// Why Plex stopped giving a film.
+    trouble: str = "",
 }
 
 /// Waits until it's time for what's shown at `at`. Afterwards `over` says whether to begin anew.
@@ -106,7 +110,7 @@ fn card(name: str, lines: [str]) -> std.bytes.Bytes needs { std.tasks.Tasks } {
 }
 
 /// The film's pictures until the airing is over. Returns whether there were any.
-fn Out.film(mut o: Out, a: heparin.folders.Airing, path: str, mut encoder: angiogram.Encoder, mut maker: relay.sound.Maker, to: std.os.Fd) -> bool needs { angiogram.Mac, relay.sound.Mac, std.tasks.Tasks, std.sys.Net, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, angiogram.Error } {
+fn Out.film(mut o: Out, a: heparin.folders.Airing, path: str, mut encoder: angiogram.Encoder, mut maker: relay.sound.Maker, to: std.os.Fd) -> bool needs { angiogram.Mac, relay.sound.Mac, std.tasks.Tasks, std.sys.Net, std.sys.Fs, std.sys.Clock, heparin.plex.Far } fails { std.sys.IoError, angiogram.Error } {
     let (from, end) = ((a.from * 1000 - o.wall) * 90, (a.to * 1000 - o.wall) * 90)
     let begin = std.num.max(o.at + CLOSE, from)
     // When all of it would have begun, and where it's interrupted.
@@ -125,7 +129,11 @@ fn Out.film(mut o: Out, a: heparin.folders.Airing, path: str, mut encoder: angio
     let fit = films.fit.new(p.shape, p.turned, WIDE, HIGH)
     let any = false
     while !o.over {
-        let .Some(s) = p.next() else { break }
+        let next = p.next()
+        // What couldn't be read looks like the end of the film, or like silence.
+        o.trouble = heparin.plex.Far.trouble()
+        if o.trouble != "" { return false }
+        let .Some(s) = move next else { break }
         let at = std.num.max(start + s.at, begin)
         if at >= stop { break }
         if at < o.at + CLOSE { continue }
@@ -143,7 +151,7 @@ fn Out.film(mut o: Out, a: heparin.folders.Airing, path: str, mut encoder: angio
 }
 
 /// Makes the channel for one viewer, for as long as that stays.
-pub fn run(job: Job) needs { angiogram.Mac, relay.sound.Mac, std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError, angiogram.Error } {
+pub fn run(job: Job) needs { angiogram.Mac, relay.sound.Mac, std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, heparin.plex.Far } fails { std.sys.IoError, angiogram.Error } {
     let .Some(raw) = heparin.film.guest()? else { return }
     let to = std.os.from_raw(raw)
     defer std.sys.Net.close_quiet(move to)
@@ -170,10 +178,16 @@ pub fn run(job: Job) needs { angiogram.Mac, relay.sound.Mac, std.tasks.Tasks, st
         let (shown, lines, end) = if a is .Some(a) { if a.kind == "gap" || (a.kind == "extra" && skip) {
             (false, plan.coming(now, twelve), std.num.min(now + 60, a.to))
         } else {
-            let good = if skip { false } else { o.film(a, plan.path_of(a), mut encoder, mut maker, to)? }
+            let path = plan.path_of(a)
+            o.trouble = ""
+            let good = if skip { false } else { o.film(a, path, mut encoder, mut maker, to)? }
+            if !good && o.trouble == "" { o.trouble = heparin.plex.Far.trouble() }
+            // The program that started this one writes it into the log.
+            if o.trouble != "" { std.sys.Stdio.write_out("trouble ${a.title}: ${o.trouble}\n") ?? () }
+            let pause: i64 = if o.trouble != "" { 5 } else { 60 }
             // What's wrong with a file now may be over soon, as when its disk wasn't there.
             let sorry: Vec<str> = ["This can't be shown right now:", a.title.clone(), "${a.episode} ${a.sub}".trim()]
-            (good, if a.kind == "extra" { plan.coming(now, twelve) } else { sorry }, std.num.min(if skip { a.to } else { now + 60 }, a.to))
+            (good, if a.kind == "extra" { plan.coming(now, twelve) } else { sorry }, std.num.min(if skip { a.to } else { now + pause }, a.to))
         } } else {
             let none: Vec<str> = ["There's nothing to show yet.", "New films are looked at first.", ""]
             (false, none, now + 10)

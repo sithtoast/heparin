@@ -25,6 +25,8 @@ pub struct Job {
     ahead_ms: u64 = 6000,
     /// Where to ask for pictures of channels, or 0 to have none.
     port: u64 = 0,
+    /// For pictures of films that are on Plex.
+    plex: heparin.plex.Door = heparin.plex.Door {},
 }
 
 /// The stream as it goes out.
@@ -136,7 +138,7 @@ pub fn run(job: Job) needs { angiogram.Mac, relay.sound.Mac, std.sys.Process, st
             if take(mut peeks) is .Some(c) { std.sys.IoChild.abort(move c) }
             frames.clear()
             board.show(.None)
-            if shows != "" { if heparin.front.start(program, ["_peek"], std.json.encode(heparin.peek.Job { folder: job.folder.clone(), id: shows.clone(), port: job.port, ahead_ms: job.ahead_ms })) is .Some(c) { peeks.push_linear(move c) } }
+            if shows != "" { if heparin.front.start(program, ["_peek"], std.json.encode(heparin.peek.Job { folder: job.folder.clone(), id: shows.clone(), port: job.port, ahead_ms: job.ahead_ms, plex: job.plex.clone() })) is .Some(c) { peeks.push_linear(move c) } }
         }
         if peeks.len() > 0 {
             let ended = heparin.front.hear(mut peeks[0], mut frames)

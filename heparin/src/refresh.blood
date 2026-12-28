@@ -274,8 +274,9 @@ pub fn run(s: heparin.Settings, folder: str, fresh: bool, home: str) -> Report n
     if from.len() == 0 && s.playlist != "" { r.notes.push(NO_GUIDE.clone()) }
     let plans: Vec<heparin.folders.Plan> = []
     let until = std.sys.Clock.now() + heparin.folders.LOOK * 1000000
+    let plex = heparin.folders.plex_of(s)
     for f in s.folders {
-        let (plan, state) = heparin.folders.renew(folder, f, home, until, mut r.news)
+        let (plan, state) = heparin.folders.renew(folder, f, home, until, mut plex, mut r.news)
         plans.push(plan)
         r.folders.push(state)
     }

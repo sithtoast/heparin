@@ -32,19 +32,26 @@
     </section>
     <section aria-labelledby="ideashead">
       <div class="head"><h2 id="ideashead">Suggestions</h2><button type="button" id="seek">Look again</button></div>
-      <p>Films and shows of yours that would go together, by genre, network and decade. Nothing about them leaves your home.</p>
+      <p>Films and shows of yours that would go together, by genre, network and decade. Heparin only looks in your folders and on your own Plex server.</p>
       <p id="sought" role="status"></p>
       <details id="sources">
         <summary>Where to look</summary>
         <label for="library">Folders with your films and shows</label>
         <textarea id="library" rows="2" autocapitalize="none" spellcheck="false" placeholder="~/Movies" aria-describedby="libraryhelp"></textarea>
         <p id="libraryhelp">One on each line. Genres come from <code>.nfo</code> files next to the films, if there are any, and decades from years in the names.</p>
-        <label for="plex">Address of your Plex server</label>
-        <input id="plex" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="url" placeholder="http://192.168.1.10:32400" aria-describedby="plexhelp">
-        <p id="plexhelp">Heparin only reads which genres, collections, networks and years Plex has for your titles.</p>
-        <label for="plex_token">Plex token</label>
-        <input id="plex_token" type="password" autocomplete="off" aria-describedby="tokenhelp">
-        <p id="tokenhelp">In Plex, open the menu of any film, then Get Info and View XML. The token is at the end of that page's address, after <code>X-Plex-Token=</code>. It's kept in the settings file on this computer.</p>
+        <h3 id="plexhead">Plex</h3>
+        <p id="plexsays" role="status"></p>
+        <div class="buttons" role="group" aria-labelledby="plexhead"><button type="button" id="signin">Sign in with Plex</button><a class="button" id="signpage" target="_blank" rel="noopener noreferrer" hidden>Open Plex's page</a><button type="button" id="signstop" hidden>Cancel</button><button type="button" id="forget" hidden>Disconnect</button></div>
+        <div class="buttons" id="servers" role="group" aria-label="Your Plex servers"></div>
+        <p id="signhelp">You sign in on Plex's own page, so Heparin never sees your password. Only signing in contacts plex.tv. After that, Heparin gets genres, collections and films straight from your own server, and changes nothing on it.</p>
+        <details id="byhand">
+          <summary>Connect without signing in</summary>
+          <label for="plex">Address of your Plex server</label>
+          <input id="plex" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="url" placeholder="http://192.168.1.10:32400">
+          <label for="plex_token">Plex token</label>
+          <input id="plex_token" type="password" autocomplete="off" aria-describedby="tokenhelp">
+          <p id="tokenhelp">In Plex, open the menu of any film, then Get Info and View XML. The token is at the end of that page's address, after <code>X-Plex-Token=</code>. It's kept in the settings file on this computer.</p>
+        </details>
       </details>
       <div class="filters" id="filters" role="group" aria-label="Kind of suggestion" hidden></div>
       <div class="ideas" id="ideas"></div>

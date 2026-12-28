@@ -1,0 +1,556 @@
+/// The user's own Plex server: signing in, and reading its files as if they were on this computer.
+///
+/// The password is only ever typed on Plex's own page. What Heparin gets is a token for the server, which goes to curl through a
+/// pipe, never into an argument, an address or the log. Files are read a piece at a time, by all that reads films: `Files` stands
+/// in for the usual way to open them, and passes on everything that isn't on Plex.
+namespace heparin.plex
+
+const MS: u64 = 1000000
+/// What's in a path that's on Plex: `plex:/server/show/123/Its name`, and for the files themselves `plex:/library/parts/…`.
+pub const START: str = "plex:"
+/// Files are kept in pieces this long. When one is read from front to back, several are fetched at once.
+const PIECE: u64 = 1048576
+const ONWARD: u64 = 2
+/// How many pieces are fetched in advance, which hides it when Plex is away for some seconds.
+const AHEAD: u64 = 12
+/// So many are kept in memory. Sound and pictures are read apart, though never far from each other.
+const MOST: u64 = 48
+const MARKS: u64 = 3
+/// Numbers for open files that the system never gives.
+const FIRST: i32 = 0x4000_0000
+/// How long to wait for a part of a film that's being watched, in ms. After two seconds without anything, a channel is started again.
+pub const SOON: u64 = 1300
+pub const LATER: u64 = 8000
+/// How long to wait for the user to say yes on Plex's page, in seconds, and how often to look.
+const PATIENCE: u64 = 900
+const LOOK: u64 = 2000
+
+pub struct Refused { why: str }
+
+/// Where the server is, and what it lets this program in with.
+@derive(std.Json)
+pub struct Door { base: str = "", token: str = "" }
+
+pub fn is_far(path: str) -> bool { path.starts_with(START) }
+
+fn is_number(s: str) -> bool { if s == "" || s.len() > 18 { return false }; for b in std.bytes.of_str(s) { if b < 48 || b > 57 { return false } }; true }
+fn is_plain(s: str) -> bool { if s == "" || s.len() > 100 { return false }; for b in std.bytes.of_str(s) { if !(b >= 48 && b <= 57) && !(b | 32 >= 97 && b | 32 <= 122) && b != 45 { return false } }; true }
+
+/// One show or film on a server.
+@derive(Eq)
+pub struct Place { server: str, show: bool, key: str, name: str }
+
+/// What a path in the settings stands for, or nothing if it isn't a right one.
+pub fn place(path: str) -> Option<Place> {
+    if !is_far(path) { return .None }
+    let p = path[START.len()..].clone().split("/")
+    if p.len() != 5 || p[0] != "" || !is_plain(p[1]) || (p[2] != "show" && p[2] != "film") || !is_number(p[3]) || p[4].trim() == "" { return .None }
+    .Some(Place { server: p[1].clone(), show: p[2] == "show", key: p[3].clone(), name: p[4].clone() })
+}
+
+pub fn Place.path(p: Place) -> str { "$START/${p.server}/${if p.show { "show" } else { "film" }}/${p.key}/${p.name}" }
+
+/// A title so that it can be in a path.
+pub fn named(title: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in std.bytes.of_str(title.trim()) { out.push_byte(if b == 47 || b == 92 { 45 } else if b < 32 || b == 127 { 32 } else { b }) }
+    let s = (out.to_str() ?? "").trim()
+    if s == "" { "No name" } else { s }
+}
+
+/// The start of a server's own long name, which is enough to tell it from others.
+pub fn short(id: str) -> str { let s = heparin.m3u.lower(if id.len() > 8 { id[..8].clone() } else { id.clone() }); if is_plain(s) { s } else { "server" } }
+
+/// What a server said: its status, the lines before the text, in small letters, and the text.
+pub struct Said { status: u64, head: str, body: std.bytes.Bytes }
+
+/// Takes the lines apart that come before the text. Nothing if they aren't all there.
+fn cut(b: std.bytes.Bytes) -> Option<(u64, str, u64)> {
+    let from: u64 = 0
+    loop {
+        let end = from
+        while end + 4 <= b.len() && !(b.byte(end) == 13 && b.byte(end + 1) == 10 && b.byte(end + 2) == 13 && b.byte(end + 3) == 10) { end += 1 }
+        if end + 4 > b.len() { return .None }
+        let head = heparin.m3u.lower(std.text.from_utf8_lossy(b.view_range(from, end)))
+        let words = (if head.lines().len() > 0 { head.lines()[0].clone() } else { "" }).split(" ")
+        let status = if words.len() > 1 { std.num.parse_u64(words[1]) ?? 0 } else { 0 }
+        from = end + 4
+        if status < 100 || status > 199 { return .Some((status, head, from)) }
+    }
+}
+
+/// One of those lines, or nothing.
+fn Said.line(s: Said, name: str) -> str {
+    for l in s.head.lines() { if l.starts_with("$name:") { return l[name.len() + 1..].trim() } }
+    ""
+}
+
+/// Asks for something. `lines` go to curl through a pipe, as others on this computer can see a program's arguments. No more than
+/// `most` bytes are taken.
+fn fetch(url: str, lines: str, connect: u64, seconds: u64, most: u64) -> Said needs { std.sys.Process } fails { Refused } {
+    let u = try { relay.Url.parse(url)? } catch { relay.Malformed { why } => fail Refused { why } }
+    let cmd = std.sys.command("/usr/bin/curl")
+    // It doesn't follow to other addresses, as they'd get the token, too.
+    cmd.args = ["-q", "--silent", "--globoff", "--include", "--suppress-connect-headers", "--proto", "=http,https", "--connect-timeout", "$connect", "--max-time", "$seconds", "--user-agent", "heparin", "--config", "-"]
+    let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: false, reset_sigpipe: true }
+    let b = std.bytes.Bytes.new()
+    let (much, code): (bool, u8) = (false, 2)
+    try {
+        let c = std.sys.spawn_io(cmd, options)?
+        try { std.sys.IoChild.write_all(mut c, "${u.curl_line()}$lines")? } catch { std.sys.IoError { .. } => () }
+        std.sys.IoChild.close_stdin(mut c)
+        while (try { std.sys.IoChild.read_stdout_within(mut c, mut b, (seconds + 5) * 1000 * MS)? } catch { std.sys.IoError { .. } => 0 }) > 0 { if b.len() > most + 65536 { much = true; break } }
+        if much { std.sys.IoChild.abort(move c) } else { code = match std.sys.IoChild.wait(move c)? { .Code(code) => code, _ => 2 } }
+    } catch { std.sys.IoError { .. } => () }
+    let .Some((status, head, from)) = cut(b) else { fail Refused { why: relay.curl_says(if code == 0 { 52 } else { code }) } }
+    if status == 200 && !much && code != 0 { fail Refused { why: relay.curl_says(code) } }
+    b.consume(from)
+    Said { status, head, body: move b }
+}
+
+fn header(name: str, value: str) -> str { "header = \"$name: $value\"\n" }
+
+/// Asks the server for something in JSON.
+pub fn Door.ask(d: Door, path: str) -> str needs { std.sys.Process } fails { Refused } {
+    let s = try { fetch("${d.base}$path", "compressed\n${header("X-Plex-Token", d.token)}${header("X-Plex-Client-Identifier", "heparin")}${header("Accept", "application/json")}", 5, 120, 300000000)? } catch { Refused { why } => fail Refused { why: "Plex can't be reached: $why" } }
+    match s.status {
+        200 => try { s.body.to_str()? } catch { _ => fail Refused { why: "Plex gave an answer that Heparin can't read" } },
+        401 | 403 => fail Refused { why: "Plex doesn't accept the token" },
+        404 => fail Refused { why: GONE },
+        503 => fail Refused { why: "Plex is still starting" },
+        x => fail Refused { why: "Plex answered with the error $x" },
+    }
+}
+pub const GONE: str = "Plex doesn't have that"
+
+// Reading files.
+
+struct Held {
+    path: str,
+    size: Option<u64> = .None,
+    /// Up to where it was read last, in pieces, by those who read on from one to the next, the latest one last.
+    marks: Vec<u64> = [],
+    /// How often in a row it went wrong, why, and until when to leave it alone. With `never` there's no use in waiting for it.
+    tries: u64 = 0,
+    why: str = "",
+    rest: u64 = 0,
+    never: bool = false,
+}
+struct Piece { file: u64, at: u64, used: u64, data: std.bytes.Bytes }
+/// Some pieces of a file, one after the other.
+@derive(Copy)
+struct Want { file: u64, at: u64, n: u64 }
+
+/// The files that were opened, and what of them is in memory.
+pub struct State {
+    door: Door,
+    /// How many ms anyone waits for something that doesn't come.
+    patience: u64,
+    files: Vec<Held> = [],
+    pieces: Vec<Piece> = [],
+    clock: u64 = 0,
+    /// What someone needs now, and what's on its way.
+    needs: Vec<(u64, u64)> = [],
+    busy: Vec<Want> = [],
+    /// When the waiting began, and when it was over. Several short waits in a row are as bad as a long one.
+    since: u64 = 0,
+    until: u64 = 0,
+    trouble: str = "",
+    stop: bool = false,
+}
+
+pub fn hold(door: Door, patience: u64) -> std.sync.Shared<std.sync.Mutex<State>> { std.sync.Shared.new_mutex(State { door: door.clone(), patience }) }
+
+fn State.has(s: State, file: u64, at: u64) -> bool {
+    if s.files[file].size is .Some(size) { if at * PIECE >= size { return true } }
+    for p in s.pieces { if p.file == file && p.at == at { return true } }
+    false
+}
+fn State.comes(s: State, file: u64, at: u64) -> bool { for w in s.busy { if w.file == file && at >= w.at && at < w.at + w.n { return true } }; false }
+
+/// Copies what's there from `at` on, at most `n` bytes. Nothing if that has to be fetched first.
+fn State.take(mut s: State, file: u64, at: u64, n: u64, mut into: std.bytes.Bytes) -> Option<u64> {
+    if s.files[file].size is .Some(size) { if at >= size { return .Some(0) } }
+    for i in 0..s.pieces.len() {
+        if s.pieces[i].file != file || s.pieces[i].at != at / PIECE { continue }
+        let from = at % PIECE
+        let to = std.num.min(from + n, s.pieces[i].data.len())
+        if to <= from { return .None }
+        s.clock += 1
+        s.pieces[i].used = s.clock
+        into.push_bytes(s.pieces[i].data.view_range(from, to))
+        s.mark(file, at / PIECE)
+        return .Some(to - from)
+    }
+    .None
+}
+
+/// Remembers where someone is. Only who goes on from there gets more in advance, as a look into the file needs no more of it.
+fn State.mark(mut s: State, file: u64, at: u64) {
+    let kept: Vec<u64> = []
+    for m in s.files[file].marks { if m != at && m + 1 != at { kept.push(m) } }
+    while kept.len() >= MARKS { let _ = kept.remove(0) ?? 0 }
+    kept.push(at)
+    s.files[file].marks = kept
+}
+
+/// What to fetch next: what someone waits for, and then what comes after what's being read.
+fn State.next(s: State, now: u64) -> Option<Want> {
+    for (file, at) in s.needs { if !s.has(file, at) && !s.comes(file, at) && s.files[file].rest <= now { return .Some(Want { file, at, n: 1 }) } }
+    for k in 0..s.files.len() {
+        let i = s.files.len() - 1 - k
+        if s.files[i].rest > now { continue }
+        for m in s.files[i].marks {
+            // The start of a file is read by all who open it.
+            if m == 0 || !(s.has(i, m - 1)) { continue }
+            for at in m + 1..m + 1 + AHEAD {
+                if s.has(i, at) || s.comes(i, at) { continue }
+                let n: u64 = 1
+                while n < ONWARD && !s.has(i, at + n) && !s.comes(i, at + n) { n += 1 }
+                return .Some(Want { file: i, at, n })
+            }
+        }
+    }
+    .None
+}
+
+fn State.put(mut s: State, file: u64, at: u64, size: u64, d: std.bytes.Bytes) {
+    s.files[file].size = .Some(size)
+    s.files[file].tries = 0
+    s.files[file].rest = 0
+    s.files[file].why = ""
+    let from: u64 = 0
+    let k = at
+    while from < d.len() {
+        let to = std.num.min(from + PIECE, d.len())
+        let data = std.bytes.Bytes.with_capacity(to - from)
+        data.push_bytes(d.view_range(from, to))
+        s.clock += 1
+        s.pieces.retain { p => p.file != file || p.at != k }
+        s.pieces.push(Piece { file, at: k, used: s.clock, data: move data })
+        from = to
+        k += 1
+    }
+    while s.pieces.len() > MOST {
+        let old: u64 = 0
+        for i in 0..s.pieces.len() { if s.pieces[i].used < s.pieces[old].used { old = i } }
+        let gone = s.pieces[old].used
+        s.pieces.retain { p => p.used != gone }
+    }
+}
+
+/// How long the whole file is, by an answer such as `bytes 5-9/10`, and where this part begins.
+fn span(text: str) -> Option<(u64, u64)> {
+    if !text.starts_with("bytes ") { return .None }
+    let dash = text.find("-") ?? 0
+    let slash = text.find("/") ?? 0
+    if dash < 7 || slash < dash { return .None }
+    try { .Some((std.num.parse_u64(text[6..dash].trim())?, std.num.parse_u64(text[slash + 1..].trim())?)) } catch { _ => .None }
+}
+
+/// A part of a file, and how long all of it is. `last` says that there's no use in trying again.
+fn Door.bytes(d: Door, path: str, from: u64, n: u64, mut last: bool) -> (std.bytes.Bytes, u64) needs { std.sys.Process } fails { Refused } {
+    let s = fetch("${d.base}$path", "${header("X-Plex-Token", d.token)}${header("X-Plex-Client-Identifier", "heparin")}range = \"$from-${from + n - 1}\"\nspeed-limit = 20000\nspeed-time = 4\n", 3, 20, n)?
+    last = s.status != 503 && s.status != 500 && s.status != 502 && s.status != 504 && s.status != 206
+    // After the end of a file there's nothing, and that's no mistake.
+    if s.status == 416 { return (std.bytes.Bytes.new(), from) }
+    if s.status == 200 { fail Refused { why: "the server only gives whole files" } }
+    if s.status == 401 || s.status == 403 { fail Refused { why: "the server doesn't accept the token" } }
+    if s.status == 404 { fail Refused { why: "the server doesn't have the file" } }
+    if s.status != 206 { fail Refused { why: "the server answered with the error ${s.status}" } }
+    let .Some((at, size)) = span(s.line("content-range")) else { last = true; fail Refused { why: "the server doesn't say which part of the file it gives" } }
+    if at != from { last = true; fail Refused { why: "the server gives another part of the file" } }
+    if s.body.len() < std.num.min(n, size - std.num.min(from, size)) { fail Refused { why: "the connection broke off" } }
+    let Said { body, .. } = move s
+    (move body, size)
+}
+
+/// Fetches what's needed, until it's told to stop. Two do this at once, so that nobody waits for what's only fetched in advance.
+pub fn work(state: std.sync.Shared<std.sync.Mutex<State>>) needs { std.sys.Process, std.sys.Clock } {
+    loop {
+        let now = std.sys.Clock.now()
+        let (stop, want, door, path): (bool, Option<Want>, Door, str) = state.with_mutex { s =>
+            if s.stop || s.door.base == "" { return (true, .None, Door {}, "") }
+            let .Some(w) = s.next(now) else { return (false, .None, Door {}, "") }
+            s.busy.push(w)
+            (false, .Some(w), s.door.clone(), s.files[w.file].path.clone())
+        }
+        if stop { return }
+        let .Some(w) = want else { std.sys.Clock.sleep(std.time.millis(4)); continue }
+        let last = false
+        let why = try {
+            let (d, size) = door.bytes(path, w.at * PIECE, w.n * PIECE, mut last)?
+            state.with_mutex { s => s.put(w.file, w.at, size, d) }
+            ""
+        } catch { Refused { why } => why }
+        let now = std.sys.Clock.now()
+        state.with_mutex { s =>
+            s.busy.retain { x => x.file != w.file || x.at != w.at }
+            if why != "" {
+                s.files[w.file].why = why.clone()
+                s.files[w.file].never = last
+                s.files[w.file].tries += 1
+                s.files[w.file].rest = now + (if last { 5000 } else { std.num.min(200 << std.num.min(s.files[w.file].tries, 4), 2000) }) * MS
+            }
+        }
+    }
+}
+
+pub fn stop(state: std.sync.Shared<std.sync.Mutex<State>>) { state.with_mutex { s => s.stop = true } }
+/// Whether nothing is on its way any more.
+pub fn is_quiet(state: std.sync.Shared<std.sync.Mutex<State>>) -> bool { state.with_mutex { s => s.busy.len() == 0 } }
+
+/// Waits for what's at `at`. Says whether it came.
+fn bring(state: std.sync.Shared<std.sync.Mutex<State>>, file: u64, at: u64) -> bool needs { std.sys.Clock } {
+    let k = at / PIECE
+    let now = std.sys.Clock.now()
+    state.with_mutex { s =>
+        if now > s.until + 1000 * MS { s.since = now }
+        s.needs.push((file, k))
+        s.mark(file, k)
+    }
+    loop {
+        let now = std.sys.Clock.now()
+        let over: Option<bool> = state.with_mutex { s =>
+            let there = s.has(file, k)
+            let bad = s.door.base == "" || (s.files[file].never && s.files[file].rest > now)
+            if !there && !bad && now < s.since + s.patience * MS { return .None }
+            s.needs.retain { n => n.0 != file || n.1 != k }
+            s.until = now
+            if !there { s.trouble = if s.files[file].why != "" { s.files[file].why.clone() } else { "the server doesn't answer" } }
+            .Some(there)
+        }
+        if over is .Some(there) { return there }
+        std.sys.Clock.sleep(std.time.millis(2))
+    }
+}
+
+fn lost(path: str) -> std.sys.IoError { std.sys.IoError { kind: .UnexpectedEof, path: path.clone() } }
+
+/// The same files as ever, and those of the Plex server, too.
+pub layer Files(move state: std.sync.Shared<std.sync.Mutex<State>>): std.sys.Fs needs { std.sys.Fs, std.sys.Clock } {
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        if !is_far(path) { return std.sys.Fs.open(path, how)? }
+        let at = path[START.len()..].clone()
+        // Nothing but films is ever asked for here.
+        if !at.starts_with("/library/parts/") { fail lost(path) }
+        let i: u64 = state.with_mutex { s =>
+            for k in 0..s.files.len() { if s.files[k].path == at { return k } }
+            s.files.push(Held { path: at.clone() })
+            s.files.len() - 1
+        }
+        std.os.from_raw(FIRST + i.to_i32())
+    }
+    fn size(fd: std.os.Fd) -> u64 fails { std.sys.IoError } {
+        let raw: i32 = fd.borrow().raw_fd()
+        if raw < FIRST { return std.sys.Fs.size(fd)? }
+        let i = (raw - FIRST).to_u64()
+        let known: Option<u64> = state.with_mutex { s => s.files[i].size }
+        if known is .Some(n) { return n }
+        if !bring(state, i, 0) { fail lost("") }
+        let known: Option<u64> = state.with_mutex { s => s.files[i].size }
+        known ?? fail lost("")
+    }
+    fn read_at(fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        let raw: i32 = fd.borrow().raw_fd()
+        if raw < FIRST { return std.sys.Fs.read_at(fd, at, len, mut into)? }
+        let i = (raw - FIRST).to_u64()
+        let got: Option<u64> = state.with_mutex { s => s.take(i, at, len, mut into) }
+        if got is .Some(n) { return n }
+        if !bring(state, i, at) { fail lost("") }
+        let got: Option<u64> = state.with_mutex { s => s.take(i, at, len, mut into) }
+        got ?? 0
+    }
+    fn close(move fd: std.os.Fd) fails { std.sys.IoError } {
+        if fd.borrow().raw_fd() < FIRST { std.sys.Fs.close(move fd)?; return }
+        let _ = std.os.into_raw(move fd)
+    }
+    ..
+}
+
+/// What went wrong with files on Plex.
+pub shareable service Far {
+    /// Why the last one couldn't be read, since this was asked before. Nothing if all went well.
+    fn trouble() -> str
+}
+pub layer Live(move state: std.sync.Shared<std.sync.Mutex<State>>): Far {
+    fn trouble() -> str { state.with_mutex { s => std.mem.replace(mut s.trouble, "") } }
+}
+
+// Signing in.
+
+/// A server that can be used, or, without a `base`, one that doesn't answer from here.
+@derive(std.Json)
+pub struct Server { id: str, name: str, base: str = "", token: str = "" }
+
+/// What the program that signs in has to say: first where to say yes, then what came of it.
+@derive(std.Json)
+pub struct News { url: str = "", why: str = "", servers: Vec<Server> = [], done: bool = false }
+
+@derive(std.Json)
+struct Pin { id: u64 = 0, code: str = "", @std.Json(rename: "authToken") token: Option<str> = .None }
+@derive(std.Json)
+struct Way { uri: str = "", address: str = "", port: u64 = 0, local: bool = false, relay: bool = false }
+@derive(std.Json)
+struct Thing {
+    name: str = "",
+    provides: str = "",
+    owned: bool = false,
+    @std.Json(rename: "clientIdentifier") id: str = "",
+    @std.Json(rename: "accessToken") token: Option<str> = .None,
+    connections: Vec<Way> = [],
+}
+@derive(std.Json)
+struct Me { @std.Json(rename: "machineIdentifier") id: str = "" }
+@derive(std.Json)
+struct Who { @std.Json(rename: "MediaContainer") me: Me = Me {} }
+
+/// Where a server may be, with the best first: at home, and only by way of Plex if nothing else works.
+fn ways(t: Thing) -> Vec<str> {
+    let out: Vec<str> = []
+    for round in 0..4u64 {
+        for w in t.connections {
+            let url = match round {
+                0 => if w.local && !w.relay { w.uri.clone() } else { "" },
+                // Some routers don't let names lead to addresses at home.
+                1 => if w.local && !w.relay && w.uri.starts_with("https://") && w.port > 0 && w.address != "" && !w.address.contains(":") { "http://${w.address}:${w.port}" } else { "" },
+                2 => if !w.local && !w.relay { w.uri.clone() } else { "" },
+                _ => if w.relay { w.uri.clone() } else { "" },
+            }
+            while url.ends_with("/") { url = url[..url.len() - 1].clone() }
+            if url != "" && !out.contains(url) && out.len() < 12 { out.push(url) }
+        }
+    }
+    out
+}
+
+/// Which server answers at an address, without telling it the token.
+fn who(base: str) -> str needs { std.sys.Process } {
+    try {
+        let s = fetch("$base/identity", header("Accept", "application/json"), 3, 6, 1000000)?
+        if s.status == 200 { std.json.decode<Who>(s.body.to_str()?)?.me.id } else { "" }
+    } catch { _ => "" }
+}
+
+/// Which server this is, for paths.
+pub fn Door.id(d: Door) -> str needs { std.sys.Process } fails { Refused } {
+    let text = d.ask("/identity")?
+    short(try { std.json.decode<Who>(text)?.me.id } catch { _ => "" })
+}
+
+fn tell(n: News) needs { std.sys.Stdio } { std.sys.Stdio.write_out("${std.json.encode(n)}\n") ?? () }
+
+/// What tells this Heparin from others in the user's Plex account. It's made up once and kept.
+fn own_name(folder: str) -> str needs { std.sys.Fs, std.sys.Random } {
+    let path = "$folder/plex-id"
+    let old = try { std.sys.Fs.read_text(path)?.trim() } catch { _ => "" }
+    if old.len() >= 16 && is_plain(old) { return old }
+    let new = std.enc.hex_str(std.sys.Random.bytes(16) ?? [])
+    try { std.sys.Fs.write_atomic(path, std.bytes.of_str(new))? } catch { std.sys.IoError { .. } => () }
+    new
+}
+
+/// Signs in, for as long as the user takes to say yes on Plex's page, and finds the user's own servers. `home` is Plex.
+pub fn sign(folder: str, home: str, version: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random } {
+    let me = own_name(folder)
+    if me == "" { tell(News { why: "This computer couldn't make up a name for Heparin", done: true }); return }
+    let lines = "${header("Accept", "application/json")}${header("X-Plex-Product", "Heparin")}${header("X-Plex-Version", version)}${header("X-Plex-Platform", "macOS")}${header("X-Plex-Device-Name", "Heparin")}${header("X-Plex-Client-Identifier", me)}"
+    try {
+        let s = fetch("$home/api/v2/pins?strong=true", "request = \"POST\"\n$lines", 8, 20, 1000000)?
+        if s.status != 200 && s.status != 201 { fail Refused { why: "plex.tv answered with the error ${s.status}" } }
+        let pin = try { std.json.decode<Pin>(s.body.to_str()?)? } catch { _ => Pin {} }
+        if pin.id == 0 || !is_plain(pin.code) { fail Refused { why: "plex.tv gave an answer that Heparin can't read" } }
+        tell(News { url: "https://app.plex.tv/auth#?clientID=$me&code=${pin.code}&context%5Bdevice%5D%5Bproduct%5D=Heparin" })
+        let token = ""
+        let begun = std.sys.Clock.now()
+        let falls: u64 = 0
+        while token == "" {
+            if std.sys.Clock.now() > begun + PATIENCE * 1000 * MS { fail Refused { why: "nobody said yes on Plex's page in ${PATIENCE / 60} minutes" } }
+            std.sys.Clock.sleep(std.time.millis(LOOK.to_i64()))
+            let why = try {
+                let s = fetch("$home/api/v2/pins/${pin.id}", lines, 8, 20, 1000000)?
+                if s.status == 404 || s.status == 410 { "over" } else if s.status == 200 { token = (try { std.json.decode<Pin>(s.body.to_str()?)? } catch { _ => Pin {} }).token ?? ""; "" } else { "plex.tv answered with the error ${s.status}" }
+            } catch { Refused { why } => "plex.tv can't be reached: $why" }
+            if why == "over" { fail Refused { why: "that took too long for Plex. Sign in again" } }
+            // One that's lost doesn't matter.
+            falls = if why == "" { 0 } else { falls + 1 }
+            if falls >= 10 { fail Refused { why } }
+        }
+        if !is_token(token) { fail Refused { why: "plex.tv gave an answer that Heparin can't read" } }
+        let s = fetch("$home/api/v2/resources?includeHttps=1&includeRelay=1", "$lines${header("X-Plex-Token", token)}", 8, 30, 20000000)?
+        if s.status != 200 { fail Refused { why: "plex.tv answered with the error ${s.status}" } }
+        let all = try { std.json.decode<Vec<Thing>>(s.body.to_str()?)? } catch { _ => fail Refused { why: "plex.tv gave an answer that Heparin can't read" } }
+        let servers: Vec<Server> = []
+        for t in all {
+            // Only the user's own. Those that others share come later, with rules of their own.
+            if !t.owned || !t.provides.split(",").contains("server") || t.id == "" || servers.len() >= 8 { continue }
+            let mine = t.token.clone() ?? ""
+            let found = Server { id: t.id.clone(), name: named(t.name) }
+            if is_token(mine) { let all = ways(t); for w in all {
+                // At an address at home there could be something else by now.
+                if who(w) == t.id { found.base = w.clone(); found.token = mine.clone(); break }
+            } }
+            servers.push(found)
+        }
+        tell(News { servers, done: true })
+    } catch { Refused { why } => tell(News { why, done: true }) }
+}
+
+/// Whether it can go into a line for curl.
+pub fn is_token(s: str) -> bool {
+    if s == "" || s.len() > 4000 { return false }
+    for b in std.bytes.of_str(s) { if !(b >= 48 && b <= 57) && !(b | 32 >= 97 && b | 32 <= 122) && b != 45 && b != 95 && b != 46 { return false } }
+    true
+}
+
+test "paths on Plex" {
+    let p = Place { server: "1a2b3c4d", show: true, key: "12", name: "Taxi (1978)" }
+    assert p.path() == "plex:/1a2b3c4d/show/12/Taxi (1978)" && place(p.path()) == .Some(p)
+    for bad in ["", "/a/b", "plex:", "plex:/a/show/12", "plex:/a/show/12/", "plex:/a/show/1?x/N", "plex:/a/other/1/N", "plex:/a/show/12/N/M", "plex:/../show/1/N"] { assert place(bad).is_none() }
+    assert named(" AC/DC\nlive ") == "AC-DC live" && named(" ") == "No name" && short("1A2B3C4D5E6F") == "1a2b3c4d" && short("") == "server"
+    assert is_token("a-B_9.x") && !is_token("") && !is_token("a\"b") && !is_token("a\nb")
+}
+
+test "what a server says" {
+    let b = std.bytes.Bytes.new()
+    b.push_str("HTTP/1.1 100 Continue\r\n\r\nHTTP/2 206\r\nContent-Range: bytes 5-9/10\r\n")
+    assert cut(b).is_none()
+    b.push_str("\r\nhello")
+    let .Some((status, head, from)) = cut(b) else { assert false; return }
+    assert status == 206 && b.len() - from == 5 && Said { status, head, body: std.bytes.Bytes.new() }.line("content-range") == "bytes 5-9/10"
+    assert span("bytes 5-9/10") == .Some((5, 10)) && span("bytes */10").is_none() && span("bytes 0-1/*").is_none() && span("").is_none()
+}
+
+test "pieces of files" {
+    let s = State { door: Door {}, patience: 1, files: [Held { path: "/a" }, Held { path: "/b" }] }
+    let d = std.bytes.Bytes.new()
+    d.resize(PIECE + 10, 7)
+    let out = std.bytes.Bytes.new()
+    assert s.take(0, 0, 5, mut out).is_none() && s.next(0).is_none()
+    s.put(0, 0, PIECE + 10, d)
+    assert s.take(0, PIECE - 2, 100, mut out) == .Some(2) && s.take(0, PIECE, 100, mut out) == .Some(10) && s.take(0, PIECE + 10, 1, mut out) == .Some(0) && out.len() == 12
+    // All of it is there.
+    assert s.next(0).is_none() && s.files[0].marks == [1u64]
+    s.needs.push((1, 5))
+    let w = s.next(0) ?? Want { file: 9, at: 9, n: 9 }
+    assert w.file == 1 && w.at == 5 && w.n == 1
+    s.busy.push(w)
+    assert s.next(0).is_none()
+    s.busy.clear()
+    s.needs.clear()
+    // Whoever reads on gets more in advance, and who looks at one place doesn't.
+    s.put(1, 5, 1 << 40, d)
+    assert s.take(1, 5 * PIECE, 1, mut out) == .Some(1) && s.next(0).is_none()
+    assert s.take(1, 6 * PIECE, 1, mut out) == .Some(1)
+    let w = s.next(0) ?? Want { file: 9, at: 9, n: 9 }
+    assert w.file == 1 && w.at == 7 && w.n == ONWARD
+    s.files[1].rest = 5
+    assert s.next(4).is_none() && s.next(5).is_some()
+    for k in 0..MOST { s.put(1, k, 1 << 40, d) }
+    assert s.pieces.len() == MOST && s.take(0, 0, 1, mut out).is_none()
+}
+
+test "where a server may be" {
+    let t = Thing { connections: [Way { uri: "https://r.plex.direct:8443", relay: true }, Way { uri: "https://out.plex.direct:32400", address: "1.2.3.4", port: 32400 }, Way { uri: "https://in.plex.direct:32400", address: "192.168.1.9", port: 32400, local: true }, Way { uri: "http://nas:32400/", address: "nas", port: 32400, local: true }] }
+    assert ways(t) == ["https://in.plex.direct:32400", "http://nas:32400", "http://192.168.1.9:32400", "https://out.plex.direct:32400", "https://r.plex.direct:8443"]
+}

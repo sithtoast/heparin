@@ -36,6 +36,7 @@ class Plex(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urllib.parse.urlsplit(self.path); q = dict(urllib.parse.parse_qsl(u.query)); asked.append(self.path); p = u.path.split("/")
         if self.headers.get("X-Plex-Token") != TOKEN or "json" not in self.headers.get("Accept", ""): return self.say(401, b"<html>")
+        if u.path == "/identity": return self.box({"machineIdentifier": "0123456789ab"})
         if u.path == "/library/sections": return self.box({"Directory": [{"key": "1", "type": "movie", "title": "Films", "Location": [{"id": 1, "path": "/data/films"}]}, {"key": "2", "type": "show", "title": "TV"}, {"key": "3", "type": "artist", "title": "Music"}]})
         all_ = items[p[3]]; names = sorted({x for i in all_ for x in i["all"]})
         if p[4] == "genre": return self.box({"Directory": [{"key": str(50 + k), "title": n, "fastKey": f"/library/sections/{p[3]}/all?genre={50 + k}"} for k, n in enumerate(names)]}) if genres else self.say(404, b"")
@@ -84,7 +85,7 @@ try:
     check(settings(plex_token=TOKEN)[0] == 200, "the right one is taken"); i = ideas()
     check(i["by"].get(("Comedy", True)) == ["Alien Farm", "Cheers", "Night Court", "Taxi"] and i["by"].get(("Drama", True)) == ["Cheers", "Miami Vice", "Night Court", "Taxi"], "Plex gives all genres, not only the first two", i["by"].get(("Drama", True)))
     check(i["by"].get(("Science fiction", False)) == ["Brazil", "Dune", "Tron"] and i["by"].get(("NBC", True)) == ["Cheers", "Miami Vice", "Night Court"] and i["by"].get(("Bar shows", True)) == ["Cheers", "Night Court"], "genres with two names are one, and there are networks and collections")
-    check(all(p.startswith(L) for t in i["titles"] for p in t["paths"]) and any("1 title that Plex has" in n for n in i["notes"]) and len(i["titles"]) == 11, "all have their places on this computer", i["notes"])
+    check(all(p.startswith(L) for t in i["titles"] for p in t["paths"]) and any("1 title that Plex has is left out" in n for n in i["notes"]) and len(i["titles"]) == 11, "all have their places on this computer", i["notes"])
     genres = False; post("/api/ideas", {}); j = ideas(); genres = True
     check(j["at"] >= i["at"] and j["by"].get(("Comedy", True)), "without the list of genres the first ones do")
     check(TOKEN.encode() not in s.get("/api/log")[1] and TOKEN not in json.dumps(s.status()) and all(TOKEN not in a for a in asked), "the token isn't in the log, the status or an address")

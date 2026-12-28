@@ -1,7 +1,7 @@
 namespace heparin
 
 /// Also in `package.blood` and in the app's project. `test/settings_test.py` says when they differ.
-pub const VERSION: str = "0.8.0"
+pub const VERSION: str = "0.9.0"
 
 /// The version, and when this program was built, which tells apart builds of the same version.
 pub fn version(program: str) -> str needs { std.sys.Fs, std.sys.Clock } {
@@ -41,7 +41,7 @@ fn told() -> str needs { std.sys.Stdio } fails { std.Malformed } {
 }
 
 /// `heparin SETTINGS`
-pub fn main() -> u8 needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.Clock, std.sys.Stdio, std.sys.Env, std.sys.Fs } {
+pub fn main() -> u8 needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.Clock, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Random } {
     let args = std.os.args()
     if args.len() == 1 && args[0] == "_channel" { provide { angiogram.Mac, relay.sound.Mac } { return channel() } }
     if args.len() == 1 && args[0] == "_record" {
@@ -73,13 +73,71 @@ pub fn main() -> u8 needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.
         provide { angiogram.Mac, relay.sound.Mac } { return try { heparin.cast.run(std.json.decode<heparin.cast.Job>(told()?)?)?; 0 } catch { _ => 1 } }
     }
     if args.len() == 1 && args[0] == "_own" {
-        provide { angiogram.Mac, relay.sound.Mac, std.tasks.PoolTasks } { return try { heparin.own.run(std.json.decode<heparin.own.Job>(told()?)?)?; 0 } catch { _ => 1 } }
+        let .Some(job) = try { .Some(std.json.decode<heparin.own.Job>(told()?)?) } catch { _ => .None } else { return 1 }
+        let far = heparin.plex.hold(job.plex, heparin.plex.SOON)
+        let (one, two) = (far.share(), far.share())
+        let code: u8 = 0
+        provide { std.tasks.PoolTasks } { scope {
+            let a: std.tasks.Task<(), std.tasks.NoError> = fork { heparin.plex.work(one) }
+            let b: std.tasks.Task<(), std.tasks.NoError> = fork { heparin.plex.work(two) }
+            provide { angiogram.Mac, relay.sound.Mac, heparin.plex.Files(far.share()), heparin.plex.Live(far.share()) } { code = try { heparin.own.run(job)?; 0 } catch { _ => 1 } }
+            heparin.plex.stop(far)
+            // Nobody waits for a server that doesn't answer.
+            if !heparin.plex.is_quiet(far) { std.sys.Process.exit(code) }
+            a.cancel()
+            b.cancel()
+        } }
+        one.release_mutex()
+        two.release_mutex()
+        far.release_mutex()
+        return code
     }
     if args.len() == 1 && args[0] == "_peek" {
-        provide { angiogram.Mac, std.tasks.PoolTasks } { return try { heparin.peek.run(std.json.decode<heparin.peek.Job>(told()?)?)?; 0 } catch { _ => 1 } }
+        let .Some(job) = try { .Some(std.json.decode<heparin.peek.Job>(told()?)?) } catch { _ => .None } else { return 1 }
+        let far = heparin.plex.hold(job.plex, heparin.plex.LATER)
+        let (one, two) = (far.share(), far.share())
+        let code: u8 = 0
+        provide { std.tasks.PoolTasks } { scope {
+            let a: std.tasks.Task<(), std.tasks.NoError> = fork { heparin.plex.work(one) }
+            let b: std.tasks.Task<(), std.tasks.NoError> = fork { heparin.plex.work(two) }
+            provide { angiogram.Mac, heparin.plex.Files(far.share()) } { code = try { heparin.peek.run(job)?; 0 } catch { _ => 1 } }
+            heparin.plex.stop(far)
+            // Nobody waits for a server that doesn't answer.
+            if !heparin.plex.is_quiet(far) { std.sys.Process.exit(code) }
+            a.cancel()
+            b.cancel()
+        } }
+        one.release_mutex()
+        two.release_mutex()
+        far.release_mutex()
+        return code
     }
     if args.len() == 1 && args[0] == "_look" {
-        provide { angiogram.Mac, std.tasks.PoolTasks } { return try { heparin.folders.look(std.json.decode<heparin.folders.Task>(told()?)?)?; 0 } catch { _ => 1 } }
+        let .Some(task) = try { .Some(std.json.decode<heparin.folders.Task>(told()?)?) } catch { _ => .None } else { return 1 }
+        let far = heparin.plex.hold(task.plex, heparin.plex.LATER)
+        let (one, two) = (far.share(), far.share())
+        let code: u8 = 0
+        provide { std.tasks.PoolTasks } { scope {
+            let a: std.tasks.Task<(), std.tasks.NoError> = fork { heparin.plex.work(one) }
+            let b: std.tasks.Task<(), std.tasks.NoError> = fork { heparin.plex.work(two) }
+            provide { angiogram.Mac, heparin.plex.Files(far.share()) } { code = try { heparin.folders.look(task)?; 0 } catch { _ => 1 } }
+            heparin.plex.stop(far)
+            // Nobody waits for a server that doesn't answer.
+            if !heparin.plex.is_quiet(far) { std.sys.Process.exit(code) }
+            a.cancel()
+            b.cancel()
+        } }
+        one.release_mutex()
+        two.release_mutex()
+        far.release_mutex()
+        return code
+    }
+    if args.len() == 1 && args[0] == "_sign" {
+        // Only tests have a Plex of their own.
+        let home = std.sys.Env.var_non_empty("HEPARIN_PLEX") ?? "https://plex.tv"
+        let where_to = try { told()? } catch { _ => return 1 }
+        heparin.plex.sign(where_to, home, version(std.sys.Process.self_path() ?? ""))
+        return 0
     }
     if args.len() == 1 && args[0] == "--version" {
         std.sys.Stdio.write_out("heparin ${version(std.sys.Process.self_path() ?? "")}\n") ?? ()
