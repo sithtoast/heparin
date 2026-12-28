@@ -13,7 +13,13 @@ Sound in [Blood](https://blood-lang.org) alone: it decodes what music and films 
 | Vorbis | `korotkoff.vorbis` | `.ogg` |
 | PCM | | `.wav` |
 
-DTS and TrueHD are in a package of their own, `korotkoff_lgpl`, as they're under another licence. It needs Blood 0.0.22.
+DTS and TrueHD are in a package of their own, [`korotkoff_lgpl`](https://github.com/sithtoast/korotkoff-lgpl), as they're under another licence.
+
+It needs Blood 0.0.22. To add it to a package of yours:
+
+```sh
+blood pkg add github:sithtoast/korotkoff@v0.2.0
+```
 
 ## Files
 

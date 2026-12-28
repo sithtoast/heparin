@@ -1,18 +1,24 @@
 # Korotkoff LGPL
 
-DTS and TrueHD in [Blood](https://blood-lang.org) alone, for use with [Korotkoff](../korotkoff/README.md). They're apart from it because parts of them come from FFmpeg, and so are under the LGPL.
+DTS and TrueHD in [Blood](https://blood-lang.org) alone, for use with [Korotkoff](https://github.com/sithtoast/korotkoff). They're apart from it because parts of them come from FFmpeg, and so are under the LGPL.
 
 | | |
 |---|---|
 | `korotkoff_lgpl.dts` | DTS up to 5.1, and DTS-HD Master Audio up to 7.1 |
 | `korotkoff_lgpl.truehd` | TrueHD and MLP, up to 7.1 |
 
+They need Blood 0.0.22. To add them to a package of yours:
+
+```sh
+blood pkg add github:sithtoast/korotkoff-lgpl@v0.1.0 --name korotkoff_lgpl
+```
+
 ```blood
 let d = korotkoff_lgpl.dts.decoder(packets[0])?
 for p in packets { let frames = d.feed(p, mut sound) }
 ```
 
-They work packet by packet, just like [Korotkoff's](../korotkoff/README.md#packets), with the same `feed`, `cut` and `bad`, and need Blood 0.0.22. `dts.is_dts` and `truehd.is_truehd` say whether a packet is a whole one to begin with.
+They work packet by packet, just like [Korotkoff's](https://github.com/sithtoast/korotkoff#packets), with the same `feed`, `cut` and `bad`. `dts.is_dts` and `truehd.is_truehd` say whether a packet is a whole one to begin with.
 
 ## What it can't do
 
