@@ -46,4 +46,4 @@ Korotkoff as a whole is Copyright (c) 2026 William Holt and under the [MIT Licen
 >
 > Licensed under the Apache License, Version 2.0. Its text is in [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt).
 
-`src/mp3_frame.blood` follows [minimp3](https://github.com/lieff/minimp3), and `src/mp3_tables.blood` has its tables. minimp3 is in the public domain, under CC0 1.0, and asks for no notice.
+`src/mp3_frame.blood` follows [minimp3](https://github.com/lieff/minimp3), and `src/mp3_tables.blood` has its tables. minimp3 is in the public domain, under CC0 1.0, and asks for no notice. `src/mp2_frame.blood` uses the last stage from there.

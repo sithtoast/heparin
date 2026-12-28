@@ -336,7 +336,7 @@ fn Media.why(m: Media) -> str {
     let blind = m.blind()
     if blind != "" { return blind }
     let sound = if m.sound.starts_with("dca") { "dca" } else { m.sound.clone() }
-    if sound != "" && !among(" aac ac3 eac3 dca truehd mlp mp3 flac opus vorbis ", sound) { return "its sound is ${m.sound}, which can't be played yet" }
+    if sound != "" && !among(" aac ac3 eac3 dca truehd mlp mp2 mp3 flac opus vorbis ", sound) { return "its sound is ${m.sound}, which can't be played yet" }
     if m.ms == 0 { return "its server doesn't say how long it is" }
     if m.ms < SHORTEST { "it's shorter than ${SHORTEST / 1000} seconds" } else { "" }
 }

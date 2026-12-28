@@ -91,6 +91,12 @@ try:
         # New files, other folders.
         film("Films/Silent.mp4", 90, "640x480", "25", X264, 9, False); os.remove(F + "/Films/Old one.mkv"); now = on(time.time())["file"]; post("/api/refresh", {}); wait(lambda: any(x["file"] == "Films/Silent.mp4" for x in plan()), 25); calm()
         later = [x["file"] for x in plan() if x["from"] > time.time() + 10900]; check("Films/Silent.mp4" in later and "Films/Old one.mkv" not in [x["file"] for x in plan() if x["from"] > time.time()], "new files are added, and those that are gone aren't planned")
+        # Up to 0.11.1 files with MP2 sound were left out, and that was remembered.
+        kept = f"{D}/tv-data/{G[9:-3]}.json"; x = json.load(open(kept)); fine = [f for f in x["files"] if f["why"] == ""][:3]; had = {f["path"]: f["ms"] for f in fine}
+        for f, why in zip(fine, ("its sound can't be played: H.265, 1440×1080, MP2 sound that can't be played yet", "its sound is mp2, which can't be played yet", "its pictures can't be decoded")): f["ms"], f["why"] = 0, why
+        json.dump(x, open(kept, "w")); names = [f["path"] for f in fine]; post("/api/refresh", {}); now = lambda: {f["path"]: (f["ms"], f["why"]) for f in json.load(open(kept))["files"]}
+        check(wait(lambda: all(now()[n] == (had[n], "") for n in names[:2]), 25) and now()[names[2]] == (0, "its pictures can't be decoded"), "files that were left out for MP2 are looked at again, others aren't", now())
+        x = json.load(open(kept)); next(f for f in x["files"] if f["path"] == names[2]).update(ms=had[names[2]], why=""); calm(); json.dump(x, open(kept, "w")); post("/api/refresh", {}); calm()
         os.mkdir(D + "/more"); shutil.copy(F + "/" + FILMS[3][0], D + "/more/Alone.webm"); one = {"path": F, "name": 'My "own" <films>', "number": 901, "shuffle": False}
         check(settings(folders=[one, {"path": D + "/nowhere"}])[0] == 400 and settings(folders=[one, {"path": "films"}])[0] == 400 and settings(folders=[one, one])[0] == 400, "folders that aren't there, or twice, are refused")
         check(settings(folders=[{**one, "shuffle": True}, {"path": D + "/more/"}])[0] == 200 and "more" in s.ids() and calm(), "another folder gets its name and number by itself", [f["number"] for f in json.loads(s.get("/api/settings")[1])["settings"]["folders"]])

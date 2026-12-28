@@ -576,6 +576,8 @@ fn scan(path: str, single: str, mut been: Set<str>, name: str, breaks: u64, mut 
             let old = files[k].clone()
             // Up to 0.10 files were blamed when the server was slow.
             let again = ((old.why == BROKE || old.why == TOO_SLOW) && now > old.looked + AGAIN) || (old.why == AWAY && now > old.looked + SOON) || (old.at != "" && (old.why == UNREAD || old.why == TOO_SLOW))
+                // Up to 0.11.1 MP2 couldn't be played.
+                || old.why.ends_with("MP2 sound that can't be played yet") || old.why == "its sound is mp2, which can't be played yet"
             if old.size == found[i].size && old.changed == found[i].changed && old.at == found[i].at && old.looked > 0 && !again {
                 // Its breaks may still have to be found.
                 let cut = breaks == 0 || old.cut_for == breaks || old.why != ""

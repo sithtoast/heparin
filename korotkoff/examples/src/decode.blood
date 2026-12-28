@@ -1,4 +1,4 @@
-/// Decodes a file of sound into a WAV file of 32-bit floats. It takes MP3, FLAC, WAV, and Vorbis, Opus or FLAC in Ogg.
+/// Decodes a file of sound into a WAV file of 32-bit floats. It takes MP2, MP3, FLAC, WAV, and Vorbis, Opus or FLAC in Ogg.
 ///
 ///   decode IN OUT.wav
 namespace korotkoff.examples.decode

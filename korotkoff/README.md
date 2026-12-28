@@ -7,6 +7,7 @@ Sound in [Blood](https://blood-lang.org) alone: it decodes what music and films 
 | AAC (Low Complexity) | `korotkoff.aac` | |
 | AC-3 and E-AC-3 (Dolby Digital and Plus) | `korotkoff.ac3` | |
 | FLAC | `korotkoff.flac` | `.flac`, `.oga` |
+| MP2 | `korotkoff.mp2` | `.mp2` |
 | MP3 | `korotkoff.mp3` | `.mp3` |
 | Opus | `korotkoff.opus` | `.opus` |
 | Vorbis | `korotkoff.vorbis` | `.ogg` |
@@ -40,7 +41,7 @@ for p in packets { let frames = d.feed(p, mut sound) }
 | | Begin with |
 |---|---|
 | `aac.decoder` | The setup from the file (`AudioSpecificConfig`) |
-| `ac3.decoder`, `mp3.packets` | A packet. `ac3.is_ac3` and `mp3.is_frame` say whether it's a whole one |
+| `ac3.decoder`, `mp2.packets`, `mp3.packets` | A packet. `ac3.is_ac3`, `mp2.is_frame` and `mp3.is_frame` say whether it's a whole one |
 | `flac.open` | The setup from the file, which starts with `fLaC` |
 | `opus.decoder` | The setup from the file (`OpusHead`), or `opus.plain_decoder` without one |
 | `vorbis.single` | The three packets that Vorbis starts with |
@@ -55,12 +56,13 @@ for p in packets { let frames = d.feed(p, mut sound) }
 - The moving sounds of Atmos: it gives the 5.1 or 7.1 that's in there too.
 - What E-AC-3 does against the hiss before sudden sounds.
 - More than 8 channels, or FLAC with more than 24 bits.
+- MP1, MP2 in "free format", and the extra channels that MPEG-2 can add to MP2: it plays the two that are for everyone.
 - Encode.
 
 ## Tests
 
-`blood test`. The decoders come from [Bloodamp](https://github.com/sithtoast/bloodamp), which has compared them with libFLAC, LAME, mpg123, libvorbis, libopus and libavcodec.
+`blood test`. The decoders come from [Bloodamp](https://github.com/sithtoast/bloodamp), which has compared them with libFLAC, LAME, mpg123, libvorbis, libopus and libavcodec. MP2 was added here, and `test/mp2_test.py` compares it with libavcodec, also in ways to write it that no encoder at hand uses.
 
 ## Licence
 
-[MIT](LICENSE). The decoders are from Bloodamp, by the same author, who put these copies under MIT. The Opus decoder, and the tables for AAC, come from others under licences that allow this: [THIRD-PARTY.md](THIRD-PARTY.md) has their notices, which have to come with every copy. AC-3 and E-AC-3 follow ETSI TS 102 366. Dolby is a trademark of its owner, who has nothing to do with this.
+[MIT](LICENSE). The decoders are from Bloodamp, by the same author, who put these copies under MIT. The Opus decoder, and the tables for AAC, come from others under licences that allow this: [THIRD-PARTY.md](THIRD-PARTY.md) has their notices, which have to come with every copy. AC-3 and E-AC-3 follow ETSI TS 102 366, and MP2 follows ISO 11172-3 and 13818-3. Dolby is a trademark of its owner, who has nothing to do with this.
