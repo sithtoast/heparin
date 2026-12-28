@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Heparin</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="watch">
+<header class="top">
+  <span class="brand">Heparin</span>
+  <nav aria-label="Pages"><a href="/" aria-current="page">Watch</a><a href="/recordings">Recordings</a><a href="/channels" id="manage" hidden>Channels</a><a href="/settings" id="settings" hidden>Settings</a><a href="/log" id="log" hidden>Log</a></nav>
+</header>
+<main>
+  <section class="stage" aria-label="Player">
+    <div class="screen" id="screen">
+      <video id="video" playsinline></video>
+      <p class="says" id="says" role="status">Choose a channel to start watching.</p>
+      <button class="start" id="start" hidden>Play</button>
+      <div class="controls" id="controls" hidden>
+        <button id="pause">Pause</button>
+        <button id="mute">Mute</button>
+        <input id="volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volume">
+        <span class="fill"></span>
+        <button id="small" hidden>Small window</button>
+        <button id="full">Full screen</button>
+      </div>
+    </div>
+    <div class="about" id="about" hidden>
+      <div class="title"><h1 id="name"></h1><span id="taped" role="status"></span><button id="record" hidden>Record</button></div>
+      <ol class="shows" id="shows"></ol>
+    </div>
+  </section>
+  <section class="side" aria-label="Channels">
+    <div class="find">
+      <input id="search" type="search" placeholder="Search channels and shows" aria-label="Search channels and shows" autocomplete="off">
+      <select id="group" aria-label="Group"></select>
+    </div>
+    <div class="list" id="list"></div>
+  </section>
+</main>
+<dialog id="recording" aria-labelledby="recordname"><div class="offer"><h2 id="recordname"></h2><ul class="found" id="offers"></ul><p class="wrong" id="recordwrong" role="alert"></p><div class="row end"><a href="/recordings" id="recordmore">Other times and series</a><button id="recordcancel">Cancel</button></div></div></dialog>
+<div class="toast" id="toast" role="status"></div>
+<script src="/common.js"></script>
+<script src="/watch.js"></script>
+</body>
+</html>

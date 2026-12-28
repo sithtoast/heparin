@@ -1,0 +1,55 @@
+/// What happened and when, in a file that's kept from growing without end. The provider's addresses never go in.
+namespace heparin.log
+
+/// With this much in it, the file becomes `log-old.txt`, and a new one begins.
+const MOST: u64 = 4194304
+
+pub struct Log {
+    folder: str,
+    lines: Vec<str> = [],
+    /// How big the file is, once that's known.
+    size: Option<u64> = .None,
+}
+
+/// `text` as part of one line, and at most `most` bytes of it.
+pub fn clean(text: str, most: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    for c in std.bytes.of_str(text) {
+        // Never in the middle of a character.
+        if out.len() >= most && (c < 128 || c >= 192) { break }
+        out.push_byte(if c < 32 || c == 127 { 32 } else { c })
+    }
+    out.to_str() ?? ""
+}
+
+/// Notes something about `who`: a channel, or this program itself if it's empty.
+pub fn Log.add(mut l: Log, bad: bool, who: str, what: str) {
+    let name = if who == "" { "" } else { "${clean(who, 100)}: " }
+    l.lines.push("${if bad { "!" } else { "-" }} $name${clean(what, 600)}")
+}
+
+/// Writes down what was noted. If that fails there's nowhere to say so, and playing goes on.
+pub fn Log.write(mut l: Log) needs { std.sys.Fs, std.sys.Clock } {
+    if l.lines.len() == 0 { return }
+    let t = std.sys.Clock.wall()
+    let at = std.time.format_civil(std.time.local(t) ?? std.time.utc(t), "%Y-%m-%d %H:%M:%S")
+    let text = std.bytes.Bytes.new()
+    for line in std.mem.take(mut l.lines) { text.push_str("$at $line\n") }
+    let path = "${l.folder}/log.txt"
+    if (l.size ?? 0) > MOST {
+        std.sys.Fs.rename(path, "${l.folder}/log-old.txt") ?? ()
+        l.size = .None
+    }
+    try {
+        let file = std.sys.Fs.open(path, .Append)?
+        std.sys.Fs.write_all(file, text.view_of()) ?? ()
+        l.size = .Some(std.sys.Fs.size(file) ?? 0)
+        std.sys.Fs.close(move file) ?? ()
+    } catch { std.sys.IoError { .. } => () }
+}
+
+test "one line each, and not too long" {
+    assert clean("a\nb\tc", 100) == "a b c"
+    assert clean("ééé", 3) == "éé"
+    assert clean("abc", 2) == "ab"
+}

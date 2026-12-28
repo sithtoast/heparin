@@ -1,0 +1,344 @@
+/// Writes a channel into a file. It runs as a program of its own (`heparin _record`) and gets the channel as any player does,
+/// so that recording goes on whatever else happens, and a slow disk holds up nobody.
+///
+/// Next to the file there's an index, which says which place has which time. Both can be broken off at any moment: when it's
+/// started again with the same file, it goes on where the index ends.
+namespace heparin.record
+
+const MS: u64 = 1000000
+/// Recordings begin at this time in ticks of 1/90000 second, so that nothing in them can come before 0.
+pub const BASE: u64 = 900000
+/// Marks a place in the index where playing can start.
+const KEY: u64 = 9223372036854775808
+const ENTRY: u64 = 16
+/// After a break in the recording, time goes on this much later.
+const HOLE: u64 = 45000
+/// This much, or what a second brought, is written at once.
+const MOST: u64 = 4194304
+
+/// What it's told, through a pipe.
+@derive(std.Json)
+pub struct Job { port: u64, channel: str, file: str, index: str, keep_free_mb: u64 = 0 }
+
+/// What it says each second.
+@derive(std.Json)
+pub struct Said { bytes: u64 = 0, ms: u64 = 0, trouble: str = "", full: bool = false, file: str = "" }
+
+/// A place in a recording and its time, in milliseconds from the beginning.
+@derive(Copy)
+pub struct Place { at: u64, ms: u64, key: bool }
+
+fn put(mut b: std.bytes.Bytes, at: u64, ms: u64, key: bool) {
+    b.push_u64_be(if key { at | KEY } else { at })
+    b.push_u64_be(ms)
+}
+
+/// Reads an index as far as it's whole. Places only ever go up.
+pub fn places(d: [u8]) -> Vec<Place> {
+    let out: Vec<Place> = []
+    let i: u64 = 0
+    while i + ENTRY <= d.len() {
+        let v = (0u64, 0u64)
+        for k in 0..8 { v.0 = v.0 << 8 | d[i + k].to_u64(); v.1 = v.1 << 8 | d[i + 8 + k].to_u64() }
+        let p = Place { at: v.0 & (KEY - 1), ms: v.1, key: v.0 & KEY != 0 }
+        if out.len() > 0 && (p.at < out[out.len() - 1].at || p.ms < out[out.len() - 1].ms) { break }
+        out.push(p)
+        i += ENTRY
+    }
+    out
+}
+
+/// How far the recording with this index goes: bytes and milliseconds. Nothing if there's no index.
+pub fn end_of(index: str) -> Option<(u64, u64)> needs { std.sys.Fs } {
+    try {
+        let all = places(std.sys.Fs.read(index)?)
+        if all.len() == 0 { return .None }
+        .Some((all[all.len() - 1].at, all[all.len() - 1].ms))
+    } catch { std.sys.IoError { .. } => .None }
+}
+
+/// Where to start for what's at `ms`: the last place at or before it where that's possible.
+pub fn place_for(all: [Place], ms: u64) -> Place {
+    let best = Place { at: 0, ms: 0, key: true }
+    for p in all { if p.key { if p.ms > ms { break }; best = p } }
+    best
+}
+
+/// Megabytes that are free where `path` is or will be, or nothing if that can't be told.
+pub fn free_mb(path: str) -> Option<u64> needs { std.sys.Process, std.sys.Fs } {
+    let place = path.clone()
+    while !(std.sys.Fs.exists(place) ?? false) && place.len() > 1 { place = parent(place) }
+    let cmd = std.sys.command("/bin/df")
+    cmd.args = ["-Pk", place]
+    try {
+        let c = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: false, reset_sigpipe: true })?
+        let out = std.bytes.Bytes.new()
+        let going = true
+        while going { going = (std.sys.IoChild.read_stdout_within(mut c, mut out, 5000 * MS) ?? 0) > 0 }
+        std.sys.IoChild.abort(move c)
+        free_in(out.to_str() ?? "")
+    } catch { std.sys.IoError { .. } => .None }
+}
+
+/// Reads what `df -Pk` says. Names can have spaces, so it counts from the one that ends in `%`.
+pub fn free_in(text: str) -> Option<u64> {
+    let lines = text.lines()
+    if lines.len() < 2 { return .None }
+    let words: Vec<str> = []
+    for w in lines[1].split(" ") { if w != "" { words.push(w.clone()) } }
+    for i in 1..words.len() {
+        if words[i].ends_with("%") { return try { .Some(std.num.parse_u64(words[i - 1])? / 1024) } catch { _ => .None } }
+    }
+    .None
+}
+
+/// The folder that `path` is in.
+pub fn parent(path: str) -> str {
+    let end: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == 47 { end = i } }
+    if end == 0 { "/" } else { path[..end].clone() }
+}
+
+struct Tape {
+    job: Job,
+    file: i32,
+    index: i32,
+    /// How many places the index has.
+    entries: u64,
+    fix: relay.ts.Repair,
+    /// Repaired, and not written yet; and the same for the index.
+    out: std.bytes.Bytes,
+    notes: std.bytes.Bytes,
+    said: Said,
+    /// The connection to this program's own server, or -1.
+    fd: i32 = -1,
+    head: std.bytes.Bytes,
+    streaming: bool = false,
+    due: u64 = 0,
+    /// When there last was video, and whether that was long ago enough to say so.
+    fed: u64 = 0,
+    quiet: bool = false,
+    last: u64 = 0,
+}
+
+fn Tape.time(t: Tape) -> u64 { relay.ts.minus(t.fix.newest_out, BASE) / 90 }
+
+/// `path`, or if that's taken, the same with a number.
+fn unused(path: str) -> str needs { std.sys.Fs } {
+    let name = if path.ends_with(".ts") { path[..path.len() - 3].clone() } else { path.clone() }
+    let out = path.clone()
+    let n: u64 = 2
+    while (std.sys.Fs.exists(out) ?? false) && n < 10000 { out = "$name ($n).ts"; n += 1 }
+    out
+}
+
+/// Makes the file that `raw` stands for `len` long.
+fn cut(raw: i32, len: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.os.from_raw(raw)
+    let ok = try { std.sys.Fs.truncate(fd, len)?; true } catch { std.sys.IoError { .. } => false }
+    let _ = std.os.into_raw(move fd)
+    if !ok { fail std.sys.io(.Other(0), "recording") }
+}
+
+/// Opens the file and the index, and goes on where they end.
+fn open(move given: Job, now: u64) -> Tape needs { std.sys.Fs } fails { std.sys.IoError } {
+    let job = move given
+    std.sys.Fs.make_dir_all(parent(job.file))?
+    // What's there already and isn't this recording must stay.
+    if !(std.sys.Fs.exists(job.index)?) { job.file = unused(job.file) }
+    // Whatever goes wrong here ends this program, and that closes them.
+    let index = { let fd = std.sys.Fs.open(job.index, .ReadWriteCreate)?; std.os.into_raw(move fd) }
+    let known = places(std.sys.Fs.read(job.index)?)
+    let file = { let fd = std.sys.Fs.open(job.file, .ReadWriteCreate)?; std.os.into_raw(move fd) }
+    let length = std.sys.Fs.stat(job.file)?.len
+    // Neither may have more than the other knows of.
+    while known.len() > 0 && known[known.len() - 1].at > length { known.truncate(known.len() - 1) }
+    let end = if known.len() > 0 { known[known.len() - 1] } else { Place { at: 0, ms: 0, key: false } }
+    let whole = end.at - end.at % relay.ts.PACKET
+    cut(file, whole)?
+    cut(index, known.len() * ENTRY)?
+    let name = job.file.clone()
+    let t = Tape {
+        job: move job, file, index, entries: known.len(), fix: relay.ts.Repair.new(), out: std.bytes.Bytes.new(), notes: std.bytes.Bytes.new(),
+        said: Said { bytes: whole, ms: end.ms, file: name }, head: std.bytes.Bytes.new(), fed: now,
+    }
+    t.fix.has_out = true
+    t.fix.newest_out = BASE + end.ms * 90 + if whole > 0 { HOLE } else { 0 }
+    t.fix.pcr_out = t.fix.newest_out
+    t.fix.has_pcr = whole > 0
+    t
+}
+
+/// Appends to a file that `raw` stands for, at `at`.
+fn append(raw: i32, at: u64, data: std.bytes.Bytes) -> bool needs { std.sys.Fs } {
+    let fd = std.os.from_raw(raw)
+    let done: u64 = 0
+    let ok = try {
+        while done < data.len() {
+            let n = std.sys.Fs.write_at(fd, at + done, data.view_range(done, data.len()))?
+            if n == 0 { break }
+            done += n
+        }
+        done == data.len()
+    } catch { std.sys.IoError { .. } => false }
+    let _ = std.os.into_raw(move fd)
+    ok
+}
+
+/// Puts what has gathered into the file, and then into the index.
+fn Tape.write(mut t: Tape) -> bool needs { std.sys.Fs } {
+    if t.out.len() == 0 { return true }
+    if !append(t.file, t.said.bytes, t.out) { return false }
+    t.said.bytes += t.out.len()
+    t.said.ms = t.time()
+    put(mut t.notes, t.said.bytes, t.said.ms, false)
+    if !append(t.index, t.entries * ENTRY, t.notes) { return false }
+    t.entries += t.notes.len() / ENTRY
+    t.out.clear()
+    t.notes.clear()
+    true
+}
+
+fn Tape.hang_up(mut t: Tape, mut poll: std.sys.Poller, now: u64, why: str) needs { std.sys.Net, std.sys.Poll, std.sys.Stdio } {
+    if t.fd >= 0 { relay.close_fd(mut poll, t.fd) }
+    if t.streaming { say_log(true, "the recording lost the channel, and asks for it again") }
+    t.fd = -1
+    t.streaming = false
+    t.head.clear()
+    t.due = now + 2000 * MS
+    if why != "" { t.said.trouble = why.clone() }
+}
+
+fn say_log(bad: bool, what: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("log ${if bad { "!" } else { "-" }} $what\n") ?? () }
+
+/// Asks this program's own server for the channel.
+fn Tape.ask(mut t: Tape, mut poll: std.sys.Poller, now: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Stdio } {
+    let made: Option<i32> = try {
+        let c = std.sys.Net.connect(std.sys.SocketAddr.localhost(t.job.port.to_u16()), .None)?
+        let ok = try {
+            std.sys.Net.send(c, "GET /channel/${t.job.channel}.ts?rec HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")?
+            std.sys.Net.set_nonblocking(c, true)?
+            true
+        } catch { std.sys.IoError { .. } => false }
+        if ok { .Some(std.os.into_raw(move c)) } else { std.sys.Net.close_quiet(move c); .None }
+    } catch { std.sys.IoError { .. } => .None }
+    let .Some(fd) = made else { t.hang_up(mut poll, now, "the program can't be reached"); return }
+    t.fd = fd
+    if !relay.watch(mut poll, fd, 1, .Readable) { t.hang_up(mut poll, now, "the program can't be reached") }
+}
+
+/// Takes new stream, and notes where playing can start.
+fn Tape.take(mut t: Tape, data: std.bytes.Bytes, now: u64) needs { std.sys.Stdio } {
+    let had = t.fix.newest_out
+    let i: u64 = 0
+    while i < data.len() {
+        let end = std.num.min(i + 16384, data.len())
+        t.fix.feed(data.view_range(i, end), mut t.out)
+        for m in std.mem.take(mut t.fix.marks) { put(mut t.notes, t.said.bytes + m, std.num.max(t.time(), t.last), true) }
+        t.last = std.num.max(t.time(), t.last)
+        i = end
+    }
+    if t.fix.newest_out == had { return }
+    if t.quiet { say_log(true, "the recording goes on, after ${(now - t.fed) / 1000 / MS} s without video"); t.quiet = false }
+    t.fed = now
+    t.said.trouble = ""
+}
+
+/// Records until it's stopped, or until nobody hears it any more.
+pub fn run(move job: Job) needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let began = std.sys.Clock.now()
+    let t = open(move job, began)?
+    t.last = t.said.ms
+    let poll = std.sys.Poll.open()?
+    let ready: Vec<std.sys.PollEvent> = Vec.with_capacity(std.sys.POLL_BATCH)
+    let buffer = std.bytes.Bytes.new()
+    let spoke = began
+    let checked: u64 = 0
+    loop {
+        let now = std.sys.Clock.now()
+        if checked == 0 || now >= checked + 20000 * MS {
+            checked = now
+            if t.job.keep_free_mb > 0 && (free_mb(t.job.file) ?? t.job.keep_free_mb) < t.job.keep_free_mb {
+                t.write()
+                t.said.full = true
+                std.sys.Stdio.write_out("${std.json.encode(t.said)}\n")?
+                return
+            }
+        }
+        if t.fd < 0 && now >= t.due { t.ask(mut poll, now) }
+        std.sys.Poll.wait(mut poll, mut ready, .Some(200 * MS))?
+        if t.fd >= 0 && ready.len() > 0 {
+            let more = true
+            while more && t.fd >= 0 {
+                buffer.clear()
+                match relay.read_some(t.fd, mut buffer) {
+                    .Moved(_) => {
+                        if t.streaming { t.take(buffer, now) } else {
+                            t.head.push_bytes(buffer)
+                            if relay.head_end(t.head) is .Some(end) {
+                                let head = t.head.to_str_range(0, end) ?? ""
+                                if head.starts_with("HTTP/1.1 200 ") {
+                                    t.streaming = true
+                                    t.fix.reconnected()
+                                    let rest = std.bytes.Bytes.new()
+                                    rest.push_bytes(t.head.view_range(end, t.head.len()))
+                                    t.take(rest, now)
+                                } else {
+                                    let size = std.num.parse_u64((relay.header(head, "content-length") ?? "0").trim()) ?? 0
+                                    if t.head.len() >= end + size {
+                                        let why = (t.head.to_str_range(end, t.head.len()) ?? "").trim()
+                                        if why != t.said.trouble { say_log(true, "can't be recorded yet: $why") }
+                                        t.hang_up(mut poll, now, why)
+                                    }
+                                }
+                            } else if t.head.len() > 65536 { t.hang_up(mut poll, now, "") }
+                        }
+                        more = t.out.len() < MOST
+                    },
+                    .Blocked => { more = false },
+                    .Ended => t.hang_up(mut poll, now, if t.streaming { "the channel stopped" } else { "" }),
+                }
+            }
+        }
+        now = std.sys.Clock.now()
+        if t.out.len() >= MOST || now >= spoke + 1000 * MS {
+            if !t.write() {
+                // Without the disk there's nothing to be done, and the program that started this one tries again.
+                say_log(true, "the recording can't be written to its file")
+                fail std.sys.io(.Other(0), t.job.file)
+            }
+        }
+        if now >= spoke + 1000 * MS {
+            spoke = now
+            if t.streaming && now >= t.fed + 10000 * MS {
+                if !t.quiet { t.quiet = true; say_log(true, "the recording gets no video") }
+                t.said.trouble = "there has been no video for ${(now - t.fed) / 1000 / MS} s"
+            }
+            // This ends the program once nobody reads it, so that nothing is left behind.
+            std.sys.Stdio.write_out("${std.json.encode(t.said)}\n")?
+        }
+        continue
+    }
+}
+
+test "an index, and where to start" {
+    let b = std.bytes.Bytes.new()
+    put(mut b, 0, 0, true)
+    put(mut b, 1000, 900, false)
+    put(mut b, 1880, 2000, true)
+    put(mut b, 3760, 4000, true)
+    b.push_str("half")
+    let p = places(b)
+    assert p.len() == 4 && p[2].key && !p[1].key && p[3].at == 3760
+    assert place_for(p, 0).at == 0 && place_for(p, 1999).at == 0 && place_for(p, 2000).at == 1880 && place_for(p, 99999).at == 3760
+    let c = std.bytes.Bytes.new()
+    put(mut c, 1880, 2000, true)
+    put(mut c, 1692, 2100, true)
+    assert places(c).len() == 1 && places([]).len() == 0
+}
+
+test "free space" {
+    assert free_in("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk3s5 971350180 900000000 26214400 98% /System/Volumes/Data\n") == .Some(25600)
+    assert free_in("Filesystem 1024-blocks Used Available Capacity Mounted on\n//me@nas/My Films 100 90 2048 90% /Volumes/My Films\n") == .Some(2)
+    assert free_in("") == .None && parent("/a/b c/d.ts") == "/a/b c" && parent("/a") == "/"
+}

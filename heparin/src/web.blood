@@ -1,0 +1,1786 @@
+/// The pages. `web/pack.py` makes this file from those in `web`, so change them there.
+namespace heparin.web
+
+pub const WATCH: str = r##"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Heparin</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="watch">
+<header class="top">
+  <span class="brand">Heparin</span>
+  <nav aria-label="Pages"><a href="/" aria-current="page">Watch</a><a href="/recordings">Recordings</a><a href="/channels" id="manage" hidden>Channels</a><a href="/settings" id="settings" hidden>Settings</a><a href="/log" id="log" hidden>Log</a></nav>
+</header>
+<main>
+  <section class="stage" aria-label="Player">
+    <div class="screen" id="screen">
+      <video id="video" playsinline></video>
+      <p class="says" id="says" role="status">Choose a channel to start watching.</p>
+      <button class="start" id="start" hidden>Play</button>
+      <div class="controls" id="controls" hidden>
+        <button id="pause">Pause</button>
+        <button id="mute">Mute</button>
+        <input id="volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volume">
+        <span class="fill"></span>
+        <button id="small" hidden>Small window</button>
+        <button id="full">Full screen</button>
+      </div>
+    </div>
+    <div class="about" id="about" hidden>
+      <div class="title"><h1 id="name"></h1><span id="taped" role="status"></span><button id="record" hidden>Record</button></div>
+      <ol class="shows" id="shows"></ol>
+    </div>
+  </section>
+  <section class="side" aria-label="Channels">
+    <div class="find">
+      <input id="search" type="search" placeholder="Search channels and shows" aria-label="Search channels and shows" autocomplete="off">
+      <select id="group" aria-label="Group"></select>
+    </div>
+    <div class="list" id="list"></div>
+  </section>
+</main>
+<dialog id="recording" aria-labelledby="recordname"><div class="offer"><h2 id="recordname"></h2><ul class="found" id="offers"></ul><p class="wrong" id="recordwrong" role="alert"></p><div class="row end"><a href="/recordings" id="recordmore">Other times and series</a><button id="recordcancel">Cancel</button></div></div></dialog>
+<div class="toast" id="toast" role="status"></div>
+<script src="/common.js"></script>
+<script src="/watch.js"></script>
+</body>
+</html>
+"##
+
+pub const MANAGE: str = r##"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Channels – Heparin</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="manage">
+<header class="top">
+  <span class="brand">Heparin</span>
+  <nav aria-label="Pages"><a href="/">Watch</a><a href="/recordings">Recordings</a><a href="/channels" aria-current="page">Channels</a><a href="/settings" id="settings" hidden>Settings</a><a href="/log" id="log" hidden>Log</a></nav>
+</header>
+<main>
+  <p class="locked" id="locked" hidden>Channels can only be changed on the computer that this program runs on. To allow it from here as well, turn on “Let them change channels” in the settings on that computer.</p>
+  <div id="work" hidden>
+    <div class="head">
+      <div>
+        <h1>Channels</h1>
+        <p class="counts" id="counts"></p>
+      </div>
+      <button id="refresh">Read playlist again</button>
+    </div>
+    <ul class="notes" id="notes" hidden></ul>
+    <dl class="addresses">
+      <div><dt>Playlist for players</dt><dd><code id="playlist"></code><button data-copy="playlist">Copy</button></dd></div>
+      <div><dt>Guide for players</dt><dd><code id="guide"></code><button data-copy="guide">Copy</button></dd></div>
+    </dl>
+    <details class="groups" id="groups">
+      <summary>Groups <span id="groupcount"></span></summary>
+      <p>A hidden group also hides channels that are added to it later.</p>
+      <div class="row"><button id="allgroups">Show all groups</button><button id="nogroups">Hide all groups</button></div>
+      <ul id="grouplist"></ul>
+    </details>
+    <div class="bar">
+      <input id="search" type="search" placeholder="Search channels" aria-label="Search channels" autocomplete="off">
+      <select id="group" aria-label="Group"></select>
+      <select id="which" aria-label="Which channels">
+        <option value="all">Shown and hidden</option>
+        <option value="shown">Shown</option>
+        <option value="hidden">Hidden</option>
+        <option value="noguide">Shown, without a guide</option>
+      </select>
+    </div>
+    <div class="bar chosen">
+      <label><input type="checkbox" id="every"> <span id="chosen">Select all</span></label>
+      <span class="row" id="actions" hidden>
+        <button id="hide">Hide</button>
+        <button id="show">Show</button>
+        <label>Number from <input id="from" type="number" min="1" value="1"></label>
+        <button id="count">Number them</button>
+      </span>
+    </div>
+    <div class="list" id="list"></div>
+  </div>
+</main>
+<dialog id="edit" aria-labelledby="edittitle">
+  <form method="dialog" id="form">
+    <h2 id="edittitle"></h2>
+    <label>Name <input id="ename" maxlength="200" autocomplete="off"></label>
+    <label>Group <input id="egroup" maxlength="200" list="allgroupnames" autocomplete="off"></label>
+    <datalist id="allgroupnames"></datalist>
+    <label>Address of its picture <input id="elogo" maxlength="2000" autocomplete="off" inputmode="url"></label>
+    <fieldset>
+      <legend>Guide</legend>
+      <p id="gnow"></p>
+      <input id="gsearch" type="search" placeholder="Search the guide's channels" aria-label="Search the guide's channels" autocomplete="off">
+      <ul class="found" id="gfound"></ul>
+      <div class="row"><button type="button" id="gfind">Match by name</button><button type="button" id="gnone">No guide</button></div>
+    </fieldset>
+    <fieldset>
+      <legend>Backups</legend>
+      <p>When this channel fails, these take over, in this order.</p>
+      <ol class="found" id="blist"></ol>
+      <input id="bsearch" type="search" placeholder="Search for a backup" aria-label="Search for a backup" autocomplete="off">
+      <ul class="found" id="bfound"></ul>
+    </fieldset>
+    <p class="wrong" id="ewrong" role="alert"></p>
+    <div class="row end"><button value="cancel" formnovalidate>Cancel</button><button type="button" class="main" id="esave">Save</button></div>
+  </form>
+</dialog>
+<p class="toast" id="toast" role="status"></p>
+<script src="/common.js"></script>
+<script src="/channels.js"></script>
+</body>
+</html>
+"##
+
+pub const SETTINGS: str = r##"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Settings – Heparin</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="manage">
+<header class="top">
+  <span class="brand">Heparin</span>
+  <nav aria-label="Pages"><a href="/">Watch</a><a href="/recordings">Recordings</a><a href="/channels">Channels</a><a href="/settings" aria-current="page">Settings</a><a href="/log">Log</a></nav>
+</header>
+<main class="narrow">
+  <p class="locked" id="locked" hidden>Settings can only be seen and changed on the computer that this program runs on, at an address that starts with <code>http://127.0.0.1</code>. They hold your provider's address, which often has your password in it.</p>
+  <form id="form" class="settings" hidden novalidate>
+    <h1>Settings</h1>
+    <ul class="notes" id="notes" hidden></ul>
+    <section>
+      <h2>Channels</h2>
+      <label for="playlist">Playlist</label>
+      <input id="playlist" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="url" aria-describedby="playlisthelp">
+      <p id="playlisthelp">The M3U address from your provider, or the path of a file on this computer.</p>
+      <label for="guides">TV guide</label>
+      <textarea id="guides" rows="2" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="guideshelp"></textarea>
+      <p id="guideshelp">XMLTV addresses or files, one on each line. Leave it empty to use the guide that the playlist names.</p>
+      <label for="streams">Channels at the same time</label>
+      <input id="streams" type="number" min="0" max="1000" step="1" required aria-describedby="streamshelp">
+      <p id="streamshelp">How many your provider allows. 0 means no limit.</p>
+      <p class="found-now" id="result" role="status"></p>
+    </section>
+    <section>
+      <h2>Watching</h2>
+      <label for="cushion">Delay in seconds</label>
+      <input id="cushion" type="number" min="0" max="60" step="1" required aria-describedby="cushionhelp">
+      <p id="cushionhelp">Hides dropouts of up to about this long. You're that much further behind live, and channels take that long to start. Channels that come unevenly get more by themselves, up to 20 seconds.</p>
+      <label class="check"><input type="checkbox" id="convert" aria-describedby="converthelp"> Convert video for players</label>
+      <p id="converthelp">For players that show stripes or can't play some channels. This doesn't matter for the Watch page, which converts what it needs.</p>
+      <label for="mbit">Megabits a second when converting</label>
+      <input id="mbit" type="number" min="0" max="200" step="1" required aria-describedby="mbithelp">
+      <p id="mbithelp">0 picks it by the size of the picture.</p>
+    </section>
+    <section>
+      <h2>Recording</h2>
+      <label for="recordings">Folder</label>
+      <input id="recordings" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="~/Movies/TV recordings" aria-describedby="recordingshelp">
+      <p id="recordingshelp">Leave it empty for the usual one. Another disk works too, for example <code>/Volumes/My disk/TV</code>. Recordings that are there already stay where they are.</p>
+      <label for="keep_free">Gigabytes to keep free</label>
+      <input id="keep_free" type="number" min="0" max="100000" step="1" required aria-describedby="keepfreehelp">
+      <p id="keepfreehelp">Recording stops when there's less room than this. An hour of HD takes around 3 GB.</p>
+      <label for="before">Minutes more before a show</label>
+      <input id="before" type="number" min="0" max="60" step="1" required>
+      <label for="after">Minutes more after it</label>
+      <input id="after" type="number" min="0" max="180" step="1" required aria-describedby="afterhelp">
+      <p id="afterhelp">For shows from the guide, which often begin or end a little off.</p>
+      <label class="check"><input type="checkbox" id="stay_awake" aria-describedby="awakehelp"> Keep this Mac awake for recordings</label>
+      <p id="awakehelp">While it records, and when something is planned in the next 24 hours. The display may still turn off. Closing a laptop's lid puts it to sleep anyway.</p>
+    </section>
+    <section>
+      <h2>Other devices at home</h2>
+      <label class="check"><input type="checkbox" id="network" aria-describedby="networkhelp"> Let them watch</label>
+      <p id="networkhelp">There's no password: everyone on your network can watch.</p>
+      <label class="check"><input type="checkbox" id="manage"> Let them change channels and recordings</label>
+      <p>That covers the Channels and Recordings pages. Settings stay on this computer.</p>
+    </section>
+    <details>
+      <summary>More</summary>
+      <div>
+      <label for="groups">Only these groups of the playlist</label>
+      <textarea id="groups" rows="2" autocomplete="off" spellcheck="false" aria-describedby="groupshelp"></textarea>
+      <p id="groupshelp">One on each line, written as in the playlist. The others are left out completely. To only hide groups, use the Channels page.</p>
+      <label for="hours">Hours between reading the playlist and guide</label>
+      <input id="hours" type="number" min="1" max="720" step="1" required>
+      <label for="port">Port</label>
+      <input id="port" type="number" min="1" max="65535" step="1" required aria-describedby="porthelp">
+      <p id="porthelp">The number at the end of this program's address. When you change it, players need the new address.</p>
+      </div>
+    </details>
+    <p class="file">Kept in <code id="file"></code></p>
+    <div class="save">
+      <p id="says" role="status"></p>
+      <button type="button" id="undo" disabled>Undo</button>
+      <button type="submit" class="main" id="save" disabled>Save</button>
+    </div>
+  </form>
+</main>
+<script src="/common.js"></script>
+<script src="/settings.js"></script>
+</body>
+</html>
+"##
+
+pub const LOG: str = r##"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Log – Heparin</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="manage">
+<header class="top">
+  <span class="brand">Heparin</span>
+  <nav aria-label="Pages"><a href="/">Watch</a><a href="/recordings">Recordings</a><a href="/channels">Channels</a><a href="/settings">Settings</a><a href="/log" aria-current="page">Log</a></nav>
+</header>
+<main class="log">
+  <h1>Log</h1>
+  <div class="row">
+    <input type="search" id="search" placeholder="Search the log" aria-label="Search the log">
+    <label><input type="checkbox" id="bad"> Only problems</label>
+    <a class="save-all" href="/api/log?all" download="tv-log.txt">Save the log</a>
+  </div>
+  <p id="says" role="status">Loading…</p>
+  <ol class="lines" id="lines"></ol>
+</main>
+<script src="/common.js"></script>
+<script src="/log.js"></script>
+</body>
+</html>
+"##
+
+pub const RECORDINGS: str = r##"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Recordings – Heparin</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="manage">
+<header class="top">
+  <span class="brand">Heparin</span>
+  <nav aria-label="Pages"><a href="/">Watch</a><a href="/recordings" aria-current="page">Recordings</a><a href="/channels" id="manage" hidden>Channels</a><a href="/settings" id="settings" hidden>Settings</a><a href="/log" id="log" hidden>Log</a></nav>
+</header>
+<main class="recordings">
+  <section class="film" id="film" aria-label="Player" hidden>
+    <video id="video" controls playsinline></video>
+    <div class="filmbar">
+      <div class="words"><h2 id="filmname"></h2><p id="filmsays" role="status"></p></div>
+      <button id="back">Back 10 s</button>
+      <button id="skip">Forward 30 s</button>
+      <button id="again" hidden>From the beginning</button>
+      <button id="close">Close</button>
+    </div>
+  </section>
+  <div class="head">
+    <div><h1>Recordings</h1><p class="counts" id="room"></p></div>
+    <button class="main" id="new" hidden>Record something</button>
+  </div>
+  <p class="notes plainnote" id="trouble" role="status" hidden></p>
+  <section id="runningbox" hidden><h2>Recording now</h2><ul class="tapes" id="running"></ul></section>
+  <section>
+    <div class="head"><h2>Recorded</h2><input type="search" id="search" placeholder="Search recordings" aria-label="Search recordings" autocomplete="off" hidden></div>
+    <ul class="tapes" id="done"></ul>
+    <button id="more" hidden>Show all</button>
+  </section>
+  <section>
+    <div class="head"><h2>Coming up</h2><label class="tick" id="leftbox" hidden><input type="checkbox" id="left"> Show what's left out</label></div>
+    <ul class="tapes" id="planned"></ul>
+    <button id="moreplanned" hidden>Show all</button>
+  </section>
+  <section id="rulebox"><h2>Series and repeats</h2><ul class="tapes" id="rules"></ul></section>
+</main>
+<dialog id="make" aria-labelledby="maketitle">
+  <form id="form" novalidate>
+    <h2 id="maketitle">Record something</h2>
+    <div class="ways" id="ways" role="radiogroup" aria-label="How">
+      <label><input type="radio" name="way" value="time" checked> By time</label>
+      <label><input type="radio" name="way" value="guide"> From the guide</label>
+      <label><input type="radio" name="way" value="series"> A series by name</label>
+    </div>
+    <div class="pick" id="pickbox">
+      <label for="channel" id="channellabel">Channel</label>
+      <input id="channel" autocomplete="off" placeholder="Name or number" aria-describedby="chosen">
+      <p id="chosen"></p>
+      <ul class="found" id="channels"></ul>
+    </div>
+    <div class="fields" data-way="time">
+      <label>Name <input id="title" maxlength="200" placeholder="The channel's name"></label>
+      <fieldset class="daybox"><legend>When</legend>
+        <label class="tick"><input type="checkbox" id="repeat"> Every week on these days</label>
+        <div class="days" id="days" hidden></div>
+        <div class="times">
+          <label id="datebox">Date <input type="date" id="date" required></label>
+          <label>From <input type="time" id="from" required></label>
+          <label>To <input type="time" id="to" required></label>
+        </div>
+      </fieldset>
+    </div>
+    <div class="fields" data-way="guide" hidden><p id="guidesays"></p><ul class="found shows-found" id="shows"></ul></div>
+    <div class="fields" data-way="series" hidden>
+      <label>Name as in the guide <input id="series" maxlength="200" autocomplete="off"></label>
+      <label class="tick"><input type="checkbox" id="newonly"> Only new episodes</label>
+    </div>
+    <label id="keepbox" hidden>Keep only the newest <input type="number" id="keep" min="0" max="10000" step="1" value="0" aria-describedby="keephelp"><span id="keephelp">0 keeps all. Otherwise the oldest is deleted when there's one more.</span></label>
+    <p class="wrong" id="wrong" role="alert"></p>
+    <div class="row end"><button type="button" id="cancel">Cancel</button><button class="main" id="ok">Record</button></div>
+  </form>
+</dialog>
+<dialog id="sure" aria-labelledby="surewhat"><form method="dialog"><h2 id="surewhat"></h2><p id="suretext"></p><div class="row end"><button value="no" autofocus>Cancel</button><button value="yes" class="main" id="sureyes"></button></div></form></dialog>
+<div class="toast" id="toast" role="status"></div>
+<script src="/common.js"></script>
+<script src="/recordings.js"></script>
+</body>
+</html>
+"##
+
+pub const COMMON_JS: str = r##""use strict";
+const $ = id => document.getElementById(id);
+
+/** Makes an element. Text always goes in as text, never as HTML: names come from the provider. */
+function make(tag, about = {}, ...inside) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(about)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === "text") e.textContent = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? "" : v);
+  }
+  e.append(...inside.filter(x => x));
+  return e;
+}
+
+/** Without case and accents, for searching. */
+const plain = s => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+async function get(path) {
+  const r = await fetch(path);
+  if (!r.ok) throw new Error((await r.text()).trim() || `the server said ${r.status}`);
+  return r.json();
+}
+
+const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const time = t => clock.format(new Date(t * 1000));
+
+/** What's on now and what comes after it. */
+function current(shows) {
+  const now = Date.now() / 1000;
+  return (shows || []).filter(s => s[1] > now);
+}
+
+/** A picture of a channel, or its first letters while there's none. */
+function logo(c) {
+  const box = make("span", { class: "logo", "aria-hidden": "true" });
+  const letters = () => box.replaceChildren(document.createTextNode([...c.name.replace(/[^\p{L}\p{N}]/gu, "")].slice(0, 2).join("").toUpperCase()));
+  if (!/^https?:\/\//.test(c.logo)) { letters(); return box; }
+  box.append(make("img", { src: c.logo, alt: "", loading: "lazy", referrerpolicy: "no-referrer", onerror: letters }));
+  return box;
+}
+
+/** A list that can have tens of thousands of rows, as only those in sight are there. All have the same height. */
+class Rows {
+  constructor(box, height, row) {
+    this.box = box; this.height = height; this.row = row; this.items = []; this.made = new Map();
+    this.inner = make("div", { class: "inner" });
+    box.replaceChildren(this.inner);
+    const draw = () => { if (!this.due) this.due = requestAnimationFrame(() => { this.due = 0; this.draw(); }); };
+    box.addEventListener("scroll", draw, { passive: true });
+    window.addEventListener("scroll", draw, { passive: true });
+    new ResizeObserver(draw).observe(box);
+  }
+  set(items) { this.items = items; this.again(); }
+  /** Makes all rows anew, but leaves the keyboard where it is. */
+  again() {
+    const at = document.activeElement, row = at && at.closest && at.closest("[data-at]");
+    const back = row && this.inner.contains(row) ? [row.dataset.key, at.dataset.part] : null;
+    this.inner.replaceChildren(); this.made.clear();
+    this.inner.style.height = this.items.length * this.height + "px";
+    this.draw();
+    if (back) {
+      const r = [...this.inner.children].find(e => e.dataset.key === back[0]);
+      const p = r && (r.dataset.part === back[1] ? r : r.querySelector(`[data-part="${back[1]}"]`));
+      if (p) p.focus({ preventScroll: true });
+    }
+  }
+  draw() {
+    const b = this.inner.getBoundingClientRect(), o = this.box.getBoundingClientRect();
+    const top = Math.max(0, o.top), bottom = Math.min(window.innerHeight, o.bottom);
+    const from = Math.max(0, Math.floor((top - b.top) / this.height) - 8);
+    const to = Math.min(this.items.length, Math.ceil((bottom - b.top) / this.height) + 8);
+    for (const [i, e] of this.made) if (i < from || i >= to) { if (e.contains(document.activeElement)) continue; e.remove(); this.made.delete(i); }
+    for (let i = from; i < to; i++) {
+      if (this.made.has(i)) continue;
+      const e = this.row(this.items[i], i);
+      e.style.top = i * this.height + "px"; e.dataset.at = i; e.dataset.key = this.items[i].id;
+      this.made.set(i, e);
+      const next = [...this.inner.children].find(x => +x.dataset.at > i);
+      this.inner.insertBefore(e, next || null);
+    }
+  }
+  /** Brings row `i` in sight. */
+  reveal(i) {
+    if (this.box.scrollHeight > this.box.clientHeight + 1) {
+      const y = i * this.height;
+      if (y < this.box.scrollTop || y + this.height > this.box.scrollTop + this.box.clientHeight) this.box.scrollTop = y - this.box.clientHeight / 2;
+    }
+    this.draw();
+  }
+}
+
+/** Fills a choice of groups, and keeps what was chosen. */
+function groups(select, channels) {
+  const was = select.value, names = [...new Set(channels.map(c => c.group))].filter(Boolean).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  select.replaceChildren(make("option", { value: "", text: "All groups" }), ...names.map(g => make("option", { value: g, text: g })));
+  select.value = names.includes(was) ? was : "";
+  select.hidden = names.length === 0;
+  return names;
+}
+
+function toast(text, wrong) {
+  const t = $("toast");
+  t.textContent = text; t.classList.toggle("wrong", !!wrong); t.classList.add("up");
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.remove("up"), wrong ? 7000 : 2500);
+}
+
+async function send(path, what) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(what) });
+  if (!r.ok) throw new Error((await r.text()).trim() || `the server said ${r.status}`);
+}
+
+/** Reads what describes the stream (`moov`): the name that browsers have for its kinds of video and sound. */
+function kindOf(d) {
+  const find = name => { for (let i = 0; i + 4 <= d.length; i++) if (d[i] === name.charCodeAt(0) && d[i + 1] === name.charCodeAt(1) && d[i + 2] === name.charCodeAt(2) && d[i + 3] === name.charCodeAt(3)) return i + 4; return -1; };
+  const hex = n => n.toString(16).padStart(2, "0"), codecs = [];
+  const v = find("avcC"), a = find("esds");
+  if (v > 0) codecs.push("avc1." + hex(d[v + 1]) + hex(d[v + 2]) + hex(d[v + 3]));
+  if (a > 0) { let i = a; while (i < d.length && !(d[i] === 5 && d[i - 13] === 64)) i++; codecs.push("mp4a.40." + (i < d.length ? d[i + 2] >> 3 : 2)); }
+  return `video/mp4; codecs="${codecs.join(", ")}"`;
+}
+
+/** Takes a stream of MP4 apart. Only whole boxes come out, and each description of the stream with its kinds of video and sound. */
+async function* boxes(body) {
+  const reader = body.getReader();
+  let rest = new Uint8Array(0), head = null;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      const d = new Uint8Array(rest.length + value.length); d.set(rest); d.set(value, rest.length);
+      let at = 0;
+      while (at + 8 <= d.length) {
+        const size = new DataView(d.buffer, at, 4).getUint32(0);
+        if (size < 8) throw new Error("the stream is damaged");
+        if (at + size > d.length) break;
+        const name = String.fromCharCode(d[at + 4], d[at + 5], d[at + 6], d[at + 7]), box = d.slice(at, at + size);
+        at += size;
+        if (name === "ftyp") head = box;
+        else if (name === "moov") { const all = new Uint8Array((head ? head.length : 0) + box.length); if (head) all.set(head); all.set(box, head ? head.length : 0); head = null; yield { data: all, kind: kindOf(box) }; }
+        else yield { data: box };
+      }
+      rest = d.slice(at);
+    }
+  } finally { reader.cancel().catch(() => {}); }
+}
+"##
+
+pub const WATCH_JS: str = r##""use strict";
+/** With how much waiting, in seconds, it skips ahead. Channels that come in lumps often send half a minute at the start, and
+ *  that's what gets them over their longest pauses. */
+const far = cushion => cushion + (cushion > 5 ? 30 : 15);
+/** With this much waiting while it's paused, it stops fetching, and is live again when it goes on. */
+const ENOUGH = 60;
+
+/** What the log is told about playing. If the program can't be reached it's told later. */
+const notes = [];
+let telling = false;
+async function tell() {
+  if (telling) return;
+  telling = true;
+  try {
+    while (notes.length) {
+      const n = notes[0], late = Math.round((Date.now() - n.at) / 1000);
+      await fetch("/api/note", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: n.id, bad: n.bad, what: n.what + (late > 2 ? ` (${late} s ago)` : "") }) });
+      notes.shift();
+    }
+  } catch {}
+  telling = false;
+}
+setInterval(tell, 5000);
+
+/** Plays one channel after the other. It keeps trying until it's told to stop. */
+class Player {
+  constructor(video, say) {
+    this.video = video; this.say = say; this.turn = 0; this.id = null; this.tries = 0; this.halt = 0; this.went = false;
+    video.addEventListener("playing", () => { this.tries = 0; this.say(""); this.moves(); });
+    video.addEventListener("error", () => { if (this.live) this.live.fail(new Error("the browser couldn't play it")); });
+    setInterval(() => this.look(), 500);
+    video.addEventListener("waiting", () => { this.hop(); this.halts(); });
+  }
+
+  note(bad, what) { if (this.id === null) return; notes.push({ id: this.id, bad, what, at: Date.now() }); if (notes.length > 50) notes.shift(); tell(); }
+
+  /** It stands still, though it should play. */
+  halts(since = Date.now()) {
+    if (this.halt || !this.wanted || !this.went) return;
+    this.halt = since; this.left = this.live && this.live.ahead() > 0.3 ? this.live.ahead() : 0;
+  }
+
+  /** It plays, perhaps again. */
+  moves() {
+    this.went = true;
+    const ms = this.halt ? Date.now() - this.halt : 0;
+    this.halt = 0;
+    if (ms >= 100) { this.stood++; this.note(true, `stood still for ${(ms / 1000).toFixed(1)} s${this.left ? `, though it had ${this.left.toFixed(1)} s of video left` : ", as it had no video left"}`); }
+  }
+
+  /** Counts for the log, and says how the last minute went. */
+  count() {
+    const q = this.video.getVideoPlaybackQuality ? this.video.getVideoPlaybackQuality() : { totalVideoFrames: 0, droppedVideoFrames: 0 }, now = Date.now();
+    if (!this.since || q.totalVideoFrames < this.shown) { this.since = now; this.shown = q.totalVideoFrames; this.missed = q.droppedVideoFrames; this.least = Infinity; this.stood = 0; }
+    this.least = Math.min(this.least, this.live.ahead());
+    if (now - this.since < 60000) return;
+    this.note(false, `in the last minute always had ${this.least.toFixed(1)} s or more left, stood still ${this.stood} times, and dropped ${q.droppedVideoFrames - this.missed} of ${q.totalVideoFrames - this.shown} pictures`);
+    this.since = 0;
+  }
+
+  play(id) { this.stop(); this.id = id; this.tries = 0; this.wanted = true; this.go(this.turn); }
+
+  stop() {
+    this.turn++; this.id = null; this.wanted = this.idle = this.went = false; this.halt = this.since = 0;
+    if (this.live) this.live.end();
+    this.live = null;
+  }
+
+  async go(turn) {
+    while (turn === this.turn) {
+      this.say("Starting\u2026");
+      const news = this.listen(turn);
+      let why = "";
+      try { await this.stream(turn); why = "The channel stopped."; } catch (e) { why = e.message; if (e.final) { clearInterval(news); if (turn === this.turn) { this.note(true, `can't go on: ${why}`); this.say(why); } return; } }
+      clearInterval(news);
+      if (turn !== this.turn) return;
+      if (this.idle) { await new Promise(r => { this.wake = r; }); this.idle = false; continue; }
+      this.tries++;
+      this.halts(); this.since = 0;
+      this.note(true, `broke off: ${why.replace(/\.$/, "")}. It tries again (${this.tries})`);
+      this.say(this.tries > 1 ? `${why[0].toUpperCase()}${why.slice(1).replace(/\.$/, "")}. Trying again\u2026` : "Starting again\u2026");
+      await new Promise(r => setTimeout(r, Math.min(500 * this.tries, 5000)));
+    }
+  }
+
+  /** While nothing plays, says how the channel is doing. */
+  listen(turn) {
+    const id = this.id;
+    return setInterval(async () => {
+      if (turn !== this.turn || this.video.readyState > 2) return;
+      try { const s = await get(`/api/state/${id}`); if (turn === this.turn && this.video.readyState <= 2 && s.trouble) this.say(`The source has trouble: ${s.trouble}. Trying again\u2026`); } catch {}
+    }, 1500);
+  }
+
+  async stream(turn) {
+    const Source = window.ManagedMediaSource || window.MediaSource, video = this.video;
+    if (!Source) throw Object.assign(new Error("This browser can't play live TV. A newer one can."), { final: true });
+    // Without this, iPhones don't let a page feed the player.
+    if (window.ManagedMediaSource) video.disableRemotePlayback = true;
+    const source = new Source(), stop = new AbortController(), queue = [];
+    let buffer = null, kind = "", wrong = null, wake = null, begun = false;
+    const live = this.live = {
+      fail: e => { wrong = wrong || e; stop.abort(); if (wake) wake(); },
+      end: () => live.fail(new Error("stopped")),
+      // What this channel needs to have waiting, as some come in lumps.
+      cushion: 4,
+      ahead: () => { const b = video.buffered; return b.length ? b.end(b.length - 1) - video.currentTime : 0; },
+    };
+    const address = URL.createObjectURL(source);
+    video.src = address;
+    try {
+      await new Promise((ok, no) => { source.addEventListener("sourceopen", ok, { once: true }); setTimeout(() => no(new Error("the browser didn't start")), 10000); });
+      const r = await fetch(`/watch/${this.id}.mp4`, { signal: stop.signal });
+      if (!r.ok) throw new Error((await r.text()).trim() || `the server said ${r.status}`);
+
+      live.cushion = Math.max(4, (Number(r.headers.get("X-Cushion")) || 0) / 1000);
+
+      const pump = () => {
+        if (wrong || !queue.length || (buffer && buffer.updating) || source.readyState !== "open") return;
+        const next = queue[0];
+        try {
+          if (next.kind && next.kind !== kind) {
+            if (!Source.isTypeSupported(next.kind)) throw Object.assign(new Error(`This browser can't play this kind of video (${next.kind.split('"')[1]}).`), { final: true });
+            if (!buffer) { buffer = source.addSourceBuffer(next.kind); buffer.addEventListener("updateend", () => { ready(); pump(); }); buffer.addEventListener("error", () => live.fail(new Error("the browser couldn't read it"))); }
+            else buffer.changeType(next.kind);
+            kind = next.kind;
+          }
+          buffer.appendBuffer(next.data);
+          queue.shift();
+        } catch (e) {
+          if (e.name !== "QuotaExceededError") { live.fail(e); return; }
+          const old = video.currentTime - 5;
+          if (video.buffered.length && old > video.buffered.start(0)) buffer.remove(0, old); else setTimeout(pump, 500);
+        }
+      };
+      const ready = () => {
+        const b = video.buffered;
+        if (!b.length) return;
+        if (!begun) {
+          begun = true;
+          video.currentTime = b.start(0) + 0.01;
+          if (this.wanted) video.play().catch(e => { if (e.name === "NotAllowedError") this.blocked(); });
+        }
+        // What was seen isn't needed any more.
+        if (video.currentTime - b.start(0) > 60 && !buffer.updating) buffer.remove(0, video.currentTime - 20);
+      };
+      live.pump = pump;
+
+      for await (const box of boxes(r.body)) {
+        if (wrong) break;
+        queue.push(box);
+        pump();
+        if (video.paused && begun && live.ahead() > ENOUGH) { this.idle = !this.wanted; if (this.idle) break; }
+      }
+      if (wrong) throw wrong;
+    } catch (e) {
+      throw wrong || e;
+    } finally {
+      stop.abort();
+      if (this.live === live && !this.idle) this.live = null;
+      if (this.turn === turn && !this.idle) { video.removeAttribute("src"); video.load(); }
+      URL.revokeObjectURL(address);
+    }
+  }
+
+  blocked() { this.note(false, "may not start by itself in this browser, and waits for a click"); this.wanted = false; this.say(""); label(); }
+
+  pause() { this.note(false, "was paused with its button"); this.wanted = false; this.halt = this.since = 0; this.video.pause(); }
+
+  go_on() {
+    this.wanted = true; $("start").hidden = true;
+    if (this.idle) { this.video.removeAttribute("src"); this.video.load(); if (this.wake) this.wake(); return; }
+    this.since = 0;
+    if (this.live && this.live.ahead() > far(this.live.cushion)) this.near(true);
+    this.video.play().catch(() => {});
+  }
+
+  /** Goes closer to live: after a pause, or because it fell behind. */
+  near(paused) {
+    const v = this.video, b = v.buffered;
+    if (!b.length) return;
+    const to = Math.max(b.start(b.length - 1), b.end(b.length - 1) - this.live.cushion);
+    this.note(!paused, `skipped ${(to - v.currentTime).toFixed(1)} s, ${paused ? "going on after a pause" : "as it was that much too far behind"}`);
+    v.currentTime = to;
+  }
+
+  /** Jumps a hole as soon as playing gets to it, as around adverts. What comes is in order, so a hole never fills. */
+  hop() {
+    const v = this.video, b = v.buffered;
+    if (!this.live || v.paused || v.seeking) return;
+    for (let i = 0; i + 1 < b.length; i++) if (Math.abs(b.end(i) - v.currentTime) < 0.2) { this.note(true, `jumped a hole of ${(b.start(i + 1) - b.end(i)).toFixed(2)} s`); v.currentTime = b.start(i + 1) + 0.01; return; }
+  }
+
+  /** Gets over holes that are left, and catches up after a hiccup. */
+  look() {
+    const v = this.video, b = v.buffered;
+    if (this.live && this.live.pump) this.live.pump();
+    if (!this.live || v.paused || v.seeking || !b.length) { this.stuck = 0; return; }
+    if (v.currentTime === this.was) {
+      if (++this.stuck >= 2) this.halts(Date.now() - 1000);
+      if (this.stuck >= 2) for (let i = 0; i < b.length; i++) if (b.start(i) > v.currentTime) { v.currentTime = b.start(i) + 0.01; break; }
+    } else { this.stuck = 0; if (this.halt && v.readyState > 2) this.moves(); }
+    this.count();
+    this.was = v.currentTime;
+    if (this.live.ahead() > far(this.live.cushion)) this.near(false);
+  }
+}
+
+let channels = [], soon = {}, shown = [], playing = null;
+const video = $("video"), says = $("says");
+const player = new Player(video, text => { says.textContent = text; says.hidden = !text; });
+
+const list = new Rows($("list"), 64, c => {
+  const on = current(soon[c.guide])[0], now = Date.now() / 1000;
+  const bar = on && make("span", { class: "gone" }, make("i"));
+  if (bar) bar.firstChild.style.width = Math.max(0, Math.min(100, (now - on[0]) / (on[1] - on[0]) * 100)) + "%";
+  return make("button", { class: "channel", "data-part": "row", "aria-current": playing && c.id === playing.id ? "true" : null, onclick: () => watch(c) },
+    make("span", { class: "number", text: c.number }), logo(c),
+    make("span", { class: "words" }, make("span", { class: "name", text: c.name }), on && make("span", { class: "on", text: on[2] }), bar));
+});
+
+function sift() {
+  const q = plain($("search").value.trim()), g = $("group").value;
+  shown = channels.filter(c => (!g || c.group === g) && (!q || c.plain.includes(q) || c.number === q || current(soon[c.guide]).slice(0, 1).some(s => plain(s[2]).includes(q))));
+  list.set(shown);
+  $("list").classList.toggle("empty", !shown.length);
+  if (!shown.length) list.inner.replaceChildren(channels.length ? make("p", { text: "No channel or show matches." }) : setUp ? make("p", { text: "There are no channels yet." }) : maySet ? make("p", {}, make("a", { href: "/settings", text: "Put in your playlist" }), document.createTextNode(" to get your channels.")) : make("p", { text: "There's no playlist yet. It can be put in on the computer that this program runs on." }));
+}
+
+function about() {
+  if (!playing) return;
+  $("name").textContent = `${playing.number}  ${playing.name}`;
+  const next = current(soon[playing.guide]).slice(0, 4);
+  $("shows").replaceChildren(...next.map(s => make("li", {}, make("time", { text: s[0] * 1000 <= Date.now() ? `until ${time(s[1])}` : time(s[0]) }), make("span", { text: s[2] }))));
+}
+
+function watch(c) {
+  playing = c;
+  history.replaceState(null, "", "#" + c.id);
+  document.title = `${c.name} \u2013 Heparin`;
+  $("about").hidden = $("controls").hidden = false; $("start").hidden = true;
+  about(); list.again(); list.reveal(shown.indexOf(c)); taping();
+  player.play(c.id);
+}
+
+/** Says whether this channel is being recorded. */
+async function taping() {
+  if (!playing) return;
+  const c = playing;
+  try {
+    const all = await get("/api/recordings"), t = all.tapes.find(x => x.channel === c.id && x.state === "recording");
+    if (c !== playing) return;
+    $("taped").textContent = t ? `Recording until ${time(t.ends)}` : "";
+  } catch {}
+}
+/** Offers what can be recorded of this channel now. */
+function offer() {
+  const c = playing, now = Math.floor(Date.now() / 1000), next = current(soon[c.guide]).slice(0, 4), box = $("offers");
+  const take = (path, what, done) => async () => {
+    try { await send(path, what); $("recording").close(); toast(done); setTimeout(taping, 1200); } catch (e) { $("recordwrong").textContent = e.message[0].toUpperCase() + e.message.slice(1) + "."; }
+  };
+  $("recordname").textContent = `Record ${c.name}`; $("recordwrong").textContent = "";
+  $("recordmore").href = "/recordings#new=" + c.id;
+  box.replaceChildren(...next.map(s => make("li", {}, make("button", { onclick: take("/api/record", { channel: c.id, title: s[2], from: s[0], to: s[1] }, `${s[2]} is planned`) }, make("span", { text: s[2] }), make("small", { text: s[0] <= now ? `now, until ${time(s[1])}` : `${time(s[0])} to ${time(s[1])}` })))),
+    ...[30, 60, 120, 180].map(m => make("li", {}, make("button", { onclick: take("/api/record", { channel: c.id, title: c.name, from: now, to: now + m * 60, exact: true }, `Recording until ${time(now + m * 60)}`) }, make("span", { text: m < 60 ? `The next ${m} minutes` : m === 60 ? "The next hour" : `The next ${m / 60} hours` }), make("small", { text: `until ${time(now + m * 60)}` })))));
+  $("recording").showModal();
+}
+
+/** One channel up or down in the list. */
+function step(by) {
+  if (!shown.length) return;
+  const at = playing ? shown.findIndex(c => c.id === playing.id) : -1;
+  watch(shown[at < 0 ? 0 : (at + by + shown.length) % shown.length]);
+}
+
+let setUp = true, maySet = false;
+async function load() {
+  try {
+    const got = await get("/api/channels");
+    channels = got.channels; for (const c of channels) c.plain = plain(c.name);
+    $("manage").hidden = $("record").hidden = !got.may_change; $("settings").hidden = $("log").hidden = !got.may_set; setUp = got.set_up; maySet = got.may_set;
+    groups($("group"), channels);
+    if (playing) playing = channels.find(c => c.id === playing.id) || playing;
+    if (!channels.length && got.reading) setTimeout(load, 1500);
+  } catch (e) { if (!channels.length) { says.hidden = false; says.textContent = `The channels can't be loaded: ${e.message}`; setTimeout(load, 5000); } }
+  sift(); about();
+}
+async function guide() { try { soon = await get("/api/soon"); } catch {} sift(); about(); }
+
+$("record").addEventListener("click", offer);
+$("recordcancel").addEventListener("click", () => $("recording").close());
+$("search").addEventListener("input", sift);
+$("group").addEventListener("change", sift);
+$("start").addEventListener("click", () => player.go_on());
+$("pause").addEventListener("click", () => player.wanted ? player.pause() : player.go_on());
+$("mute").addEventListener("click", () => { video.muted = !video.muted; });
+$("volume").addEventListener("input", e => { video.volume = +e.target.value; video.muted = false; });
+const full = () => {
+  const s = $("screen");
+  const own = () => { try { video.webkitEnterFullscreen(); return true; } catch { return false; } };
+  if (document.fullscreenElement) document.exitFullscreen();
+  // Phones and tablets have a player of their own for it.
+  else if (matchMedia("(hover: none)").matches && video.webkitSupportsFullscreen && own()) return;
+  else if (s.requestFullscreen) s.requestFullscreen().catch(e => { if (!own()) { $("full").textContent = "No full screen here"; $("full").title = e.message; } });
+  else own();
+};
+$("full").addEventListener("click", full);
+video.addEventListener("dblclick", full);
+$("small").hidden = !document.pictureInPictureEnabled;
+$("small").addEventListener("click", () => (document.pictureInPictureElement ? document.exitPictureInPicture() : video.requestPictureInPicture()).catch(() => {}));
+const label = () => { $("pause").textContent = player.wanted ? "Pause" : "Play"; $("start").hidden = player.wanted || player.id === null; $("mute").textContent = video.muted ? "Sound on" : "Mute"; };
+for (const e of ["play", "pause", "volumechange", "playing"]) video.addEventListener(e, label);
+video.addEventListener("volumechange", () => { try { localStorage.volume = video.volume; } catch {} });
+try { if (localStorage.volume !== undefined) $("volume").value = video.volume = +localStorage.volume; } catch {}
+let stopped = 0, small = 0;
+// iPhones pause around the moment that full screen ends, before or after it. What was playing goes on.
+video.addEventListener("webkitendfullscreen", () => { small = Date.now(); if (player.wanted || small - stopped < 1500) setTimeout(() => player.go_on(), 300); });
+// The small window and headphones have buttons of their own.
+video.addEventListener("pause", () => { if (!video.ended && player.live && video.readyState > 2) { if (player.wanted) stopped = Date.now(); if (player.wanted && Date.now() - small < 2000) setTimeout(() => player.go_on(), 300); else { if (player.wanted) player.note(false, "was paused by the browser, headphones or the keyboard"); player.wanted = false; } } label(); });
+video.addEventListener("play", () => { if (!player.wanted) player.go_on(); });
+let still = 0;
+const stir = () => { $("screen").classList.add("stirred"); clearTimeout(still); still = setTimeout(() => $("screen").classList.remove("stirred"), 2500); };
+// Safari on phones drops a tap when the page changes under the finger, so there the controls only come after it.
+for (const e of ["pointermove", "pointerdown"]) $("screen").addEventListener(e, x => { if (x.pointerType !== "touch") stir(); });
+for (const e of ["click", "focusin"]) $("screen").addEventListener(e, stir);
+document.addEventListener("keydown", e => {
+  if ($("recording").open || e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+  const does = { ArrowDown: () => step(1), ArrowUp: () => step(-1), PageDown: () => step(1), PageUp: () => step(-1), f: full, m: () => { video.muted = !video.muted; } }[e.key];
+  if (does) { e.preventDefault(); does(); }
+});
+
+(async () => {
+  await load(); await guide();
+  const c = channels.find(x => x.id === location.hash.slice(1));
+  if (c) watch(c);
+  setInterval(() => { if (!document.hidden) { if (shown.length) list.again(); about(); taping(); } }, 60000);
+  setInterval(() => { load(); guide(); }, 900000);
+})();
+"##
+
+pub const MANAGE_JS: str = r##""use strict";
+let channels = [], byId = new Map(), soon = {}, stations = null, shown = [], names = [], hiddenGroups = new Set(), version = 0;
+const chosen = new Set();
+let setUp = true;
+let last = -1, dragged = null;
+
+/** Makes a change and shows what came of it. */
+async function change(path, what, done) {
+  try { await send(path, what); await load(); if (done) toast(done); return true; }
+  catch (e) { await load(); toast(`That didn't work: ${e.message}`, true); return false; }
+}
+
+const many = n => `${n.toLocaleString()} ${n === 1 ? "channel" : "channels"}`;
+
+const list = new Rows($("list"), 56, c => {
+  const on = current(soon[c.guide])[0];
+  const row = make("div", { class: "channel" + (c.hidden ? " off" : "") },
+    make("input", { type: "checkbox", "data-part": "pick", "aria-label": `Select ${c.name}`, onclick: e => pick(c, e) }),
+    make("span", { class: "grip", title: "Drag to move", draggable: c.hidden ? null : "true", "aria-hidden": "true", text: "\u2261",
+      ondragstart: e => { dragged = c; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", c.name); },
+      ondragend: () => { dragged = null; mark(null); } }),
+    make("input", { class: "number", "data-part": "number", inputmode: "decimal", value: c.number, disabled: c.hidden, "aria-label": `Number of ${c.name}`,
+      onkeydown: e => { if (e.key === "Enter") e.target.blur(); if (e.key === "Escape") { e.target.value = c.number; e.target.blur(); } },
+      onchange: e => { const n = e.target.value.trim(); if (n !== c.number) change("/api/move", { id: c.id, number: n }, `${c.name} is now number ${n}`); } }),
+    logo(c),
+    make("span", { class: "words" }, make("span", { class: "name", text: c.name }), make("span", { class: "on", text: [c.group, c.was && `was ${c.was}`].filter(Boolean).join(" \u00b7 ") })),
+    make("span", { class: "guide" + (c.guide ? "" : " lacks"), text: c.guide ? (on ? on[2] : c.hidden ? "" : "In the guide, nothing listed now") : "No guide" }),
+    c.backups && make("span", { class: "tag", text: c.backups.length === 1 ? "1 backup" : `${c.backups.length} backups` }),
+    make("button", { "data-part": "hide", text: c.hidden ? "Show" : "Hide", "aria-label": `${c.hidden ? "Show" : "Hide"} ${c.name}`, onclick: () => change("/api/edit", { ids: [c.id], hidden: !c.hidden }) }),
+    make("button", { "data-part": "edit", text: "Edit", "aria-label": `Edit ${c.name}`, onclick: () => open(c) }));
+  row.firstChild.checked = chosen.has(c.id);
+  row.addEventListener("dragover", e => { if (dragged && dragged !== c && !c.hidden) { e.preventDefault(); mark(row); } });
+  row.addEventListener("drop", e => {
+    e.preventDefault(); const d = dragged; mark(null);
+    if (d && d !== c) change("/api/move", { id: d.id, number: c.number }, `${d.name} is now number ${c.number}`);
+  });
+  return row;
+});
+const mark = row => { for (const e of list.inner.querySelectorAll(".target")) e.classList.remove("target"); if (row) row.classList.add("target"); };
+
+function pick(c, e) {
+  const at = shown.indexOf(c), on = e.target.checked;
+  // With Shift, all from the last one.
+  const [a, b] = e.shiftKey && last >= 0 ? [Math.min(at, last), Math.max(at, last)] : [at, at];
+  for (let i = a; i <= b && i < shown.length; i++) if (on) chosen.add(shown[i].id); else chosen.delete(shown[i].id);
+  last = at;
+  if (a !== b) list.again();
+  tell();
+}
+
+function tell() {
+  const n = chosen.size;
+  $("chosen").textContent = n ? `${many(n)} selected` : "Select all";
+  $("actions").hidden = !n;
+  $("every").checked = n > 0 && shown.every(c => chosen.has(c.id));
+  $("every").indeterminate = n > 0 && !$("every").checked;
+}
+
+function sift() {
+  const q = plain($("search").value.trim()), g = $("group").value, w = $("which").value;
+  shown = channels.filter(c => (!g || c.group === g) && (w === "all" || (w === "hidden") === !!c.hidden) && (w !== "noguide" || !c.guide) && (!q || c.plain.includes(q) || c.number === q));
+  // What can't be seen shouldn't be changed along with the rest.
+  const there = new Set(shown.map(c => c.id));
+  for (const id of chosen) if (!there.has(id)) chosen.delete(id);
+  last = -1;
+  list.set(shown);
+  if (!shown.length) list.inner.replaceChildren(make("p", { class: "none", text: channels.length ? "No channel matches." : setUp ? "There are no channels yet." : "There are no channels yet. Put in your playlist in the settings first." }));
+  tell();
+}
+
+function showGroups() {
+  const count = new Map();
+  for (const c of channels) { const n = count.get(c.group) || [0, 0]; n[c.hidden ? 1 : 0]++; count.set(c.group, n); }
+  $("groups").hidden = names.length === 0;
+  $("groupcount").textContent = `(${names.length})`;
+  $("grouplist").replaceChildren(...names.map(g => {
+    const [on, off] = count.get(g), box = make("input", { type: "checkbox", onchange: e => change("/api/groups", { groups: [g], hidden: !e.target.checked }, `${g}: ${e.target.checked ? "shown" : "hidden"}`) });
+    box.checked = on > 0; box.indeterminate = on > 0 && off > 0;
+    return make("li", {}, make("label", {}, box, make("span", { text: g }), make("span", { class: "of", text: off && on ? `${on} of ${on + off}` : `${on + off}` })));
+  }));
+}
+
+async function load() {
+  let got;
+  try { got = await get("/api/channels?all"); } catch (e) { toast(`The channels can't be loaded: ${e.message}`, true); setTimeout(load, 5000); return; }
+  $("locked").hidden = got.may_change; $("work").hidden = !got.may_change;
+  $("settings").hidden = $("log").hidden = !got.may_set;
+  if (!got.may_change) return;
+  setUp = got.set_up; channels = got.channels; version = got.version; hiddenGroups = new Set(got.hidden_groups);
+  byId = new Map(channels.map(c => [c.id, c]));
+  for (const c of channels) c.plain = plain(c.was ? `${c.name} ${c.was}` : c.name);
+  names = groups($("group"), channels);
+  const on = channels.filter(c => !c.hidden), without = on.filter(c => !c.guide).length;
+  $("counts").textContent = `${many(on.length)} shown, ${(channels.length - on.length).toLocaleString()} hidden` + (without ? `, ${without.toLocaleString()} without a guide` : "");
+  $("refresh").disabled = got.reading; $("refresh").textContent = got.reading ? "Reading\u2026" : "Read playlist again";
+  const notes = got.report.notes || [];
+  $("notes").hidden = !notes.length; $("notes").replaceChildren(...notes.map(n => make("li", { text: n })));
+  showGroups(); sift();
+  if (got.reading) { clearTimeout(load.timer); load.timer = setTimeout(async () => { await load(); shows(); }, 1500); }
+  else { clearTimeout(shows.timer); shows.timer = setTimeout(shows, 3000); }
+}
+async function shows() { try { soon = await get("/api/soon"); if (shown.length) list.again(); } catch {} }
+
+// The dialog for one channel.
+let open_ = null, guide = null, backups = [];
+
+const stationName = id => { const s = stations && stations.find(x => x[0] === id); return s ? s[1] : id; };
+
+function drawGuide() {
+  const id = guide === null ? open_.guide : guide, set = guide === null ? open_.guide_set : true;
+  const on = id && current(soon[id])[0];
+  $("gnow").textContent = guide === "\u0000" ? "It will be matched by its name." : !id ? (set ? "It has no guide." : "Nothing in the guide matches its name.")
+    : `${stationName(id)}${set ? "" : ", matched by itself"}${on ? `. Now: ${on[2]}` : ""}`;
+}
+function findGuide() {
+  const q = plain($("gsearch").value.trim());
+  const some = !q || !stations ? [] : stations.filter(s => s.plain.includes(q)).slice(0, 30);
+  $("gfound").replaceChildren(...some.map(s => make("li", {}, make("button", { type: "button", onclick: () => { guide = s[0]; $("gsearch").value = ""; findGuide(); drawGuide(); } }, make("span", { text: s[1] }), make("small", { text: s[0] })))));
+  if (q && !some.length) $("gfound").replaceChildren(make("li", { text: stations ? "Nothing in the guide matches." : "Loading the guide\u2026" }));
+}
+
+/** A name without what says how sharp the picture is. */
+const core = s => plain(s).replace(/\b(uhd|fhd|hd|sd|4k|hevc|h265|1080p|720p|50fps|60fps)\b/g, "").replace(/[^\p{L}\p{N}+]/gu, "");
+function findBackups() {
+  const q = plain($("bsearch").value.trim()), own = core(open_.was || open_.name);
+  const free = c => c.id !== open_.id && !backups.includes(c.id);
+  const some = q ? channels.filter(c => free(c) && c.plain.includes(q)).slice(0, 30) : channels.filter(c => free(c) && own && core(c.was || c.name) === own).slice(0, 5);
+  $("bfound").replaceChildren(...some.map(c => make("li", {}, make("button", { type: "button", onclick: () => { backups.push(c.id); $("bsearch").value = ""; drawBackups(); } }, make("span", { text: `Add ${c.name}` }), make("small", { text: [q ? "" : "Same name", c.group, c.hidden && "hidden"].filter(Boolean).join(" \u00b7 ") })))));
+  if (q && !some.length) $("bfound").replaceChildren(make("li", { text: "No channel matches." }));
+}
+function drawBackups() {
+  $("blist").replaceChildren(...backups.map((id, i) => {
+    const c = byId.get(id);
+    return make("li", {}, make("span", { text: c ? c.name : "A channel that's gone" }),
+      i > 0 && make("button", { type: "button", text: "Earlier", onclick: () => { backups.splice(i - 1, 2, id, backups[i - 1]); drawBackups(); } }),
+      make("button", { type: "button", text: "Remove", onclick: () => { backups.splice(i, 1); drawBackups(); } }));
+  }));
+  findBackups();
+}
+
+async function open(c) {
+  open_ = c; guide = null; backups = (c.backups || []).filter(id => byId.has(id));
+  $("edittitle").textContent = c.was ? `${c.name} (was ${c.was})` : c.name;
+  $("ename").value = c.name; $("egroup").value = c.group; $("elogo").value = c.logo;
+  $("allgroupnames").replaceChildren(...names.map(g => make("option", { value: g })));
+  $("ewrong").textContent = $("gsearch").value = $("bsearch").value = "";
+  findGuide(); drawGuide(); drawBackups();
+  $("edit").showModal();
+  if (!stations) { try { const s = await get("/api/guide"); for (const x of s) x.plain = plain(x[1] + " " + x[0]); stations = s; drawGuide(); findGuide(); } catch {} }
+}
+
+async function save() {
+  const c = open_, what = { ids: [c.id] }, v = id => $(id).value.trim();
+  // An empty field goes back to what the provider says.
+  if (v("ename") !== c.name) what.name = v("ename");
+  if (v("egroup") !== c.group) what.group = v("egroup");
+  if (v("elogo") !== c.logo) what.logo = v("elogo");
+  if (guide === "\u0000") what.find_guide = true; else if (guide !== null) what.guide = guide;
+  if (JSON.stringify(backups) !== JSON.stringify(c.backups || [])) what.backups = backups;
+  if (Object.keys(what).length === 1) { $("edit").close(); return; }
+  $("esave").disabled = true;
+  try { await send("/api/edit", what); $("edit").close(); await load(); toast("Saved"); } catch (e) { $("ewrong").textContent = `It wasn't saved: ${e.message}`; }
+  $("esave").disabled = false;
+}
+
+const ids = () => shown.filter(c => chosen.has(c.id)).map(c => c.id);
+async function together(path, what, done) { if (await change(path, what, done)) { chosen.clear(); list.again(); tell(); } }
+
+$("search").addEventListener("input", sift);
+$("group").addEventListener("change", sift);
+$("which").addEventListener("change", sift);
+$("every").addEventListener("change", e => { chosen.clear(); if (e.target.checked) for (const c of shown) chosen.add(c.id); list.again(); tell(); });
+$("hide").addEventListener("click", () => together("/api/edit", { ids: ids(), hidden: true }, `${many(chosen.size)} hidden`));
+$("show").addEventListener("click", () => together("/api/edit", { ids: ids(), hidden: false }, `${many(chosen.size)} shown`));
+$("count").addEventListener("click", () => {
+  const some = shown.filter(c => chosen.has(c.id) && !c.hidden).map(c => c.id), from = parseInt($("from").value, 10);
+  if (!some.length) toast("Hidden channels have no numbers. Show them first.", true);
+  else if (!(from > 0)) toast("The first number has to be 1 or more.", true);
+  else together("/api/count", { ids: some, from }, `${many(some.length)} numbered from ${from}`);
+});
+$("allgroups").addEventListener("click", () => change("/api/groups", { groups: names, hidden: false }, "All groups are shown"));
+$("nogroups").addEventListener("click", () => change("/api/groups", { groups: names, hidden: true }, "All groups are hidden"));
+$("refresh").addEventListener("click", async () => { stations = null; await change("/api/refresh", {}); $("refresh").disabled = true; $("refresh").textContent = "Reading\u2026"; setTimeout(async () => { await load(); shows(); }, 700); });
+$("gsearch").addEventListener("input", findGuide);
+$("bsearch").addEventListener("input", findBackups);
+$("gfind").addEventListener("click", () => { guide = "\u0000"; drawGuide(); });
+$("gnone").addEventListener("click", () => { guide = ""; drawGuide(); });
+$("esave").addEventListener("click", save);
+$("form").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); if (e.target.type !== "search") save(); } });
+$("playlist").textContent = `${location.origin}/playlist.m3u`;
+$("guide").textContent = `${location.origin}/guide.xml`;
+for (const b of document.querySelectorAll("[data-copy]")) b.addEventListener("click", async () => {
+  const from = $(b.dataset.copy);
+  // Browsers only let secure pages write to the clipboard, so elsewhere it's selected instead.
+  try { await navigator.clipboard.writeText(from.textContent); toast("Copied"); } catch { getSelection().selectAllChildren(from); toast("Selected: copy it with the keyboard"); }
+});
+load(); shows();
+setInterval(() => { if (!document.hidden && !$("edit").open) shows(); }, 60000);
+"##
+
+pub const SETTINGS_JS: str = r##""use strict";
+const numbers = { streams: "streams", cushion: "cushion", mbit: "mbit", refresh_hours: "hours", port: "port", keep_free: "keep_free", before: "before", after: "after" };
+const checks = { convert: "convert", network: "network", manage_from_network: "manage", stay_awake: "stay_awake" };
+const lists = { guides: "guides", groups: "groups" };
+let kept = null, mark = "";
+
+const lines = text => text.split("\n").map(s => s.trim()).filter(Boolean);
+
+/** What's in the fields. */
+function read() {
+  const s = { playlist: $("playlist").value.trim(), recordings: $("recordings").value.trim() };
+  for (const [k, id] of Object.entries(lists)) s[k] = lines($(id).value);
+  for (const [k, id] of Object.entries(numbers)) s[k] = $(id).valueAsNumber;
+  for (const [k, id] of Object.entries(checks)) s[k] = $(id).checked;
+  return s;
+}
+function fill(s) {
+  $("playlist").value = s.playlist; $("recordings").value = s.recordings;
+  for (const [k, id] of Object.entries(lists)) { $(id).value = s[k].join("\n"); $(id).rows = Math.min(8, Math.max(2, s[k].length + 1)); }
+  for (const [k, id] of Object.entries(numbers)) $(id).value = s[k];
+  for (const [k, id] of Object.entries(checks)) $(id).checked = s[k];
+  changed();
+}
+
+const same = (a, b) => Object.keys(a).every(k => JSON.stringify(a[k]) === JSON.stringify(b[k]));
+const dirty = () => kept !== null && !same(read(), kept);
+function changed() {
+  const d = dirty();
+  $("save").disabled = $("undo").disabled = !d;
+  $("manage").disabled = !$("network").checked;
+  if (d) say("");
+}
+function say(text, wrong) { $("says").textContent = text; $("says").classList.toggle("wrong", !!wrong); }
+
+async function load() {
+  let got;
+  try {
+    const r = await fetch("/api/settings");
+    if (r.status === 403) { $("locked").hidden = false; return; }
+    if (!r.ok) throw new Error(`the server said ${r.status}`);
+    got = await r.json();
+  } catch (e) { $("form").hidden = false; say(`The settings can't be loaded: ${e.message}`, true); setTimeout(load, 5000); return; }
+  $("form").hidden = false;
+  mark = got.mark; $("file").textContent = got.file;
+  $("notes").hidden = !got.wrong;
+  if (got.wrong) $("notes").replaceChildren(make("li", { text: `The file has a mistake: ${got.wrong}. These are the settings from before; saving puts them in its place.` }));
+  kept = got.settings; fill(kept); say("");
+  if (!kept.playlist) { $("result").textContent = "Put in your playlist to get your channels."; $("playlist").focus(); } else follow();
+}
+
+/** Says what came of reading the playlist, and while it's at it. */
+async function follow() {
+  clearTimeout(follow.timer);
+  let s;
+  try { s = await get("/status"); } catch { follow.timer = setTimeout(follow, 2000); return; }
+  const r = s.refresh, box = $("result"), n = x => x.toLocaleString();
+  if (s.refreshing) box.replaceChildren(document.createTextNode("Reading the playlist and the guide\u2026"));
+  else {
+    const all = [];
+    if (r.ok) all.push(make("span", { text: `${n(r.channels + r.hidden)} channels, ${n(r.with_guide)} of the ${n(r.channels)} shown have a guide. ` }), make("a", { href: "/channels", text: "Choose channels" }));
+    for (const t of r.notes) all.push(make("span", { class: "note", text: t[0].toUpperCase() + t.slice(1) + "." }));
+    box.replaceChildren(...all);
+  }
+  follow.timer = setTimeout(follow, s.refreshing ? 700 : 15000);
+}
+
+async function save() {
+  for (const e of $("form").elements) if (!e.checkValidity()) {
+    // It could be in the part that's folded away.
+    const d = e.closest("details"); if (d) d.open = true;
+    e.reportValidity(); return;
+  }
+  const s = read(), was = kept;
+  $("save").disabled = $("undo").disabled = true; say("Saving\u2026");
+  try {
+    const r = await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mark, settings: s }) });
+    if (!r.ok) throw new Error((await r.text()).trim() || `the server said ${r.status}`);
+  } catch (e) { changed(); say(`Not saved: ${e.message}`, true); return; }
+  kept = s;
+  if (s.port !== was.port) {
+    say(`Saved. This page moves to port ${s.port}\u2026`);
+    setTimeout(() => { location.href = `http://${location.hostname}:${s.port}/settings`; }, 1500);
+    return;
+  }
+  await load();
+  const later = ["cushion", "convert", "mbit"].some(k => s[k] !== was[k]);
+  say(later ? "Saved. A channel that's playing now changes when it's next started." : "Saved.");
+}
+
+$("form").addEventListener("input", changed);
+$("form").addEventListener("submit", e => { e.preventDefault(); if (dirty()) save(); });
+$("undo").addEventListener("click", () => fill(kept));
+window.addEventListener("beforeunload", e => { if (dirty()) e.preventDefault(); });
+load();
+"##
+
+pub const LOG_JS: str = r##""use strict";
+/** The most lines that are shown at once. */
+const MOST = 1000;
+let size = 0, lines = [], drawn = "";
+
+/** `2026-12-27 13:23:10 ! What happened` */
+const parse = l => ({ day: l.slice(0, 10), time: l.slice(11, 19), bad: l[20] === "!", text: l.slice(22), plain: plain(l.slice(22)) });
+
+function draw() {
+  const q = plain($("search").value.trim()), bad = $("bad").checked;
+  const found = lines.filter(l => (!bad || l.bad) && (!q || l.plain.includes(q))).slice(-MOST).reverse();
+  const now = `${lines.length} ${size} ${q} ${bad}`;
+  if (now === drawn) return;
+  drawn = now;
+  const out = [];
+  let day = "";
+  for (const l of found) {
+    if (l.day !== day) { day = l.day; out.push(make("li", { class: "day", text: new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }) })); }
+    out.push(make("li", { class: l.bad ? "bad" : null }, make("time", { text: l.time }), make("span", { text: l.text })));
+  }
+  $("lines").replaceChildren(...out);
+  $("says").textContent = found.length ? "" : lines.length ? (bad && !q ? "No problems so far." : "Nothing matches.") : "Nothing has happened yet.";
+  $("says").hidden = found.length > 0;
+}
+
+async function more() {
+  try {
+    const r = await fetch(`/api/log?from=${size}`);
+    if (r.status === 403) { $("says").textContent = "The log can only be seen on the computer that this program runs on, at an address that starts with http://127.0.0.1."; return; }
+    if (!r.ok) throw new Error();
+    const from = Number(r.headers.get("X-From")), bytes = await r.arrayBuffer(), got = new TextDecoder().decode(bytes).split("\n").slice(0, -1);
+    // Without the beginning, the first line isn't whole.
+    if (from !== size) { lines = []; if (from > 0) got.shift(); } else if (!size && from > 0) got.shift();
+    size = from + bytes.byteLength;
+    lines = lines.concat(got.map(parse)).slice(-20000);
+    draw();
+  } catch { $("says").hidden = false; $("says").textContent = "The program doesn't answer. Is it running?"; drawn = ""; }
+  setTimeout(more, 2000);
+}
+$("search").addEventListener("input", draw);
+$("bad").addEventListener("change", draw);
+more();
+"##
+
+pub const RECORDINGS_JS: str = r##""use strict";
+let shelf = null, channels = [], everything = false, allPlanned = false, picked = null, editing = null, listed = null;
+const WEEK = [1, 2, 3, 4, 5, 6, 7].map(d => new Date(2024, 0, d));
+const dayName = new Intl.DateTimeFormat(undefined, { weekday: "short" }), dateName = new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short" });
+
+/** "Today, 20:00", or with the date. */
+function when(t) {
+  const d = new Date(t * 1000), days = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86400000);
+  const name = { 0: "Today", 1: "Tomorrow", "-1": "Yesterday" }[days] || (d.getFullYear() === new Date().getFullYear() ? dateName.format(d) : d.toLocaleDateString());
+  return `${name}, ${time(t)}`;
+}
+const lasts = ms => { const m = Math.round(ms / 60000); return ms < 60000 ? `${Math.round(ms / 1000)} s` : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`; };
+const big = b => b < 1e9 ? `${Math.round(b / 1e6)} MB` : `${(b / 1e9).toFixed(1)} GB`;
+const called = t => t.title || t.name || "Recording";
+const more = t => [/^S\d/.test(t.episode) && t.episode, t.sub].filter(Boolean).join(" \u00b7 ");
+
+async function change(path, what, done) {
+  try { await send(path, what); await load(); if (done) toast(done); return true; }
+  catch (e) { await load(); toast(`That didn't work: ${e.message}`, true); return false; }
+}
+
+function sure(what, text, yes) {
+  $("surewhat").textContent = what; $("suretext").textContent = text; $("sureyes").textContent = yes;
+  const d = $("sure"); d.returnValue = ""; d.showModal();
+  return new Promise(r => d.addEventListener("close", () => r(d.returnValue === "yes"), { once: true }));
+}
+
+function row(name, sub, about, bad, ...does) {
+  return make("li", {}, make("div", { class: "words" }, make("span", { class: "name", text: name }, ), sub && make("span", { class: "sub", text: sub }), make("span", { class: "on", text: about }), bad && make("span", { class: "bad", text: bad })), make("div", { class: "does" }, ...does));
+}
+const first = s => s && s[0].toUpperCase() + s.slice(1);
+
+function draw() {
+  const may = shelf.may_change, now = shelf.now, tapes = shelf.tapes;
+  $("new").hidden = !may; $("manage").hidden = !may; $("settings").hidden = $("log").hidden = !shelf.may_set;
+  const free = shelf.free_mb, room = $("room");
+  room.textContent = free === null ? "" : `${big(free * 1048576)} free${shelf.keep_free ? `. Recording stops at ${shelf.keep_free} GB` : ""}`;
+  const tight = free !== null && free < (shelf.keep_free + 5) * 1024;
+  $("trouble").hidden = !tight;
+  if (tight) $("trouble").textContent = free <= shelf.keep_free * 1024 ? "There's no room to record. Make some, or choose another folder or a lower limit in Settings." : `There's only room for about ${lasts((free - shelf.keep_free * 1024) / 3000 * 3600000)} of HD. An hour takes around 3 GB.`;
+
+  const going = tapes.filter(t => t.state === "recording");
+  $("runningbox").hidden = !going.length;
+  $("running").replaceChildren(...going.map(t => row(called(t), more(t), `${t.name} \u00b7 until ${time(t.ends)} \u00b7 ${t.bytes ? `${lasts(t.ms)}, ${big(t.bytes)}` : "waiting for video"}`, first(t.trouble),
+    t.ms > 3000 && make("button", { text: "Watch", onclick: () => film.open(t) }),
+    may && make("button", { text: "Stop", onclick: async () => { if (await sure(`Stop recording ${called(t)}?`, t.bytes ? "What's recorded so far stays." : "Nothing is recorded yet.", "Stop recording")) change("/api/stop", { id: t.id }, "Stopped"); } }))));
+
+  const q = plain($("search").value.trim());
+  const all = tapes.filter(t => t.state !== "recording"), done = all.filter(t => !q || plain([called(t), t.sub, t.name, t.about].join(" ")).includes(q)).sort((a, b) => b.from - a.from);
+  $("search").hidden = all.length < 8;
+  $("done").replaceChildren(...(everything ? done : done.slice(0, 30)).map(t => {
+    const at = kept(t), bad = t.state === "failed" ? `Not recorded: ${t.trouble}` : first(t.trouble);
+    const r = row(called(t), more(t), t.state === "failed" ? `${t.name} \u00b7 ${when(t.from)}` : `${t.name} \u00b7 ${when(t.from)} \u00b7 ${lasts(t.ms)}, ${big(t.bytes)}`, bad,
+      t.state === "done" && make("button", { class: "main", text: at ? "Go on watching" : "Watch", onclick: () => film.open(t) }),
+      t.state === "done" && make("a", { class: "button", href: `/recording/${t.id}.ts?save`, text: "Save", download: "" }),
+      may && make("button", { text: t.state === "failed" ? "Clear" : "Delete", onclick: async () => { if (t.state === "failed" || await sure(`Delete ${called(t)}?`, `${more(t) ? more(t) + ". " : ""}The file is deleted for good.`, "Delete")) { film.gone(t); change("/api/delete", { id: t.id }, t.state === "failed" ? "" : "Deleted"); } } }));
+    if (t.about) r.firstChild.append(make("details", {}, make("summary", { text: "About" }), make("p", { text: t.about })));
+    if (at && t.ms) { const b = make("span", { class: "gone" }, make("i")); b.firstChild.style.width = Math.min(100, at / t.ms * 100000) + "%"; r.firstChild.append(b); }
+    return r;
+  }));
+  if (!done.length) $("done").replaceChildren(make("li", { class: "none", text: all.length ? "No recording matches." : "Nothing is recorded yet." }));
+  $("more").hidden = everything || done.length <= 30; $("more").textContent = `Show all ${done.length}`;
+
+  const why = { skipped: "Taken out", had: "Recorded already, or comes earlier", again: "A repeat", same: "On another channel at the same time" };
+  const on = new Set(tapes.map(t => t.key)), next = shelf.planned.filter(i => i.ends > now && !on.has(i.key) && !going.some(t => t.rule && t.rule === i.rule && t.channel === i.channel && Math.abs(t.from - i.from) < 1800));
+  const left = next.some(i => i.why), list = next.filter(i => !i.why || $("left").checked);
+  $("leftbox").hidden = !left;
+  $("planned").replaceChildren(...(allPlanned ? list : list.slice(0, 20)).map(i => {
+    const r = row(called(i), more(i), `${i.name || "A channel that's gone"} \u00b7 ${when(i.from)} to ${time(i.to)}${i.why ? ` \u00b7 ${why[i.why]}` : ""}`, i.clash && !i.why ? `More at once than your provider allows (${shelf.streams}). It starts as soon as a channel is free, so its beginning may be missing.` : "",
+      may && make("button", { text: i.why ? "Record it" : "Don't record", onclick: () => change("/api/skip", { key: i.key, skip: !i.why }, i.why ? "It's planned" : "Taken out") }));
+    r.classList.toggle("off", !!i.why);
+    return r;
+  }));
+  if (!list.length) $("planned").replaceChildren(make("li", { class: "none", text: shelf.looking && shelf.rules.length ? "Looking in the guide\u2026" : left ? "Nothing new is coming." : "Nothing is planned." }));
+  $("moreplanned").hidden = allPlanned || list.length <= 20; $("moreplanned").textContent = `Show all ${list.length}`;
+
+  $("rulebox").hidden = !shelf.rules.length;
+  $("rules").replaceChildren(...shelf.rules.map(r => {
+    const c = channels.find(x => x.id === r.channel), where = r.channel ? (c ? c.name : "a hidden channel") : "any channel", n = shelf.planned.filter(i => i.rule === r.id && !i.why).length;
+    const days = r.days === 127 ? "every day" : WEEK.filter((d, k) => r.days >> k & 1).map(d => dayName.format(d)).join(", ");
+    const clockTime = m => clock.format(new Date(2024, 0, 1, Math.floor(m / 60) % 24, m % 60));
+    const about = r.timed ? `${where} \u00b7 ${days} \u00b7 ${clockTime(r.start)} to ${clockTime(r.start + r.length)}` : `On ${where}${r.new_only ? " \u00b7 only new episodes" : ""}`;
+    return row(r.title, "", `${about}${r.keep ? ` \u00b7 keeps the newest ${r.keep}` : ""} \u00b7 ${n ? `${n} coming up` : "none in the guide now"}`, "",
+      may && make("button", { text: "Edit", onclick: () => ask({ rule: r }) }),
+      may && make("button", { text: "End", onclick: async () => { if (await sure(`Stop recording ${r.title} from now on?`, "What's recorded already stays.", "End it")) change("/api/unrule", { id: r.id }, "Ended"); } }));
+  }));
+  film.renew();
+}
+
+async function load() {
+  clearTimeout(load.timer);
+  try { shelf = await get("/api/recordings"); draw(); }
+  catch (e) { $("trouble").hidden = false; $("trouble").textContent = `The recordings can't be loaded: ${e.message}`; }
+  const soon = shelf && (shelf.looking || shelf.free_mb === null || shelf.tapes.some(t => t.state === "recording"));
+  load.timer = setTimeout(() => document.hidden ? (load.late = true) : load(), soon ? 2000 : 10000);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden && load.late) { load.late = false; load(); } });
+
+/* What to record */
+const two = n => String(n).padStart(2, "0");
+const way = () => document.querySelector("input[name=way]:checked").value;
+function choose(c) {
+  picked = c;
+  $("chosen").textContent = c ? `${c.number}  ${c.name}` : way() === "series" ? "Any channel" : "";
+  $("channels").replaceChildren(); $("channel").value = "";
+  if (way() === "guide") listing();
+}
+function seek() {
+  const q = plain($("channel").value.trim());
+  const some = q || channels.length <= 8 ? channels.filter(c => !q || c.plain.includes(q) || c.number === q).slice(0, 8) : [];
+  $("channels").replaceChildren(...some.map(c => make("li", {}, make("button", { type: "button", onclick: () => choose(c) }, make("span", { text: c.name }), make("small", { text: c.number })))), ...(q && !some.length ? [make("li", { text: "No channel matches." })] : []));
+}
+function kindOfWay() {
+  const w = way();
+  for (const f of document.querySelectorAll("[data-way]")) f.hidden = f.dataset.way !== w;
+  $("ok").hidden = w === "guide"; $("wrong").textContent = "";
+  $("channellabel").textContent = w === "series" ? "Only on this channel (or leave it for any)" : "Channel";
+  $("keepbox").hidden = !(w === "series" || (w === "time" && $("repeat").checked));
+  $("days").hidden = !$("repeat").checked; $("datebox").hidden = $("repeat").checked;
+  if (!picked) choose(null); else if (w === "guide") listing();
+}
+/** Opens the form: for something new, perhaps on a channel, or to change a rule. */
+function ask({ channel, rule } = {}) {
+  editing = rule || null;
+  const d = new Date(), t = m => { const x = new Date(d.getTime() + m * 60000); return `${two(x.getHours())}:${two(x.getMinutes())}`; };
+  $("maketitle").textContent = rule ? `Change ${rule.title}` : "Record something"; $("ok").textContent = rule ? "Save" : "Record";
+  $("ways").hidden = !!rule;
+  for (const r of document.querySelectorAll("input[name=way]")) r.checked = r.value === (rule ? (rule.timed ? "time" : "series") : "time");
+  $("title").value = rule && rule.timed ? rule.title : ""; $("series").value = rule && !rule.timed ? rule.title : ""; $("newonly").checked = !!rule && rule.new_only; $("keep").value = rule ? rule.keep : 0;
+  $("repeat").checked = !!rule && rule.timed; $("repeat").disabled = !!rule;
+  $("date").value = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+  const at = m => `${two(Math.floor(m / 60) % 24)}:${two(m % 60)}`;
+  $("from").value = rule && rule.timed ? at(rule.start) : t(0); $("to").value = rule && rule.timed ? at(rule.start + rule.length) : t(60);
+  const days = rule && rule.timed ? rule.days : 1 << (d.getDay() + 6) % 7;
+  $("days").replaceChildren(...WEEK.map((x, k) => make("label", {}, make("input", { type: "checkbox", value: 1 << k, checked: days >> k & 1 ? true : null }), make("span", { text: dayName.format(x) }))));
+  picked = channels.find(c => c.id === (channel || (rule && rule.channel))) || null;
+  kindOfWay(); choose(picked); if (!picked) seek();
+  $("make").showModal();
+}
+/** What the chosen channel shows, day by day. */
+async function listing() {
+  const c = picked, box = $("shows"), says = $("guidesays");
+  listed = c; box.replaceChildren();
+  if (!c) { says.textContent = "Choose a channel to see what it shows."; return; }
+  says.textContent = "Loading\u2026";
+  let all;
+  try { all = await get(`/api/shows/${c.id}`); } catch (e) { says.textContent = `The guide can't be loaded: ${e.message}`; return; }
+  if (listed !== c || way() !== "guide") return;
+  all.sort((a, b) => a[0] - b[0]);
+  says.textContent = all.length ? "" : c.guide ? "The guide has nothing for this channel." : shelf.has_guide ? "This channel isn't in your guide. You can record it by time." : "There's no TV guide yet. You can put one in under Settings, or record by time.";
+  let day = "";
+  for (const [from, to, title, sub, about, episode] of all) {
+    const d = dateName.format(new Date(from * 1000));
+    if (d !== day) box.append(make("li", { class: "day", text: d }));
+    day = d;
+    const again = shelf.rules.some(r => !r.timed && plain(r.title) === plain(title));
+    box.append(make("li", {}, make("span", {}, make("b", { text: `${time(from)}  ${title}` }), make("small", { text: [more({ sub, episode }), about].filter(Boolean).join(". ") })),
+      make("button", { type: "button", text: "Record", "aria-label": `Record ${title} at ${time(from)}`, onclick: e => take("/api/record", { channel: c.id, title, sub, about, episode, from, to }, e.target) }),
+      make("button", { type: "button", text: again ? "Series is on" : "Every episode", disabled: again || null, "aria-label": `Record every episode of ${title}`, onclick: e => take("/api/rule", { title, channel: c.id }, e.target) })));
+  }
+}
+async function take(path, what, button) {
+  button.disabled = true;
+  try { await send(path, what); button.textContent = "Planned"; $("wrong").textContent = ""; load(); } catch (e) { button.disabled = false; $("wrong").textContent = first(e.message) + "."; }
+}
+async function submit(e) {
+  e.preventDefault();
+  const w = way(), no = t => { $("wrong").textContent = t; };
+  if (w === "guide") return;
+  if (!picked && w === "time") { $("channel").focus(); return no("Choose a channel."); }
+  const id = editing ? editing.id : 0, keep = $("keep").valueAsNumber;
+  if (!$("keepbox").hidden && !$("keep").checkValidity()) return no("How many to keep has to be a number from 0 to 10000.");
+  let path = "/api/rule", what;
+  if (w === "series") {
+    if (!$("series").value.trim()) { $("series").focus(); return no("Put in the name of the series."); }
+    what = { id, title: $("series").value.trim(), channel: picked ? picked.id : "", new_only: $("newonly").checked, keep };
+  } else {
+    const [a, b] = [$("from").value, $("to").value].map(v => v.split(":").map(Number)), title = $("title").value.trim() || picked.name;
+    if (a.length < 2 || b.length < 2) return no("Put in when it begins and ends.");
+    const start = a[0] * 60 + a[1], end = b[0] * 60 + b[1], length = (end - start + 1440) % 1440;
+    if (!length) return no("It has to end at another time than it begins.");
+    if ($("repeat").checked) {
+      const days = [...$("days").querySelectorAll("input:checked")].reduce((n, x) => n + +x.value, 0);
+      if (!days) return no("Choose at least one day.");
+      what = { id, title, channel: picked.id, timed: true, days, start, length, keep };
+    } else {
+      const [y, m, d] = $("date").value.split("-").map(Number);
+      if (!d) { $("date").focus(); return no("Put in the date."); }
+      // What ends before it begins goes on past midnight.
+      const from = new Date(y, m - 1, d, a[0], a[1]).getTime() / 1000, to = new Date(y, m - 1, d + (end < start ? 1 : 0), b[0], b[1]).getTime() / 1000;
+      path = "/api/record"; what = { channel: picked.id, title, from, to, exact: true };
+    }
+  }
+  $("ok").disabled = true;
+  try { await send(path, what); $("make").close(); toast(editing ? "Saved" : "It's planned"); } catch (x) { no(first(x.message) + "."); }
+  $("ok").disabled = false;
+  load();
+}
+
+/* Playing */
+const kept = t => { try { return +localStorage[`at:${t.id}`] || 0; } catch { return 0; } };
+/** Plays a recording, also one that's still being made. The program gives it from any moment on. */
+class Film {
+  constructor(video) {
+    this.video = video; this.turn = 0; this.tape = null;
+    video.addEventListener("seeking", () => this.sought());
+    video.addEventListener("waiting", () => this.hop());
+    video.addEventListener("playing", () => this.say(""));
+    video.addEventListener("error", () => { if (this.tape && video.getAttribute("src")) this.say("The browser couldn't play it. You can save the file and play it elsewhere."); });
+    setInterval(() => { this.hop(); this.keep(); }, 1000);
+  }
+  say(text) { $("filmsays").textContent = text; }
+  length() { return this.tape.ms / 1000; }
+  keep() {
+    const v = this.video;
+    if (!this.tape || !this.ready || v.seeking) return;
+    // What's nearly over is seen, and begins anew the next time.
+    try { if (v.currentTime > 10 && v.currentTime < this.length() - 20) localStorage[`at:${this.tape.id}`] = Math.floor(v.currentTime); else if (v.currentTime >= this.length() - 20 && this.tape.state !== "recording") delete localStorage[`at:${this.tape.id}`]; } catch {}
+  }
+  gone(t) { if (this.tape && this.tape.id === t.id) this.close(); try { delete localStorage[`at:${t.id}`]; } catch {} }
+  /** There's news about it: it may have grown. */
+  renew() {
+    const t = this.tape && shelf.tapes.find(x => x.id === this.tape.id);
+    if (!t) return;
+    this.tape = t;
+    const s = this.source;
+    if (s && s.readyState === "open" && this.buffer && !this.buffer.updating && this.length() > s.duration) s.duration = this.length();
+  }
+  close() {
+    this.turn++; this.tape = null; this.ready = false;
+    if (this.stop) this.stop.abort();
+    this.video.removeAttribute("src"); this.video.load(); $("film").hidden = true;
+  }
+  async open(t, at = kept(t)) {
+    if (this.tape) this.close();
+    const Source = window.ManagedMediaSource || window.MediaSource, v = this.video;
+    $("film").hidden = false; $("filmname").textContent = called(t) + (more(t) ? `: ${more(t)}` : "");
+    $("again").hidden = !at; $("film").scrollIntoView({ block: "start" });
+    this.tape = t; this.buffer = null; this.kind = ""; this.queue = []; this.wants = at;
+    if (!Source) { v.src = `/recording/${t.id}.ts`; return; }
+    if (window.ManagedMediaSource) v.disableRemotePlayback = true;
+    this.say("Starting\u2026");
+    const s = this.source = new Source(), address = URL.createObjectURL(s), turn = ++this.turn;
+    v.src = address;
+    await new Promise(r => s.addEventListener("sourceopen", r, { once: true }));
+    URL.revokeObjectURL(address);
+    if (turn !== this.turn) return;
+    s.duration = Math.max(this.length(), 1);
+    if (at) v.currentTime = at;
+    this.fetch(at);
+    v.play().catch(() => this.say("Press play to start."));
+  }
+  has(at) { const b = this.video.buffered; for (let i = 0; i < b.length; i++) if (at >= b.start(i) - 0.1 && at < b.end(i)) return true; return false; }
+  ahead() { const b = this.video.buffered, at = this.video.currentTime; for (let i = 0; i < b.length; i++) if (at >= b.start(i) - 0.6 && at <= b.end(i)) return b.end(b.length - 1) - at; return 0; }
+  sought() {
+    const at = this.video.currentTime;
+    if (!this.source || !this.tape || this.has(at)) return;
+    // What's just about to come needn't be asked for.
+    if (this.reach !== undefined && at >= this.from && at < this.reach + 8) return;
+    clearTimeout(this.late); this.late = setTimeout(() => { if (this.tape && !this.has(this.video.currentTime)) this.fetch(this.video.currentTime); }, 150);
+  }
+  /** A short hole is where recording was interrupted. */
+  hop() {
+    const v = this.video, b = v.buffered;
+    if (!this.tape || v.paused || v.seeking || v.readyState > 2) return;
+    for (let i = 0; i < b.length; i++) if (b.start(i) > v.currentTime && b.start(i) - v.currentTime < 5) { v.currentTime = b.start(i) + 0.01; return; }
+  }
+  /** Until the buffer is free. */
+  async free() { while (this.buffer && this.buffer.updating) await new Promise(r => this.buffer.addEventListener("updateend", r, { once: true })); }
+  async fetch(at) {
+    const turn = ++this.turn, v = this.video, mine = () => turn === this.turn;
+    if (this.stop) this.stop.abort();
+    const stop = this.stop = new AbortController();
+    this.from = this.reach = at;
+    let last = at;
+    for (let tries = 0; mine(); tries++) {
+      try {
+        const r = await fetch(`/play/${this.tape.id}.mp4?at=${Math.floor(last * 1000)}`, { signal: stop.signal });
+        if (!r.ok) throw new Error((await r.text()).trim());
+        const base = Number(r.headers.get("X-Base")) / 90000;
+        this.from = Math.min(at, Number(r.headers.get("X-Start")) / 1000);
+        await this.free();
+        if (this.buffer) this.buffer.abort();
+        for await (const box of boxes(r.body)) {
+          // Enough for a minute is enough. The program waits meanwhile.
+          while (mine() && this.ahead() > 60) await new Promise(r => setTimeout(r, 500));
+          await this.free();
+          if (!mine()) return;
+          this.append(box, base);
+          await this.free();
+          if (!mine()) return;
+          this.ready = true; tries = 0;
+          const b = v.buffered; for (let i = 0; i < b.length; i++) if (b.end(i) > this.reach && b.start(i) <= this.reach + 5) this.reach = b.end(i);
+        }
+        if (!mine()) return;
+        last = this.reach;
+        // It was still being recorded, and went on since.
+        if (this.tape.state === "recording" || last < this.length() - 2) { await new Promise(r => setTimeout(r, 1000)); if (tries < 5) continue; }
+        await this.free();
+        if (mine() && this.source.readyState === "open") this.source.endOfStream();
+        return;
+      } catch (e) {
+        if (!mine()) return;
+        if (e.final || tries >= 5) { this.say(first(e.message) + "."); return; }
+        await new Promise(r => setTimeout(r, 1000)); last = Math.max(at, this.reach - 1);
+      }
+    }
+  }
+  append(box, base) {
+    const v = this.video, Source = window.ManagedMediaSource || window.MediaSource;
+    if (box.kind && box.kind !== this.kind) {
+      if (!Source.isTypeSupported(box.kind)) throw Object.assign(new Error("This browser can't play this kind of video"), { final: true });
+      if (!this.buffer) this.buffer = this.source.addSourceBuffer(box.kind); else this.buffer.changeType(box.kind);
+      this.kind = box.kind;
+    }
+    if (this.buffer.timestampOffset !== -base) this.buffer.timestampOffset = -base;
+    try { this.buffer.appendBuffer(box.data); }
+    catch (e) {
+      if (e.name !== "QuotaExceededError") throw e;
+      this.buffer.remove(0, Math.max(1, v.currentTime - 10)); this.buffer.addEventListener("updateend", () => { try { this.buffer.appendBuffer(box.data); } catch {} }, { once: true });
+      return;
+    }
+    const b = v.buffered;
+    if (b.length && v.currentTime - b.start(0) > 90) this.free().then(() => { if (this.buffer && !this.buffer.updating) this.buffer.remove(0, v.currentTime - 60); });
+  }
+}
+const film = new Film($("video"));
+$("close").addEventListener("click", () => { film.close(); draw(); });
+$("back").addEventListener("click", () => { $("video").currentTime = Math.max(0, $("video").currentTime - 10); });
+$("skip").addEventListener("click", () => { $("video").currentTime = Math.min(film.length() - 1, $("video").currentTime + 30); });
+$("again").addEventListener("click", () => { $("again").hidden = true; $("video").currentTime = 0; });
+
+$("new").addEventListener("click", () => ask());
+$("cancel").addEventListener("click", () => $("make").close());
+$("form").addEventListener("submit", submit);
+$("channel").addEventListener("input", seek);
+$("channel").addEventListener("focus", seek);
+$("repeat").addEventListener("change", kindOfWay);
+for (const r of document.querySelectorAll("input[name=way]")) r.addEventListener("change", kindOfWay);
+$("search").addEventListener("input", draw); $("left").addEventListener("change", draw);
+$("more").addEventListener("click", () => { everything = true; draw(); }); $("moreplanned").addEventListener("click", () => { allPlanned = true; draw(); });
+
+(async () => {
+  try { channels = (await get("/api/channels")).channels; for (const c of channels) c.plain = plain(c.name); } catch {}
+  await load();
+  const [what, id] = location.hash.slice(1).split("=");
+  history.replaceState(null, "", location.pathname);
+  if (what === "new" && shelf && shelf.may_change) ask({ channel: id });
+})();
+"##
+
+pub const STYLE: str = r##":root {
+  color-scheme: light dark;
+  --back: #f4f5f7; --page: #ffffff; --text: #16181d; --soft: #5b6270; --line: #dcdfe5; --press: #e9ebf0; --main: #a81d2b; --on-main: #ffffff; --tint: #fbeaec; --warn: #7a4b00; --warn-back: #fff4dc;
+  font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --back: #101216; --page: #191c22; --text: #eceef2; --soft: #a0a7b4; --line: #2c313a; --press: #262b34; --main: #e5626f; --on-main: #1a0508; --tint: #35191d; --warn: #ffd591; --warn-back: #33270f; }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--back); color: var(--text); }
+h1 { font-size: 1.375rem; line-height: 1.25; margin: 0; }
+h2 { font-size: 1.125rem; margin: 0; overflow-wrap: anywhere; }
+p { margin: 0; }
+button, input, select { font: inherit; color: inherit; }
+button, input:not([type=checkbox]):not([type=range]), select { min-height: 40px; border: 1px solid var(--line); border-radius: 8px; background: var(--page); padding: 0 12px; }
+button { cursor: pointer; white-space: nowrap; }
+@media (hover: hover) { button:hover:not(:disabled) { background: var(--press); } }
+button:disabled { opacity: .55; cursor: default; }
+button.main { background: var(--main); border-color: var(--main); color: var(--on-main); font-weight: 600; }
+@media (hover: hover) { button.main:hover:not(:disabled) { background: var(--main); filter: brightness(1.08); } }
+input[type=checkbox] { width: 18px; height: 18px; margin: 0; accent-color: var(--main); flex: none; }
+input::placeholder { color: var(--soft); opacity: 1; }
+:focus-visible { outline: 3px solid var(--main); outline-offset: 2px; }
+code { font: .875rem/1.4 ui-monospace, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+
+.top { background: var(--page); border-bottom: 1px solid var(--line); padding: 0 max(16px, env(safe-area-inset-left)); }
+.top nav { display: flex; gap: 24px; height: 48px; }
+.top { display: flex; align-items: center; gap: 28px; }
+.top nav { min-width: 0; scrollbar-width: none; }
+.brand { color: var(--main); font-weight: 700; }
+@media (max-width: 640px) { .brand { display: none; } }
+.top a { color: var(--soft); text-decoration: none; display: flex; align-items: center; border-block: 3px solid transparent; }
+@media (hover: hover) { .top a:hover { color: var(--text); } }
+.top a[aria-current] { color: var(--text); font-weight: 600; border-bottom-color: var(--main); }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.row.end { justify-content: flex-end; }
+
+.inner { position: relative; }
+.channel { position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: 12px; }
+.logo { width: 48px; height: 36px; flex: none; display: grid; place-items: center; border-radius: 6px; background: #30343d; color: #fff; font-size: .8125rem; font-weight: 600; overflow: hidden; }
+.logo img { width: 100%; height: 100%; object-fit: contain; padding: 3px; }
+.words { min-width: 0; flex: 1; display: grid; text-align: left; }
+.words > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.on { color: var(--soft); font-size: .875rem; }
+.number { font-variant-numeric: tabular-nums; }
+
+/* Watching */
+.watch { height: 100dvh; display: flex; flex-direction: column; }
+.watch main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 380px; }
+.stage { min-width: 0; overflow-y: auto; }
+.screen { position: relative; background: #000; color: #fff; display: grid; place-items: center; aspect-ratio: 16 / 9; max-height: calc(100dvh - 180px); width: 100%; }
+.screen:fullscreen { max-height: none; aspect-ratio: auto; }
+.screen video { position: absolute; inset: 0; width: 100%; height: 100%; }
+.says { position: relative; max-width: 44ch; padding: 10px 16px; margin: 16px; text-align: center; background: rgb(0 0 0 / .72); border-radius: 8px; }
+.start { position: relative; min-height: 56px; padding: 0 32px; background: #fff; color: #111; font-weight: 600; }
+.controls { position: absolute; inset: auto 0 0 0; display: flex; gap: 8px; align-items: center; padding: 32px 12px 12px; background: linear-gradient(transparent, rgb(0 0 0 / .75)); opacity: 0; pointer-events: none; transition: opacity .2s; }
+.screen.stirred .controls, .controls:focus-within { opacity: 1; pointer-events: auto; }
+.controls button { background: rgb(30 32 38 / .85); border-color: rgb(255 255 255 / .28); color: #fff; }
+@media (hover: hover) { .controls button:hover { background: rgb(66 70 80 / .95); } }
+.controls input { width: 110px; accent-color: #fff; }
+.controls :focus-visible, .start:focus-visible { outline-color: #fff; }
+.fill { flex: 1; }
+.about { padding: 16px 20px 24px; }
+.shows { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
+.shows li { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr); gap: 12px; color: var(--soft); }
+.shows li:first-child { color: var(--text); }
+.shows time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.side { display: flex; flex-direction: column; min-height: 0; background: var(--page); border-left: 1px solid var(--line); }
+.find { display: grid; gap: 8px; padding: 12px; border-bottom: 1px solid var(--line); }
+.find > * { width: 100%; min-width: 0; }
+.side .list { flex: 1; overflow-y: auto; min-height: 0; }
+.side .list p { padding: 20px 16px; color: var(--soft); }
+.side .channel { height: 64px; border: 0; border-radius: 0; background: none; padding: 0 12px; white-space: normal; }
+.side .channel:focus-visible { outline-offset: -3px; }
+.side .channel[aria-current] { background: var(--tint); }
+.side .channel[aria-current] .name { font-weight: 600; }
+.side .number { width: 4.5ch; color: var(--soft); text-align: right; flex: none; }
+.gone { height: 3px; margin-top: 4px; background: var(--line); border-radius: 2px; }
+.gone i { display: block; height: 100%; background: var(--main); border-radius: 2px; }
+@media (max-width: 860px) {
+  .watch main { grid-template-columns: none; grid-template-rows: auto minmax(0, 1fr); }
+  .stage { overflow: visible; }
+  .screen { max-height: 45dvh; }
+  .about { padding: 10px 16px 12px; }
+  .about h1 { font-size: 1.125rem; }
+  .shows { margin-top: 4px; }
+  .shows li:nth-child(n + 3) { display: none; }
+  .side { border-left: 0; border-top: 1px solid var(--line); }
+  .find { grid-template-columns: minmax(0, 1fr) minmax(0, .7fr); padding: 8px 12px; }
+  .controls input { display: none; }
+}
+/* A phone on its side is all picture. */
+@media (max-height: 480px) and (orientation: landscape) and (max-width: 960px) {
+  .watch main { grid-template-columns: minmax(0, 1fr) 260px; grid-template-rows: none; }
+  .screen { max-height: calc(100dvh - 48px); height: calc(100dvh - 48px); aspect-ratio: auto; }
+  .about { display: none; }
+  .find { grid-template-columns: 1fr; }
+}
+
+/* Choosing channels */
+.manage main { max-width: 1080px; margin: 0 auto; padding: 20px 16px 64px; }
+.locked { max-width: 60ch; padding: 24px 0; }
+.head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.counts { color: var(--soft); margin-top: 2px; }
+.notes { margin: 16px 0 0; padding: 10px 16px 10px 32px; background: var(--warn-back); color: var(--warn); border-radius: 8px; }
+.addresses { margin: 16px 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px 32px; }
+.addresses dt { color: var(--soft); font-size: .875rem; }
+.addresses dd { margin: 2px 0 0; display: flex; gap: 12px; align-items: center; }
+.groups { border-block: 1px solid var(--line); padding: 4px 0; }
+.groups summary { cursor: pointer; padding: 8px 0; font-weight: 600; }
+.groups summary span { font-weight: 400; color: var(--soft); }
+.groups p { color: var(--soft); margin-bottom: 10px; }
+.groups ul { list-style: none; margin: 12px 0; padding: 0; max-height: 320px; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0 24px; }
+.groups label { display: flex; gap: 10px; align-items: center; min-height: 36px; cursor: pointer; }
+.groups label span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.of { margin-left: auto; color: var(--soft); font-size: .875rem; white-space: nowrap; }
+.bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 16px; }
+.bar input[type=search] { flex: 1 1 220px; min-width: 0; }
+.bar select { min-width: 0; max-width: 100%; }
+.chosen { position: sticky; top: 0; z-index: 2; min-height: 56px; margin-top: 4px; padding: 8px 12px; background: var(--back); }
+.chosen > label { display: flex; gap: 12px; align-items: center; margin-right: 12px; cursor: pointer; }
+.chosen input[type=number] { width: 88px; }
+.manage .list { background: var(--page); border: 1px solid var(--line); border-radius: 10px; min-height: 58px; }
+.manage .channel { height: 56px; padding: 0 12px; border-bottom: 1px solid var(--line); }
+.manage .channel.target { box-shadow: inset 0 3px 0 var(--main); }
+.manage .channel.off .words, .manage .channel.off .logo, .manage .channel.off .guide { opacity: .6; }
+.grip { cursor: grab; color: var(--soft); font-size: 1.25rem; width: 20px; text-align: center; user-select: none; flex: none; }
+.grip:not([draggable]) { visibility: hidden; }
+.manage input.number { width: 72px; text-align: right; padding: 0 8px; flex: none; }
+.manage input.number:disabled { opacity: .45; }
+.guide { flex: 0 1 240px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); font-size: .875rem; }
+.guide.lacks { color: var(--warn); }
+.off .guide.lacks { color: var(--soft); }
+.tag { font-size: .8125rem; color: var(--soft); white-space: nowrap; }
+.none { padding: 18px 16px; color: var(--soft); }
+dialog { width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); border: 1px solid var(--line); border-radius: 12px; padding: 0; background: var(--page); color: var(--text); }
+dialog::backdrop { background: rgb(0 0 0 / .5); }
+dialog form { padding: 20px; display: grid; gap: 14px; }
+dialog label { display: grid; gap: 4px; font-size: .875rem; color: var(--soft); }
+dialog input { width: 100%; font-size: 1rem; color: var(--text); }
+fieldset { border: 0; border-top: 1px solid var(--line); padding: 12px 0 0; margin: 0; display: grid; gap: 8px; min-width: 0; }
+legend { font-weight: 600; padding: 0 8px 0 0; }
+fieldset p { color: var(--soft); font-size: .9375rem; overflow-wrap: anywhere; }
+.found { list-style: none; margin: 0; padding: 0; max-height: 210px; overflow-y: auto; }
+.found:empty { display: none; }
+.found li { display: flex; gap: 8px; align-items: center; min-height: 40px; }
+.found li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.found li > button:only-child { flex: 1; min-width: 0; display: flex; justify-content: space-between; align-items: center; gap: 12px; border-color: transparent; padding: 0 8px; }
+.found button span, .found button small { overflow: hidden; text-overflow: ellipsis; }
+.found small { color: var(--soft); }
+.wrong { color: var(--main); }
+.wrong:empty { display: none; }
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 24px); max-width: calc(100vw - 32px); padding: 10px 18px; border-radius: 8px; background: var(--text); color: var(--page); opacity: 0; pointer-events: none; transition: opacity .15s, transform .15s; }
+.toast.up { opacity: 1; transform: translate(-50%, 0); }
+.toast.wrong { background: var(--main); color: var(--on-main); }
+@media (max-width: 720px) {
+  .guide, .grip, .tag { display: none; }
+  .manage .channel { gap: 8px; padding: 0 8px; }
+  .manage .logo { width: 36px; height: 30px; }
+  .manage input.number { width: 56px; }
+  .manage .channel button { padding: 0 9px; }
+}
+@media (max-width: 480px) { .manage .logo { display: none; } }
+
+/* Settings */
+.manage main.narrow { max-width: 640px; padding-bottom: 0; }
+.settings section, .settings details { padding: 20px 0; border-bottom: 1px solid var(--line); }
+.settings section, .settings details div { display: grid; gap: 6px; }
+.settings h2, .settings summary { font-size: 1.125rem; font-weight: 600; margin-bottom: 4px; }
+.settings summary { cursor: pointer; }
+.settings input[type=number] { justify-self: start; }
+.settings label { font-weight: 500; margin-top: 10px; }
+.settings p { color: var(--soft); font-size: .9375rem; }
+.settings input:not([type=checkbox]):not([type=number]), .settings textarea { width: 100%; }
+.settings input[type=number] { width: 120px; }
+.settings textarea { font: inherit; color: inherit; border: 1px solid var(--line); border-radius: 8px; background: var(--page); padding: 8px 12px; resize: vertical; }
+.settings .check { display: flex; gap: 10px; align-items: center; min-height: 32px; cursor: pointer; }
+.settings .check + p { padding-left: 28px; }
+.settings .found-now { color: var(--text); margin-top: 8px; }
+.settings a, .side .list a { color: var(--main); }
+.found-now .note { display: block; margin-top: 4px; color: var(--warn); }
+.settings .file { padding: 16px 0; }
+.save { position: sticky; bottom: 0; display: flex; gap: 8px; align-items: center; padding: 12px 0 max(12px, env(safe-area-inset-bottom)); background: var(--back); }
+.save p { flex: 1; }
+.settings .save .wrong { color: var(--main); }
+
+/* Recordings */
+.top nav { overflow-x: auto; }
+.title { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.title h1 { flex: 1 1 auto; }
+#taped { color: var(--main); font-weight: 600; }
+#taped:empty { display: none; }
+.offer { padding: 20px; display: grid; gap: 14px; }
+.offer .found { max-height: 50dvh; }
+.offer a, .recordings .tapes a:not(.button) { color: var(--main); }
+.recordings section { margin-top: 28px; }
+.recordings > .head { margin-top: 4px; }
+.recordings .head { align-items: center; flex-wrap: wrap; }
+.plainnote { padding: 10px 16px; }
+.tapes { list-style: none; margin: 10px 0 0; padding: 0; background: var(--page); border: 1px solid var(--line); border-radius: 10px; }
+.tapes li { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 12px 16px; border-top: 1px solid var(--line); }
+.tapes li:first-child { border-top: 0; }
+.tapes li.none { color: var(--soft); padding: 18px 16px; }
+.tapes .words { flex: 1 1 280px; gap: 2px; }
+.tapes .words > * { white-space: normal; overflow-wrap: anywhere; }
+.tapes .name { font-weight: 600; }
+.tapes .bad { color: var(--warn); font-size: .9375rem; }
+.tapes li.off .words { opacity: .65; }
+.tapes summary { cursor: pointer; color: var(--soft); font-size: .875rem; min-height: 28px; align-content: center; }
+.tapes details p { font-size: .9375rem; max-width: 70ch; }
+.tapes .gone { width: min(240px, 100%); }
+.does { display: flex; flex-wrap: wrap; gap: 8px; }
+.does:empty { display: none; }
+a.button { min-height: 40px; border: 1px solid var(--line); border-radius: 8px; padding: 0 12px; display: inline-flex; align-items: center; color: inherit; text-decoration: none; }
+@media (hover: hover) { a.button:hover { background: var(--press); } }
+.recordings section > button { margin-top: 10px; }
+.recordings section.film { margin: 0 0 24px; background: var(--page); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.film video { display: block; width: 100%; aspect-ratio: 16 / 9; max-height: 70dvh; background: #000; }
+.filmbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 16px; }
+.filmbar .words { flex: 1 1 240px; }
+.filmbar .words > * { white-space: normal; }
+.filmbar p { color: var(--soft); }
+.filmbar p:empty { display: none; }
+.tick, dialog .tick, .ways label, .days label { display: flex; gap: 8px; align-items: center; min-height: 36px; cursor: pointer; }
+dialog .tick, .ways label { font-size: 1rem; color: var(--text); }
+dialog .tick input, .ways input, .days input { width: 18px; height: 18px; min-height: 0; flex: none; accent-color: var(--main); margin: 0; }
+.ways, .days { display: flex; flex-wrap: wrap; gap: 4px 20px; }
+.days { gap: 4px 14px; }
+.days label { color: var(--text); font-size: 1rem; }
+.pick, .fields { display: grid; gap: 8px; min-width: 0; }
+.fields { gap: 14px; }
+.pick label { color: var(--soft); font-size: .875rem; }
+#chosen { font-weight: 600; color: var(--text); }
+#chosen:empty, #guidesays:empty { display: none; }
+.times { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 12px; }
+#keepbox input { width: 120px; }
+.shows-found { max-height: 45dvh; }
+.shows-found li { flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--line); }
+.shows-found li.day { font-weight: 600; border: 0; padding-top: 14px; min-height: 0; }
+.shows-found li > span { flex: 1 1 220px; display: grid; }
+.shows-found b { font-weight: 500; }
+@media (max-width: 480px) { .top nav { gap: 12px; font-size: .9375rem; } .does { width: 100%; } }
+
+/* The log */
+.log h1 { flex: 1; }
+.log .row { margin: 16px 0; }
+.log input[type=search] { flex: 1 1 220px; }
+.log label { display: flex; gap: 8px; align-items: center; min-height: 40px; cursor: pointer; }
+.log a.save-all { color: var(--main); }
+.lines { list-style: none; margin: 0; padding: 0; }
+.lines li { display: grid; grid-template-columns: 10ch 1fr; gap: 4px 16px; padding: 8px 12px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.lines time { color: var(--soft); font-variant-numeric: tabular-nums; }
+.lines .bad { background: var(--page); box-shadow: inset 4px 0 var(--main); }
+.lines .bad span { font-weight: 600; }
+.lines .day { display: block; font-weight: 600; padding-top: 20px; border-top: 0; }
+@media (max-width: 560px) { .lines li { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+"##

@@ -1,0 +1,367 @@
+/// What's to be recorded, what repeats, and what there is already.
+namespace heparin.plan
+
+/// How far ahead it plans what repeats, in days.
+pub const DAYS: i64 = 14
+/// Nothing is recorded for longer than this, in seconds.
+pub const LONGEST: i64 = 43200
+/// A guide moves shows a little now and then. Up to this many seconds it's still the same one.
+const MOVED: i64 = 1800
+
+/// Something that's recorded again and again: a show wherever the guide has it, or certain hours on certain days.
+@derive(std.Json)
+pub struct Rule {
+    id: u64 = 0,
+    /// What the guide calls it, or the name for what's recorded by the clock.
+    title: str = "",
+    /// Only on this channel. Without one, on any.
+    channel: str = "",
+    /// It goes by the clock and not by the guide.
+    timed: bool = false,
+    /// The days: 1 for Monday, 2 for Tuesday, 4 for Wednesday, and so on, added up.
+    days: u64 = 127,
+    /// When it begins, in minutes after midnight, and how many minutes it takes.
+    start: u64 = 0,
+    length: u64 = 60,
+    /// Leaves out what the guide calls a repeat.
+    new_only: bool = false,
+    /// Keeps only so many of them, the newest. 0 keeps all.
+    keep: u64 = 0,
+}
+
+/// Something that's recorded once.
+@derive(std.Json)
+pub struct Single {
+    id: u64 = 0,
+    channel: str,
+    title: str = "",
+    sub: str = "",
+    about: str = "",
+    episode: str = "",
+    from: i64,
+    to: i64,
+    /// Someone chose these times, so nothing is added before and after.
+    exact: bool = false,
+}
+
+/// A show in the guide that a rule asks for. `channel` is what the guide calls the channel.
+@derive(std.Json)
+pub struct Airing { rule: u64, channel: str, title: str, sub: str = "", about: str = "", episode: str = "", from: i64, to: i64, again: bool = false }
+
+/// Something that's going to be recorded, or that would be if there wasn't a reason not to.
+@derive(std.Json)
+pub struct Item {
+    key: str,
+    rule: u64 = 0,
+    single: u64 = 0,
+    channel: str,
+    name: str = "",
+    title: str = "",
+    sub: str = "",
+    about: str = "",
+    episode: str = "",
+    from: i64,
+    to: i64,
+    /// When recording begins and ends.
+    begins: i64,
+    ends: i64,
+    /// Why it isn't recorded: someone took it out (`skipped`), it's there already (`had`), it's a repeat (`again`), or it
+    /// comes again on another channel at the same time (`same`).
+    why: str = "",
+    /// There are more at the same time than the provider allows.
+    clash: bool = false,
+}
+
+/// A recording: being made, or finished in one way or another.
+@derive(std.Json)
+pub struct Tape {
+    id: u64,
+    key: str,
+    rule: u64 = 0,
+    channel: str,
+    name: str = "",
+    title: str = "",
+    sub: str = "",
+    about: str = "",
+    episode: str = "",
+    from: i64,
+    to: i64,
+    begins: i64,
+    ends: i64,
+    /// `recording`, `done`, or `failed` if there's nothing to watch.
+    state: str = "recording",
+    /// When it really began.
+    began: i64 = 0,
+    file: str = "",
+    bytes: u64 = 0,
+    ms: u64 = 0,
+    /// What went wrong, or is going wrong now.
+    trouble: str = "",
+}
+
+/// Someone took this out of what a rule asks for.
+@derive(std.Json)
+pub struct Skip { rule: u64, channel: str, from: i64 }
+
+/// All that's kept in `recordings.json`.
+@derive(std.Json)
+pub struct Book {
+    next: u64 = 1,
+    rules: Vec<Rule> = [],
+    singles: Vec<Single> = [],
+    skips: Vec<Skip> = [],
+    tapes: Vec<Tape> = [],
+    /// The episodes that rules have recorded, so that they aren't recorded again after they're deleted.
+    had: Vec<str> = [],
+}
+
+fn near(a: i64, b: i64) -> bool { a - b <= MOVED && b - a <= MOVED }
+
+/// What tells one episode of a show from the others, or nothing if the guide doesn't.
+pub fn episode_mark(title: str, sub: str, episode: str) -> str {
+    let what = if episode != "" { episode.clone() } else { sub.trim() }
+    if what == "" { "" } else { "${heparin.m3u.lower(title)}|${heparin.m3u.lower(what)}" }
+}
+
+/// The time in seconds since 1970 of so many minutes after midnight, on the day `days` after 1970 began, where this computer is.
+pub fn moment(days: i64, minutes: i64) -> i64 needs { std.sys.Clock } {
+    let plain = days * 86400 + minutes * 60
+    // The clocks change now and then, so what counts is how it is at that moment.
+    let t = plain - (std.sys.Clock.zone_offset(std.time.Timestamp { ns: plain * 1000000000 }) ?? 0)
+    plain - (std.sys.Clock.zone_offset(std.time.Timestamp { ns: t * 1000000000 }) ?? 0)
+}
+
+/// The day it is here at `t`, counted from 1970.
+pub fn day_of(t: i64) -> i64 needs { std.sys.Clock } {
+    let s = t + (std.sys.Clock.zone_offset(std.time.Timestamp { ns: t * 1000000000 }) ?? 0)
+    if s >= 0 { s / 86400 } else { (s - 86399) / 86400 }
+}
+
+/// What's wrong with a rule, or nothing.
+pub fn wrong_rule(r: Rule) -> str {
+    if r.title.trim() == "" { return "it needs a name" }
+    if r.title.len() > 300 { return "the name is too long" }
+    if r.keep > 10000 { return "that's too many to keep" }
+    if !r.timed { return "" }
+    if r.channel == "" { return "choose a channel" }
+    if r.days == 0 || r.days > 127 { return "choose at least one day" }
+    if r.start >= 1440 { return "it can't begin then" }
+    if r.length == 0 || r.length.to_i64() * 60 > LONGEST { return "it has to take from 1 minute to 12 hours" }
+    ""
+}
+
+pub fn wrong_single(s: Single, now: i64) -> str {
+    if s.to <= s.from { return "it ends before it begins" }
+    if s.to - s.from > LONGEST { return "it can't take more than 12 hours" }
+    if s.to <= now { return "that's over already" }
+    if s.from > now + 366 * 86400 { return "that's too far ahead" }
+    if s.title.len() > 300 || s.sub.len() > 600 || s.about.len() > 4000 || s.episode.len() > 100 { return "that's too long" }
+    ""
+}
+
+/// What the plan needs to know of the channels: what's in the playlist, by its id, and which one stands for a channel of the guide.
+pub struct Known { names: Map<str, str>, guides: Map<str, str>, by_guide: Map<str, Vec<str>> }
+
+/// How the times of the guide are widened, in seconds, and how many channels can come at once (0: any number).
+@derive(Copy)
+pub struct Ways { before: i64, after: i64, streams: u64 }
+
+/// Whether there's a recording of `i` already, finished or not.
+pub fn Book.tape_of(b: Book, i: Item) -> Option<u64> {
+    for k in 0..b.tapes.len() {
+        let t = b.tapes[k]
+        if t.key == i.key { return .Some(k) }
+        if i.rule > 0 && t.rule == i.rule && t.channel == i.channel && t.title == i.title && near(t.from, i.from) { return .Some(k) }
+    }
+    .None
+}
+
+/// All that's going to be recorded from `now` on, the earliest first.
+pub fn Book.items(b: Book, coming: [Airing], known: Known, ways: Ways, now: i64) -> Vec<Item> needs { std.sys.Clock } {
+    let out: Vec<Item> = []
+    for s in b.singles {
+        let (before, after) = if s.exact { (0i64, 0i64) } else { (ways.before, ways.after) }
+        if s.to + after <= now { continue }
+        out.push(Item {
+            key: "s${s.id}", single: s.id, channel: s.channel.clone(), title: s.title.clone(), sub: s.sub.clone(), about: s.about.clone(), episode: s.episode.clone(),
+            from: s.from, to: s.to, begins: s.from - before, ends: s.to + after,
+        })
+    }
+    let today = day_of(now)
+    for r in b.rules {
+        if !r.timed { continue }
+        for d in 0..(DAYS + 1).to_u64() {
+            // Yesterday's may still be going on.
+            let day = today - 1 + d.to_i64()
+            // 1970 began on a Thursday.
+            if r.days & (1u64 << ((day + 3) % 7).to_u64()) == 0 { continue }
+            let from = moment(day, r.start.to_i64())
+            let to = from + r.length.to_i64() * 60
+            if to <= now { continue }
+            out.push(Item { key: "r${r.id}-$from", rule: r.id, channel: r.channel.clone(), title: r.title.clone(), from, to, begins: from, ends: to })
+        }
+    }
+    for a in coming {
+        if a.to + ways.after <= now { continue }
+        let which: Option<u64> = .None
+        for k in 0..b.rules.len() { if b.rules[k].id == a.rule && !b.rules[k].timed { which = .Some(k) } }
+        let .Some(k) = which else { continue }
+        let r = b.rules[k]
+        // Of several channels with the same guide, the first stands for all.
+        let channel = ""
+        if r.channel == "" {
+            if known.by_guide.get_view(a.channel) is .Some(l) { channel = l[0].clone() }
+        } else {
+            let guide = known.guides.lookup(r.channel) ?? ""
+            if guide == a.channel { channel = r.channel.clone() }
+        }
+        if channel == "" { continue }
+        let i = Item {
+            key: "r${r.id}-$channel-${a.from}", rule: r.id, channel, title: a.title.clone(), sub: a.sub.clone(), about: a.about.clone(), episode: a.episode.clone(),
+            from: a.from, to: a.to, begins: a.from - ways.before, ends: a.to + ways.after,
+        }
+        if a.again && r.new_only { i.why = "again" }
+        out.push(move i)
+    }
+    out.sort_by { x, y => x.begins.cmp(y.begins) }
+
+    let had = Set.new<str>()
+    for h in b.had { had.insert(h.clone()) }
+    let taken = Set.new<str>()
+    for n in 0..out.len() {
+        out[n].name = known.names.lookup(out[n].channel) ?? ""
+        if out[n].rule == 0 { continue }
+        // What's being made or has been made stays as it is.
+        if b.tape_of(out[n]).is_some() { continue }
+        for s in b.skips { if s.rule == out[n].rule && s.channel == out[n].channel && near(s.from, out[n].from) { out[n].why = "skipped" } }
+        if out[n].why != "" { continue }
+        let timed = false
+        for r in b.rules { if r.id == out[n].rule { timed = r.timed } }
+        if timed { continue }
+        let mark = episode_mark(out[n].title, out[n].sub, out[n].episode)
+        if mark != "" {
+            if had.contains(mark) { out[n].why = "had" } else if !taken.insert(mark) { out[n].why = "had" }
+        }
+        // The same at the same time elsewhere.
+        for m in 0..n { if out[m].rule == out[n].rule && out[m].why == "" && out[m].from == out[n].from && out[n].why == "" { out[n].why = "same" } }
+    }
+    clashes(mut out, ways.streams)
+    out
+}
+
+/// Marks those that come when all the streams that the provider allows are taken by earlier ones.
+fn clashes(mut items: Vec<Item>, streams: u64) {
+    if streams == 0 { return }
+    for n in 0..items.len() {
+        if items[n].why != "" { continue }
+        let others = Set.new<str>()
+        for m in 0..n { if items[m].why == "" && !items[m].clash && items[m].ends > items[n].begins && items[m].channel != items[n].channel { others.insert(items[m].channel.clone()) } }
+        if others.len() >= streams { items[n].clash = true }
+    }
+}
+
+/// `text` as part of the name of a file, on any system.
+pub fn file_name(text: str, most: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    for c in std.bytes.of_str(text) {
+        if out.len() >= most && (c < 128 || c >= 192) { break }
+        let bad = c < 32 || c == 127 || c == 34 || c == 42 || c == 47 || c == 58 || c == 60 || c == 62 || c == 63 || c == 92 || c == 124
+        let space = bad || c == 32
+        if space && (out.len() == 0 || out.byte(out.len() - 1) == 32) { continue }
+        out.push_byte(if space { 32 } else { c })
+    }
+    let s = (out.to_str() ?? "").trim()
+    // A dot at the start hides it, and Windows drops those at the end.
+    while s.starts_with(".") { s = s[1..].trim() }
+    while s.ends_with(".") { s = s[..s.len() - 1].trim() }
+    if s == "" { "Recording" } else { s }
+}
+
+/// Where a recording goes, under the folder for them and without the ending. Plex and others know shows by such names.
+pub fn place(t: Tape, at: std.time.DateTime) -> str {
+    let show = file_name(if t.title != "" { t.title } else { t.name }, 100)
+    let sub = if t.sub != "" { " - ${file_name(t.sub, 80)}" } else { "" }
+    let e = t.episode.find("E") ?? 0
+    if e > 1 && t.episode.len() > e + 1 && t.episode.byte(0) == 83 { return "$show/Season ${t.episode[1..e]}/$show - ${file_name(t.episode, 40)}$sub" }
+    "$show/$show - ${std.time.format_civil(at, "%Y-%m-%d %H.%M")}$sub"
+}
+
+fn some_channels() -> Known {
+    let k = Known { names: Map.new<str, str>(), guides: Map.new<str, str>(), by_guide: Map.new<str, Vec<str>>() }
+    for (id, guide) in [("a", "one.tv"), ("b", "two.tv"), ("c", "one.tv")] { k.names.insert(id.clone(), "Channel $id"); k.guides.insert(id.clone(), guide.clone()) }
+    k.by_guide.insert("one.tv", ["a", "c"])
+    k.by_guide.insert("two.tv", ["b"])
+    k
+}
+
+fn airing(channel: str, sub: str, from: i64) -> Airing { Airing { rule: 1, channel: channel.clone(), title: "Boats", sub: sub.clone(), from, to: from + 3600 } }
+
+fn one(id: u64, channel: str, from: i64) -> Single { Single { id, channel: channel.clone(), from: from * 3600, to: from * 3600 + 5400, exact: true } }
+
+fn said(items: Vec<Item>) -> str {
+    let out: Vec<str> = []
+    for i in items { out.push("${i.channel}${i.from / 3600}${if i.why == "" { "" } else { ":${i.why}" }}${if i.clash { "!" } else { "" }}") }
+    std.text.join(out, " ")
+}
+
+test "a series: each episode once, and on the first of several channels" {
+    provide { std.sys.Clock.Live } {
+        let b = Book { rules: [Rule { id: 1, title: "Boats" }], had: ["boats|the end"] }
+        let ways = Ways { before: 60, after: 120, streams: 0 }
+        let coming = [airing("one.tv", "First", 36000), airing("two.tv", "First", 72000), airing("one.tv", "The End", 108000), airing("two.tv", "", 144000), airing("one.tv", "", 144000), airing("three.tv", "x", 1000000)]
+        let all = b.items(coming, some_channels(), ways, 0)
+        assert said(all) == "a10 b20:had a30:had b40 a40:same"
+        assert all[0].begins == 35940 && all[0].ends == 39720 && all[0].name == "Channel a"
+        // Someone takes one out, and the guide then moves it a little.
+        b.skips.push(Skip { rule: 1, channel: "a", from: 35400 })
+        assert said(b.items(coming, some_channels(), ways, 0)) == "a10:skipped b20 a30:had b40 a40:same"
+        // On one channel only, and no repeats.
+        b.rules[0].channel = "c"
+        b.rules[0].new_only = true
+        let more = [airing("one.tv", "New", 36000), Airing { rule: 1, channel: "one.tv", title: "Boats", from: 72000, to: 75600, again: true }, airing("two.tv", "Other", 3600)]
+        assert said(b.items(more, some_channels(), ways, 0)) == "c10 c20:again"
+        // It's over once what's added at the end is, too.
+        assert b.items(more, some_channels(), ways, 39719).len() == 2 && b.items(more, some_channels(), ways, 39720).len() == 1
+    }
+}
+
+test "more at once than the provider allows" {
+    provide { std.sys.Clock.Live } {
+        let b = Book { singles: [one(1, "a", 10), one(2, "b", 11), one(3, "a", 11), one(4, "c", 11), one(5, "b", 13)] }
+        assert said(b.items([], some_channels(), Ways { before: 0, after: 0, streams: 2 }, 0)) == "a10 b11 a11 c11! b13"
+        assert said(b.items([], some_channels(), Ways { before: 0, after: 0, streams: 1 }, 0)) == "a10 b11! a11 c11! b13"
+    }
+}
+
+test "by the clock" {
+    provide { std.sys.Clock.Live } {
+        // Mondays and Tuesdays from 23:30 for an hour, seen from a Sunday noon.
+        let b = Book { rules: [Rule { id: 7, title: "Late", channel: "b", timed: true, days: 3, start: 1410, length: 60 }] }
+        let sunday = std.time.days_from_civil(std.time.date(2026, 12, 27)?)
+        let ways = Ways { before: 60, after: 60, streams: 0 }
+        let all = b.items([], some_channels(), ways, moment(sunday, 720))
+        assert all.len() == 4 && all[0].from == moment(sunday + 1, 1410) && all[1].from == moment(sunday + 2, 1410) && all[2].from == moment(sunday + 8, 1410)
+        assert all[0].begins == all[0].from && all[0].ends == all[0].from + 3600
+        // After midnight, Monday's is still going on.
+        assert b.items([], some_channels(), ways, moment(sunday + 2, 10))[0].from == all[0].from
+        // The clock on the wall counts, also when it's put back or forward.
+        for d in 0..400 {
+            let t = moment(sunday + d.to_i64(), 1410)
+            let here = std.time.local(std.time.Timestamp { ns: t * 1000000000 })?
+            assert here.time.hour == 23 && here.time.minute == 30 && day_of(t) == sunday + d.to_i64()
+        }
+        assert wrong_rule(b.rules[0]) == "" && wrong_rule(Rule { title: "x", timed: true, channel: "a", days: 0 }) != "" && wrong_rule(Rule {}) != ""
+    }
+}
+
+test "names of files" {
+    assert file_name("AC/DC: Live?  \"Now\"", 100) == "AC DC Live Now" && file_name("../..", 100) == "Recording" && file_name("...a.", 100) == "a" && file_name("éé", 3) == "éé"
+    let t = Tape { id: 1, key: "", channel: "a", name: "Channel a", title: "Boats", sub: "The / End", episode: "S02E05", from: 0, to: 0, begins: 0, ends: 0 }
+    let at = std.time.utc(std.time.Timestamp { ns: 1798306200000000000 })
+    assert place(t, at) == "Boats/Season 02/Boats - S02E05 - The End"
+    t.episode = ""
+    assert place(t, at) == "Boats/Boats - 2026-12-26 17.30 - The End"
+    t.title = ""
+    t.sub = ""
+    assert place(t, at) == "Channel a/Channel a - 2026-12-26 17.30"
+}

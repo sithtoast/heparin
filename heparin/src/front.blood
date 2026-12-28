@@ -1,0 +1,1075 @@
+/// What players talk to. It hands out the playlist and the guide, and passes on the channels. Each channel that someone
+/// watches runs as a program of its own (`heparin.channel`), so that trouble with one can't hold up the others. This one
+/// never waits for anything: one thread, one readiness queue, every socket non-blocking.
+namespace heparin.front
+
+const MS: u64 = 1000000
+/// A channel goes on this long after its last viewer left, for those who come back.
+const LINGER: u64 = 15000
+/// How long someone may take to say what they want.
+const PATIENCE: u64 = 15000
+const PIECE: u64 = 262144
+const TURN: u64 = 1048576
+const MOST_CLIENTS: u64 = 500
+/// The most that a change may say.
+const MOST_BODY: u64 = 4194304
+/// Marks the listener that only this computer reaches.
+const LOG_PIECE: u64 = 400000
+const MOST_NOTES: u64 = 120
+const OWN: u64 = relay.LISTENER + 1
+/// Changes often come several at a time, so the guide is made again this long after the last one.
+const SETTLE: u64 = 1000
+
+@derive(Copy, Eq)
+enum Stage {
+    /// Hasn't said yet what it wants.
+    Asking,
+    /// Gets what's in `out` and `file`, and that's it.
+    Answer,
+    /// Wants a channel that has no port yet.
+    Waiting,
+    Dialing,
+    Streaming,
+}
+
+pub struct Client {
+    stage: Stage = .Asking,
+    since: u64 = 0,
+    request: std.bytes.Bytes,
+    out: std.bytes.Bytes,
+    at: u64 = 0,
+    /// Its socket is full, and that's what is watched.
+    blocked: bool = false,
+    waits_to_write: bool = false,
+    channel: str = "",
+    /// Wants it as a browser plays it.
+    web: bool = false,
+    /// Is this program itself, which makes a channel ready for browsers.
+    inner: bool = false,
+    /// It's on this computer.
+    own: bool = false,
+    tries: u64 = 0,
+    /// The connection to the channel's program, or -1.
+    up: i32 = -1,
+    paused: bool = false,
+    passed: u64 = 0,
+    /// The file it gets, or -1.
+    file: i32 = -1,
+    file_at: u64 = 0,
+    file_end: u64 = 0,
+    /// What it calls itself, and when it began to watch, for the log.
+    agent: str = "",
+    began: u64 = 0,
+    /// It's this program itself, which records.
+    records: bool = false,
+    /// It wants a recording and not a channel.
+    wish: Option<Wish> = .None,
+}
+
+/// How a channel comes: the usual length of its longest pauses in milliseconds, or 1 if it comes evenly.
+@derive(std.Json)
+priv struct Pace { id: str, pause: u64 }
+
+/// What was learned about channels while they were watched.
+@derive(std.Json)
+priv struct Paces { list: Vec<Pace> = [] }
+
+/// A channel that's running, or what makes it ready for browsers. The second gets its stream from the first, so the provider
+/// only ever sees one.
+pub struct Run {
+    id: str,
+    web: bool = false,
+    name: str,
+    child: std.sys.IoChild,
+    line: std.bytes.Bytes,
+    /// Where it listens, once it has said so.
+    port: u16 = 0,
+    /// The last thing it said about how it's going, as JSON.
+    status: str = "{}",
+    trouble: str = "",
+    /// When the last viewer was there.
+    watched: u64,
+}
+
+pub linear struct Front {
+    path: str,
+    folder: str,
+    settings: heparin.Settings,
+    program: str,
+    /// The channels as the provider has them, what was changed, and what comes of it.
+    base: heparin.lineup.Lineup,
+    edits: heparin.edits.Edits,
+    rows: Vec<heparin.edits.Row>,
+    paces: Paces,
+    log: heparin.log.Log,
+    /// The time of this turn.
+    now: u64 = 0,
+    /// How many notes pages sent, and since when they're counted.
+    notes: u64 = 0,
+    notes_since: u64 = 0,
+    shown: u64 = 0,
+    /// Counts the changes, so that pages can tell whether theirs is the newest.
+    version: u64 = 1,
+    listener: i32 = -1,
+    /// With a listener of its own for this computer, it can be told from the others. Or -1.
+    own: i32 = -1,
+    /// The port or who may come in has changed: this is how it was.
+    was: Option<(u64, bool)> = .None,
+    places: Map<str, u64>,
+    clients: Map<i32, Client>,
+    /// Which client each connection to a channel is for.
+    ups: Map<i32, i32>,
+    runs: Vec<Run>,
+    /// The running refresh: one or none.
+    job: Vec<std.sys.IoChild>,
+    said: std.bytes.Bytes,
+    next_refresh: u64 = 0,
+    /// The job only makes the guide again, and when the next such job is due (0: none is).
+    quick: bool = false,
+    rebuild_at: u64 = 0,
+    report: heparin.refresh.Report,
+    shelf: Shelf,
+}
+
+fn Front.load(mut f: Front) needs { std.sys.Fs } {
+    f.base = heparin.refresh.load(f.folder)
+    f.arrange()
+    f.load_coming()
+}
+
+/// Puts the changes on the channels again.
+fn Front.arrange(mut f: Front) {
+    f.rows = heparin.edits.view(f.base, f.edits)
+    f.places = Map.new<str, u64>()
+    f.shown = 0
+    for i in 0..f.rows.len() {
+        f.places.insert(f.rows[i].now.id.clone(), i)
+        if !f.rows[i].hidden { f.shown += 1 }
+    }
+    f.version += 1
+    f.shelf.plan_at = 0
+}
+
+/// Keeps what was changed. Says what went wrong, or nothing.
+fn Front.changed(mut f: Front, now: u64) -> str needs { std.sys.Fs } {
+    let ok = try { std.sys.write_text("${f.folder}/edits.json", std.json.encode(f.edits))?; true } catch { std.sys.IoError { .. } => false }
+    if !ok {
+        f.edits = heparin.refresh.changes(f.folder)
+        f.arrange()
+        return "it can't be saved in ${f.folder}"
+    }
+    f.arrange()
+    f.rebuild_at = now + SETTLE * MS
+    ""
+}
+
+/// Starts this program again to do something else. `told` goes in through a pipe.
+fn start(program: str, args: Vec<str>, told: str) -> Option<std.sys.IoChild> needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }
+    try {
+        let c = std.sys.spawn_io(cmd, options)?
+        let ok = try { std.sys.IoChild.write_all(mut c, told)?; true } catch { std.sys.IoError { .. } => false }
+        std.sys.IoChild.close_stdin(mut c)
+        if !ok { std.sys.IoChild.abort(move c); return .None }
+        .Some(move c)
+    } catch { std.sys.IoError { .. } => .None }
+}
+
+fn answer(mut c: Client, code: str, kind: str, body: str, head_only: bool) {
+    c.stage = .Answer
+    c.out.push_str("HTTP/1.1 $code\r\nContent-Type: $kind\r\nContent-Length: ${body.len()}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")
+    if !head_only { c.out.push_str(body) }
+}
+
+fn refuse(mut c: Client, why: str) { answer(mut c, "503 Service Unavailable", "text/plain; charset=utf-8", "$why\n", false) }
+
+/// Where players reach this program, going by what they asked for.
+pub fn base(host: str, port: u64) -> str {
+    let good = host != "" && host.len() < 256
+    for c in std.bytes.of_str(host) {
+        let fits = (c >= 48 && c <= 58) || (c >= 65 && c <= 91) || c == 93 || (c >= 97 && c <= 122) || c == 45 || c == 46 || c == 95
+        if !fits { good = false }
+    }
+    if good { "http://$host" } else { "http://127.0.0.1:$port" }
+}
+
+/// How many watch a channel, or only those who do it in a browser.
+fn Front.viewers(f: Front, id: str, web: bool) -> u64 {
+    let n: u64 = 0
+    f.clients.for_each() { _, c => if c.channel == id && !c.inner && (c.web || !web) && (c.stage == .Waiting || c.stage == .Dialing || c.stage == .Streaming) { n = n + 1 } }
+    n
+}
+
+pub fn Front.status(f: Front) -> str {
+    let running: Vec<str> = []
+    for i in 0..f.runs.len() {
+        let id = f.runs[i].id.clone()
+        let web = f.runs[i].web
+        running.push("{\"id\":\"$id\",\"web\":$web,\"name\":${std.json.encode(f.runs[i].name)},\"viewers\":${f.viewers(id, web)},\"stream\":${f.runs[i].status}}")
+    }
+    "{\"channels\":${f.shown},\"hidden\":${f.rows.len() - f.shown},\"refreshing\":${f.job.len() > 0},\"refresh\":${std.json.encode(f.report)},\"running\":[${std.text.join(running, ",")}]}\n"
+}
+
+/// One of this program's own pages. They load nothing from elsewhere but the channels' pictures.
+fn page(mut c: Client, kind: str, body: str, head_only: bool) {
+    c.stage = .Answer
+    c.out.push_str("HTTP/1.1 200 OK\r\nContent-Type: $kind; charset=utf-8\r\nContent-Length: ${body.len()}\r\nCache-Control: no-cache\r\nConnection: close\r\n")
+    c.out.push_str("Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src 'self' blob:; img-src http: https: data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n")
+    c.out.push_str("X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n\r\n")
+    if !head_only { c.out.push_str(body) }
+}
+
+/// Sends a file, or the part of it that's given as where it begins and how long it is. Nothing happens if there's none.
+fn Front.give_file(f: Front, mut c: Client, name: str, kind: str, head_only: bool, part: Option<(u64, u64)> = .None) -> bool needs { std.sys.Fs } {
+    // It stays as it is while it's being read, even when a new one takes its place.
+    let opened: Option<(i32, u64)> = try {
+        let file = std.sys.Fs.open("${f.folder}/$name", .Read)?
+        let size = std.sys.Fs.size(file) ?? 0
+        .Some((std.os.into_raw(move file), size))
+    } catch { std.sys.IoError { .. } => .None }
+    let .Some((file, size)) = opened else { return false }
+    c.stage = .Answer
+    let from: u64 = 0
+    if part is .Some((at, len)) { from = std.num.min(at, size); size = std.num.min(len, size - from) }
+    c.file = file
+    c.file_at = from
+    c.file_end = if head_only { from } else { from + size }
+    c.out.push_str("HTTP/1.1 200 OK\r\nContent-Type: $kind; charset=utf-8\r\nContent-Length: $size\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")
+    true
+}
+
+/// Sends the log from byte `from` on, or its end if that's too much or isn't there.
+fn Front.give_log(f: Front, mut c: Client, query: str, head_only: bool) needs { std.sys.Fs } {
+    let whole = query == "all"
+    let from = if query.starts_with("from=") { std.num.parse_u64(query[5..].clone()) ?? 0 } else { 0 }
+    let opened: Option<(i32, u64)> = try {
+        let file = std.sys.Fs.open("${f.folder}/log.txt", .Read)?
+        let size = std.sys.Fs.size(file) ?? 0
+        .Some((std.os.into_raw(move file), size))
+    } catch { std.sys.IoError { .. } => .None }
+    let (file, size) = opened ?? (-1, 0)
+    let start = if whole || size == 0 { 0 } else { std.num.max(if from <= size { from } else { 0 }, if size > LOG_PIECE { size - LOG_PIECE } else { 0 }) }
+    c.stage = .Answer
+    c.file = file
+    c.file_at = start
+    c.file_end = if head_only { start } else { size }
+    let kept = if whole { "Content-Disposition: attachment; filename=\"tv-log.txt\"\r\n" } else { "" }
+    c.out.push_str("HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${size - start}\r\nX-From: $start\r\n${kept}X-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")
+}
+
+/// What a page noticed while it played.
+@derive(std.Json)
+struct Note { id: str, bad: bool, what: str }
+
+/// Puts a page's note in the log. There's a limit, as anyone at home can send them.
+fn Front.note(mut f: Front, c: Client, body: str) -> str {
+    let got: Option<Note> = try { .Some(std.json.decode<Note>(body)?) } catch { _ => .None }
+    let .Some(n) = got else { return "that isn't a note" }
+    let .Some(place) = f.places.lookup(n.id) else { return "there's no such channel" }
+    if f.now >= f.notes_since + 60000 * MS { f.notes_since = f.now; f.notes = 0 }
+    f.notes += 1
+    if f.notes > MOST_NOTES { return "that's too many notes" }
+    f.log.add(n.bad, f.rows[place].now.name, "the Watch page on ${where(c)} ${heparin.log.clean(n.what, 300)}")
+    ""
+}
+
+fn where(c: Client) -> str { if c.own { "this computer" } else { "another device" } }
+
+/// How long something took, in words.
+fn span(ms: u64) -> str {
+    let s = ms / 1000
+    if s < 60 { "$s s" } else if s < 3600 { "${s / 60} min ${s % 60} s" } else { "${s / 3600} h ${s / 60 % 60} min" }
+}
+
+/// Whether `host` can only be this program: an address, or a name that exists at home only. A page from elsewhere could have a
+/// name of its own lead here, and would then be let in as if it were ours.
+pub fn at_home(host: str) -> bool {
+    if host.starts_with("[") { return true }
+    let name = heparin.m3u.lower(host[..host.find(":") ?? host.len()].clone())
+    if name == "" { return false }
+    let digits = true
+    for c in std.bytes.of_str(name) { if c != 46 && (c < 48 || c > 57) { digits = false } }
+    digits || !name.contains(".") || name.ends_with(".local")
+}
+
+/// What the page asks for when channels are moved, numbered, or hidden by group.
+@derive(std.Json)
+struct Move { id: str, number: str }
+@derive(std.Json)
+struct Count { ids: Vec<str>, from: u64 }
+@derive(std.Json)
+struct Groups { groups: Vec<str>, hidden: bool }
+
+fn Front.may_change(f: Front, c: Client) -> bool { f.settings.manage_from_network || c.own }
+
+/// The channels for the page. Without `all`, those that are hidden are left out, and what was changed.
+fn Front.list(f: Front, c: Client, all: bool) -> str {
+    let out = std.bytes.Bytes.with_capacity(f.rows.len() * 200 + 200)
+    let may = f.may_change(c)
+    out.push_str("{\"version\":${f.version},\"may_change\":$may,\"may_set\":${c.own},\"set_up\":${f.settings.playlist != ""},\"reading\":${f.job.len() > 0 && !f.quick},\"channels\":[")
+    let first = true
+    let edits = Map.new<str, u64>()
+    if all { for i in 0..f.edits.channels.len() { edits.insert(f.edits.channels[i].id.clone(), i) } }
+    for i in 0..f.rows.len() {
+        if f.rows[i].hidden && !all { continue }
+        let n = f.rows[i].now.clone()
+        out.push_str("${if first { "" } else { ",\n" }}{\"id\":\"${n.id}\",\"number\":\"${n.number}\",\"name\":${std.json.encode(n.name)},\"logo\":${std.json.encode(n.logo)},\"group\":${std.json.encode(n.group)},\"guide\":${std.json.encode(n.guide)}")
+        first = false
+        if all {
+            let was = f.base.channels[f.rows[i].from].clone()
+            if f.rows[i].hidden { out.push_str(",\"hidden\":true") }
+            if f.rows[i].backups.len() > 0 { out.push_str(",\"backups\":${std.json.encode(f.rows[i].backups)}") }
+            if edits.lookup(n.id) is .Some(k) {
+                if f.edits.channels[k].guide.is_some() { out.push_str(",\"guide_set\":true") }
+                if was.name != n.name { out.push_str(",\"was\":${std.json.encode(was.name)}") }
+                if was.group != n.group { out.push_str(",\"was_group\":${std.json.encode(was.group)}") }
+            }
+        }
+        out.push_str("}")
+    }
+    out.push_str("]")
+    if all {
+        out.push_str(",\"hidden_groups\":${std.json.encode(f.edits.hidden_groups)},\"report\":${std.json.encode(f.report)}")
+    }
+    out.push_str("}\n")
+    out.to_str() ?? "{}"
+}
+
+/// Takes a change. Says what's wrong, or nothing.
+fn Front.take(mut f: Front, path: str, body: str, now: u64) -> str needs { std.sys.Fs } {
+    if path == "/api/refresh" {
+        if f.job.len() == 0 { f.next_refresh = 0 }
+        return ""
+    }
+    if f.base.channels.len() == 0 { return "there are no channels yet" }
+    let why = try {
+        match path {
+            "/api/edit" => f.edits.change(f.base, std.json.decode<heparin.edits.Change>(body)?),
+            "/api/move" => { let m = std.json.decode<Move>(body)?; f.edits.move_to(f.base, m.id, m.number) },
+            "/api/count" => { let m = std.json.decode<Count>(body)?; f.edits.count_from(f.base, m.ids, m.from) },
+            "/api/groups" => { let m = std.json.decode<Groups>(body)?; f.edits.groups(f.base, m.groups, m.hidden); "" },
+            _ => "there's no such change",
+        }
+    } catch { _ => "that isn't a change" }
+    if why != "" { f.edits = heparin.refresh.changes(f.folder); return why }
+    f.changed(now)
+}
+
+/// The settings for their page: what's in the file, and a mark that tells whether it's still the same when they're saved.
+fn Front.setup(f: Front) -> str needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(f.path) ?? ""
+    let why = ""
+    let s = try { heparin.read_settings(f.path)? } catch { heparin.Wrong { why: w } => { why = w; f.settings.clone() } }
+    "{\"file\":${std.json.encode(std.sys.Fs.resolve(f.path) ?? f.path.clone())},\"mark\":\"${heparin.lineup.mark(text)}\",\"wrong\":${std.json.encode(why)},\"settings\":${std.json.encode(s)}}\n"
+}
+
+@derive(std.Json)
+struct Save { mark: str, settings: heparin.Settings }
+
+/// Whether `from` can be read at all: an address that's right, or a file that's there. Says what's wrong, or nothing.
+fn source(from: str) -> str needs { std.sys.Fs } {
+    if from.starts_with("http://") || from.starts_with("https://") {
+        return try { let _ = relay.Url.parse(from)?; "" } catch { relay.Malformed { why } => why }
+    }
+    if from.contains("://") { return "an address has to start with http:// or https://" }
+    if std.sys.Fs.exists(from) ?? false { "" } else { "there's no such file on this computer" }
+}
+
+/// Whether this program could listen there.
+fn is_free(where: std.sys.SocketAddr) -> bool needs { std.sys.Net } {
+    try { let l = std.sys.Net.listen(where, std.sys.ListenOptions {})?; std.sys.Net.close_quiet(move l); true } catch { std.sys.IoError { .. } => false }
+}
+
+/// Without the spaces around them, and without empty ones.
+fn tidy(list: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in list { let t = x.trim(); if t != "" { out.push(t) } }
+    out
+}
+
+/// Keeps new settings and goes by them. Says what's wrong, or nothing.
+fn Front.set(mut f: Front, body: str, now: u64) -> str needs { std.sys.Fs, std.sys.Net, std.sys.Process } {
+    let got: Option<Save> = try { .Some(std.json.decode<Save>(body)?) } catch { _ => .None }
+    let .Some(save) = got else { return "those aren't settings" }
+    if save.mark != heparin.lineup.mark(std.sys.Fs.read_text(f.path) ?? "") { return "the settings file was changed in the meantime. Load this page again, so that nothing is lost" }
+    let s = save.settings.clone()
+    s.playlist = s.playlist.trim()
+    s.guides = tidy(s.guides)
+    s.groups = tidy(s.groups)
+    let why = heparin.wrong(s)
+    if why != "" { return why }
+    if s.playlist == "" && f.settings.playlist != "" { return "the playlist is missing" }
+    if s.playlist != "" { let w = source(s.playlist); if w != "" { return "the playlist: $w" } }
+    for i in 0..s.guides.len() { let w = source(s.guides[i]); if w != "" { return "guide ${i + 1}: $w" } }
+    if s.port != f.settings.port {
+        let port = s.port.to_u16()
+        if !is_free(std.sys.SocketAddr.unspecified(port)) || !is_free(std.sys.SocketAddr.localhost(port)) { return "port $port can't be used: another program has it, or it isn't allowed" }
+    }
+    let ok = try { heparin.write_settings(f.path, s)?; true } catch { std.sys.IoError { .. } => false }
+    if !ok { return "the settings can't be saved in ${f.path}" }
+    let old = f.settings.clone()
+    f.settings = s
+    f.shelf.plan_at = 0
+    f.shelf.df_at = 0
+    if old.port != f.settings.port || old.network != f.settings.network { f.was = .Some((old.port, old.network)) }
+    if old.playlist != f.settings.playlist || std.json.encode(old.guides) != std.json.encode(f.settings.guides) || std.json.encode(old.groups) != std.json.encode(f.settings.groups) {
+        // What's being read now is no longer wanted.
+        if f.take_job() is .Some(c) { std.sys.IoChild.abort(move c) }
+        f.report = heparin.refresh.Report {}
+        f.next_refresh = 0
+    } else {
+        f.next_refresh = std.num.min(f.next_refresh, now + f.settings.refresh_hours * 3600000 * MS)
+    }
+    ""
+}
+
+/// How a channel is going, for the page while it waits.
+fn Front.state(f: Front, id: str) -> str {
+    let trouble = ""
+    let running = false
+    for i in 0..f.runs.len() { if f.runs[i].id == id && !f.runs[i].web { running = true; trouble = f.runs[i].trouble.clone() } }
+    "{\"running\":$running,\"trouble\":${std.json.encode(trouble)}}\n"
+}
+
+/// The changes that are about recordings.
+fn about_recordings(path: str) -> bool { path == "/api/record" || path == "/api/rule" || path == "/api/unrule" || path == "/api/skip" || path == "/api/stop" || path == "/api/delete" }
+
+fn Front.reply(mut f: Front, mut c: Client, now: u64) needs { std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Clock } {
+    let .Some(end) = relay.head_end(c.request) else {
+        if c.request.len() > 16384 { answer(mut c, "431 Request Header Fields Too Large", "text/plain", "", true) }
+        return
+    }
+    let text = c.request.to_str_range(0, end) ?? ""
+    let size = std.num.parse_u64((relay.header(text, "content-length") ?? "0").trim()) ?? MOST_BODY + 1
+    if size > MOST_BODY { answer(mut c, "413 Content Too Large", "text/plain", "", true); return }
+    // The rest is still on its way.
+    if c.request.len() < end + size { return }
+    let body = c.request.to_str_range(end, end + size) ?? ""
+    c.request.clear()
+    let words = (if text.lines().len() > 0 { text.lines()[0].clone() } else { "" }).split(" ")
+    if words.len() != 3 { answer(mut c, "400 Bad Request", "text/plain", "", true); return }
+    let head_only = words[0] == "HEAD"
+    let host = relay.header(text, "host") ?? ""
+    if words[0] == "POST" && words[1].starts_with("/api/") {
+        // Only this program's own page sends this kind of text here with this origin.
+        let kind = heparin.m3u.lower(relay.header(text, "content-type") ?? "")
+        let origin = relay.header(text, "origin") ?? "http://$host"
+        if !kind.starts_with("application/json") || origin != "http://$host" || !at_home(host) { answer(mut c, "403 Forbidden", "text/plain", "that has to come from this program's own page\n", false); return }
+        // The addresses often have a password, and a file on this computer can be named there.
+        let sets = words[1] == "/api/settings"
+        if words[1] == "/api/note" {
+            let why = f.note(c, body)
+            answer(mut c, if why == "" { "200 OK" } else { "400 Bad Request" }, "text/plain", "$why\n", false)
+            return
+        }
+        if sets && !c.own { answer(mut c, "403 Forbidden", "text/plain", "only the computer that this runs on may change the settings\n", false); return }
+        if !f.may_change(c) { answer(mut c, "403 Forbidden", "text/plain", "only the computer that this runs on may change channels and recordings\n", false); return }
+        let why = if sets { f.set(body, now) } else if about_recordings(words[1]) { f.shelve(words[1], body, now) } else { f.take(words[1], body, now) }
+        if why == "" { answer(mut c, "200 OK", "application/json", "{\"version\":${f.version}}\n", false) } else { answer(mut c, "400 Bad Request", "text/plain; charset=utf-8", why, false) }
+        return
+    }
+    if words[0] != "GET" && !head_only { answer(mut c, "405 Method Not Allowed", "text/plain", "", true); return }
+    let stop = words[1].find("?") ?? words[1].len()
+    let path = words[1][..stop].clone()
+    let query = if stop < words[1].len() { words[1][stop + 1..].clone() } else { "" }
+    let here = base(host, f.settings.port)
+    c.agent = heparin.log.clean(relay.header(text, "user-agent") ?? "no name", 150)
+
+    if path == "/" {
+        page(mut c, "text/html", heparin.web.WATCH, head_only)
+    } else if path == "/channels" {
+        page(mut c, "text/html", heparin.web.MANAGE, head_only)
+    } else if path == "/settings" {
+        page(mut c, "text/html", heparin.web.SETTINGS, head_only)
+    } else if path == "/recordings" {
+        page(mut c, "text/html", heparin.web.RECORDINGS, head_only)
+    } else if path == "/recordings.js" {
+        page(mut c, "text/javascript", heparin.web.RECORDINGS_JS, head_only)
+    } else if path == "/log" {
+        page(mut c, "text/html", heparin.web.LOG, head_only)
+    } else if path == "/log.js" {
+        page(mut c, "text/javascript", heparin.web.LOG_JS, head_only)
+    } else if path == "/settings.js" {
+        page(mut c, "text/javascript", heparin.web.SETTINGS_JS, head_only)
+    } else if path == "/common.js" {
+        page(mut c, "text/javascript", heparin.web.COMMON_JS, head_only)
+    } else if path == "/watch.js" {
+        page(mut c, "text/javascript", heparin.web.WATCH_JS, head_only)
+    } else if path == "/channels.js" {
+        page(mut c, "text/javascript", heparin.web.MANAGE_JS, head_only)
+    } else if path == "/style.css" {
+        page(mut c, "text/css", heparin.web.STYLE, head_only)
+    } else if path.starts_with("/api/") && !at_home(host) {
+        answer(mut c, "403 Forbidden", "text/plain", "use this computer's address\n", head_only)
+    } else if path == "/api/channels" {
+        // Changing needs all of them, and who can't change anything has no use for the hidden ones.
+        answer(mut c, "200 OK", "application/json", f.list(c, query == "all" && f.may_change(c)), head_only)
+    } else if path == "/api/settings" {
+        if c.own { answer(mut c, "200 OK", "application/json", f.setup(), head_only) } else { answer(mut c, "403 Forbidden", "text/plain", "only the computer that this runs on may see the settings\n", head_only) }
+    } else if path == "/api/log" {
+        // It says what was watched when.
+        if c.own { f.give_log(mut c, query, head_only) } else { answer(mut c, "403 Forbidden", "text/plain", "only the computer that this runs on may see the log\n", head_only) }
+    } else if path == "/api/recordings" {
+        let all = f.recordings(c)
+        answer(mut c, "200 OK", "application/json", all, head_only)
+    } else if path.starts_with("/api/shows/") {
+        let guide = if f.places.lookup(path[11..].clone()) is .Some(i) { f.rows[i].now.guide.clone() } else { "" }
+        let part = f.shelf.shows.lookup(guide)
+        if part.is_none() || !f.give_file(mut c, "shows.dat", "application/json", head_only, part) { answer(mut c, "200 OK", "application/json", "[]\n", head_only) }
+    } else if (path.starts_with("/play/") && path.ends_with(".mp4") && path.len() > 10) || (path.starts_with("/recording/") && path.ends_with(".ts") && path.len() > 14) {
+        f.wish(mut c, path, query, text, head_only, now)
+    } else if path == "/api/soon" {
+        if !f.give_file(mut c, "soon.json", "application/json", head_only) { answer(mut c, "200 OK", "application/json", "{}\n", head_only) }
+    } else if path == "/api/guide" {
+        if !f.give_file(mut c, "stations.json", "application/json", head_only) { answer(mut c, "200 OK", "application/json", "[]\n", head_only) }
+    } else if path.starts_with("/api/state/") {
+        answer(mut c, "200 OK", "application/json", f.state(path[11..].clone()), head_only)
+    } else if path == "/status" {
+        answer(mut c, "200 OK", "application/json", f.status(), head_only)
+    } else if f.rows.len() == 0 {
+        refuse(mut c, if f.job.len() > 0 { "still reading the playlist" } else { if f.settings.playlist == "" { "there's no playlist yet: open http://127.0.0.1:${f.settings.port}/settings on the computer that this runs on" } else { "there are no channels yet: see $here/status" } })
+    } else if path == "/playlist.m3u" {
+        answer(mut c, "200 OK", "audio/x-mpegurl; charset=utf-8", f.playlist(here), head_only)
+    } else if path == "/guide.xml" {
+        if !f.give_file(mut c, "guide.xml", "application/xml", head_only) { refuse(mut c, "there's no guide") }
+    } else if channel_of(path) is .Some((id, web)) {
+        if !f.places.contains(id) { answer(mut c, "404 Not Found", "text/plain", "there's no such channel\n", head_only); return }
+        if head_only {
+            c.stage = .Answer
+            c.out.push_str("HTTP/1.1 200 OK\r\nContent-Type: video/${if web { "mp4" } else { "mp2t" }}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")
+            return
+        }
+        c.channel = id
+        c.web = web
+        c.inner = !web && query == "web"
+        c.records = !web && query == "rec" && c.own
+        c.stage = .Waiting
+        c.since = now
+    } else {
+        answer(mut c, "404 Not Found", "text/plain", "there's nothing here\n", head_only)
+    }
+}
+
+/// `/channel/ID.ts`, or `/watch/ID.mp4` for browsers.
+fn channel_of(path: str) -> Option<(str, bool)> {
+    if path.starts_with("/channel/") && path.ends_with(".ts") && path.len() > 12 { return .Some((path[9..path.len() - 3].clone(), false)) }
+    if path.starts_with("/watch/") && path.ends_with(".mp4") && path.len() > 11 { return .Some((path[7..path.len() - 4].clone(), true)) }
+    .None
+}
+
+/// The playlist of what isn't hidden.
+fn Front.playlist(f: Front, here: str) -> str {
+    let l = heparin.lineup.Lineup {}
+    for i in 0..f.rows.len() { if !f.rows[i].hidden { l.channels.push(f.rows[i].now.clone()) } }
+    heparin.lineup.playlist(l, here)
+}
+
+fn Front.drop_up(mut f: Front, mut poll: std.sys.Poller, mut c: Client) needs { std.sys.Net, std.sys.Poll } {
+    if c.up < 0 { return }
+    f.ups.remove(c.up)
+    if c.paused {
+        let u = std.os.from_raw(c.up)
+        std.sys.Net.close_quiet(move u)
+    } else {
+        relay.close_fd(mut poll, c.up)
+    }
+    c.up = -1
+    c.paused = false
+}
+
+fn Front.drop(mut f: Front, mut poll: std.sys.Poller, fd: i32, move c: Client) needs { std.sys.Net, std.sys.Poll, std.sys.Fs } {
+    if c.stage == .Streaming && !c.inner && !c.records && c.wish.is_none() && c.began > 0 {
+        let name = if f.places.lookup(c.channel) is .Some(i) { f.rows[i].now.name.clone() } else { "" }
+        f.log.add(false, name, "${if c.web { "the Watch page" } else { "a player" }} on ${where(c)} stops after ${span((f.now - c.began) / MS)} and ${c.passed / 1000000} MB")
+    }
+    f.drop_up(mut poll, mut c)
+    if c.file >= 0 { std.sys.Fs.close(std.os.from_raw(c.file)) ?? () }
+    relay.close_fd(mut poll, fd)
+}
+
+/// Reads the next piece of the client's file.
+fn read_file(mut c: Client) -> bool needs { std.sys.Fs } {
+    if c.file_at >= c.file_end { return false }
+    let file = std.os.from_raw(c.file)
+    let n = std.sys.Fs.read_at(file, c.file_at, std.num.min(PIECE, c.file_end - c.file_at), mut c.out) ?? 0
+    let _ = std.os.into_raw(move file)
+    c.file_at += n
+    n > 0
+}
+
+/// Sends what there is for client `fd`. Returns whether it's still wanted.
+fn Front.send(mut f: Front, mut poll: std.sys.Poller, fd: i32, mut c: Client) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Fs } {
+    c.blocked = false
+    let sent: u64 = 0
+    loop {
+        while c.at < c.out.len() {
+            match relay.write_some(fd, c.out, c.at) {
+                .Moved(n) => { c.at += n; sent += n },
+                .Blocked => {
+                    c.blocked = true
+                    // It's slower than the channel, which then has to wait, or skip some.
+                    if c.up >= 0 && !c.paused { std.sys.Poll.deregister(mut poll, c.up) ?? (); c.paused = true }
+                    return true
+                },
+                .Ended => return false,
+            }
+        }
+        c.out.clear()
+        c.at = 0
+        if c.stage == .Answer {
+            if c.file < 0 || !read_file(mut c) { return false }
+            // The others get a turn.
+            if sent >= TURN { c.blocked = true; return true }
+        } else if c.stage == .Streaming {
+            if c.paused {
+                if !relay.watch(mut poll, c.up, relay.token_of(c.up), .Readable) { return false }
+                c.paused = false
+            }
+            if sent >= TURN { return true }
+            match relay.read_some(c.up, mut c.out) {
+                .Moved(n) => { c.passed += n },
+                .Blocked => return true,
+                .Ended => {
+                    if c.passed > 0 { return false }
+                    f.drop_up(mut poll, mut c)
+                    refuse(mut c, if c.wish.is_some() { "the recording can't be read" } else { "the channel stopped" })
+                },
+            }
+        } else {
+            return true
+        }
+        continue
+    }
+}
+
+fn Front.serve(mut f: Front, mut poll: std.sys.Poller, fd: i32) needs { std.sys.Net, std.sys.Poll, std.sys.Fs } {
+    let .Some(c) = f.clients.remove(fd) else { return }
+    let open = f.send(mut poll, fd, mut c)
+    if open && c.blocked != c.waits_to_write {
+        c.waits_to_write = c.blocked
+        open = relay.watch(mut poll, fd, relay.token_of(fd), if c.blocked { .Writable } else { .Readable })
+    }
+    if open { f.clients.insert(fd, move c) } else { f.drop(mut poll, fd, move c) }
+}
+
+/// A client sent something, or hung up.
+fn Front.heard(mut f: Front, mut poll: std.sys.Poller, fd: i32, now: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let .Some(c) = f.clients.remove(fd) else { return }
+    let open = match relay.read_some(fd, mut c.request) { .Ended => false, _ => true }
+    if !open { f.drop(mut poll, fd, move c); return }
+    if c.stage == .Asking { f.reply(mut c, now) } else { c.request.clear() }
+    f.clients.insert(fd, move c)
+    f.serve(mut poll, fd)
+}
+
+/// Something happened on the connection to a channel.
+fn Front.upstream(mut f: Front, mut poll: std.sys.Poller, up: i32, fd: i32) needs { std.sys.Net, std.sys.Poll, std.sys.Fs } {
+    let .Some(c) = f.clients.remove(fd) else { return }
+    if c.stage == .Dialing {
+        let u = std.os.from_raw(up)
+        let asked = try {
+            std.sys.Net.connect_finish(u)?
+            std.sys.Net.send(u, if c.wish.is_some() { "GET / HTTP/1.1\r\n\r\n" } else if c.records { "GET /stream.ts?rec HTTP/1.1\r\n\r\n" } else if c.web { "GET /stream.mp4 HTTP/1.1\r\n\r\n" } else if c.inner { "GET /stream.ts?all HTTP/1.1\r\n\r\n" } else { "GET /stream.ts HTTP/1.1\r\n\r\n" })?
+            true
+        } catch { std.sys.IoError { .. } => false }
+        let _ = std.os.into_raw(move u)
+        if asked && relay.watch(mut poll, up, relay.token_of(up), .Readable) {
+            c.stage = .Streaming
+            c.began = f.now
+            if !c.inner && !c.records && c.wish.is_none() {
+                let name = if f.places.lookup(c.channel) is .Some(i) { f.rows[i].now.name.clone() } else { "" }
+                f.log.add(false, name, "${if c.web { "the Watch page" } else { "a player" }} on ${where(c)} starts watching: ${c.agent}")
+            }
+        } else { f.retry(mut poll, mut c) }
+    }
+    f.clients.insert(fd, move c)
+    f.serve(mut poll, fd)
+}
+
+fn Front.retry(mut f: Front, mut poll: std.sys.Poller, mut c: Client) needs { std.sys.Net, std.sys.Poll } {
+    f.drop_up(mut poll, mut c)
+    c.tries += 1
+    if c.tries >= 3 { refuse(mut c, "the channel can't be started") } else { c.stage = .Waiting }
+}
+
+fn Front.accept(mut f: Front, mut poll: std.sys.Poller, listener: i32, own: bool, now: u64) needs { std.sys.Net, std.sys.Poll } {
+    loop {
+        let l = std.os.from_raw(listener)
+        let next: Option<i32> = try {
+            let c = std.sys.Net.accept_nonblocking(l)?
+            .Some(std.os.into_raw(move c))
+        } catch { std.sys.IoError { .. } => .None }
+        let _ = std.os.into_raw(move l)
+        let .Some(fd) = next else { break }
+        if f.clients.len() < MOST_CLIENTS && relay.watch(mut poll, fd, relay.token_of(fd), .Readable) {
+            f.clients.insert(fd, Client { since: now, own, request: std.bytes.Bytes.new(), out: std.bytes.Bytes.new() })
+        } else {
+            relay.close_fd(mut poll, fd)
+        }
+        continue
+    }
+}
+
+fn Front.find_run(f: Front, id: str, web: bool) -> Option<u64> {
+    for i in 0..f.runs.len() { if f.runs[i].id == id && f.runs[i].web == web { return .Some(i) } }
+    .None
+}
+
+fn Front.take_run(mut f: Front, i: u64) -> Option<Run> {
+    try { .Some(f.runs.swap_remove(i)?) } catch { std.NotFound {} => .None }
+}
+
+fn Front.take_job(mut f: Front) -> Option<std.sys.IoChild> {
+    try { .Some(f.job.pop_linear()?) } catch { std.NotFound {} => .None }
+}
+
+fn Front.stop(mut f: Front, i: u64) needs { std.sys.Process } {
+    if f.take_run(i) is .Some(r) {
+        let Run { child, .. } = move r
+        std.sys.IoChild.abort(move child)
+    }
+}
+
+/// Starts a channel, or what makes it ready for browsers. Says why not, or nothing.
+fn Front.begin(mut f: Front, id: str, web: bool, now: u64) -> str needs { std.sys.Process, std.sys.Stdio } {
+    let .Some(place) = f.places.lookup(id) else { return "the channel is gone" }
+    let c = f.rows[place].now.clone()
+    let cushion = f.settings.cushion * 1000
+    let pause = f.pause_of(id)
+    let need: u64 = if pause > 1 { std.num.min(relay.rare(pause), 20000) } else { pause }
+    if web {
+        // It starts with the whole cushion of the channel, so it only has to keep most of it.
+        let job = heparin.Job { urls: ["http://127.0.0.1:${f.settings.port}/channel/$id.ts?web"], cushion_ms: if cushion > 1000 { cushion - 1000 } else { 0 }, need_ms: if need > 3000 { need - 1500 } else { need }, web: true, bitrate: f.settings.mbit * 1000000 }
+        let .Some(child) = start(f.program, ["_channel"], std.json.encode(job)) else { return "the channel can't be started" }
+        f.runs.push(Run { id: id.clone(), web, name: "${c.name} (for browsers)", child: move child, line: std.bytes.Bytes.new(), watched: now })
+        return ""
+    }
+    let busy: u64 = 0
+    let free: Option<u64> = .None
+    for i in 0..f.runs.len() {
+        if f.runs[i].web { continue }
+        busy += 1
+        if f.viewers(f.runs[i].id, false) == 0 { free = .Some(i) }
+    }
+    if f.settings.streams > 0 && busy >= f.settings.streams {
+        // One that only goes on in case someone comes back makes room.
+        let .Some(i) = free else { return "all ${f.settings.streams} streams are in use" }
+        std.sys.Stdio.eprintln("${f.runs[i].name}: stopped, to make room")
+        f.log.add(false, f.runs[i].name, "stopped, to make room for another channel")
+        let old = f.runs[i].id.clone()
+        f.stop(i)
+        if f.find_run(old, true) is .Some(k) { f.stop(k) }
+    }
+    let urls: Vec<str> = [c.url.clone()]
+    for b in f.rows[place].backups { if f.places.lookup(b) is .Some(k) { urls.push(f.rows[k].now.url.clone()) } }
+    let job = heparin.Job { urls: move urls, cushion_ms: cushion, need_ms: need, convert: f.settings.convert, bitrate: f.settings.mbit * 1000000 }
+    let .Some(child) = start(f.program, ["_channel"], std.json.encode(job)) else { return "the channel can't be started" }
+    std.sys.Stdio.eprintln("${c.name}: started")
+    f.log.add(false, c.name, "started, with ${if pause > 1 { "pauses known of ${pause / 1000}.${pause % 1000 / 100} s" } else if pause == 1 { "no pauses known" } else { "nothing known about how it comes" }}")
+    f.runs.push(Run { id: id.clone(), name: c.name.clone(), child: move child, line: std.bytes.Bytes.new(), watched: now })
+    ""
+}
+
+/// Goes through those who wait for a channel.
+fn Front.connect(mut f: Front, mut poll: std.sys.Poller, now: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    for fd in f.clients.keys_view().to_vec() {
+        let waiting = if f.clients.get_view(fd) is .Some(c) { c.stage == .Waiting } else { false }
+        if !waiting { continue }
+        let wish: Option<Wish> = if f.clients.get_view(fd) is .Some(c) { if c.wish is .Some(w) { .Some(w.clone()) } else { .None } } else { .None }
+        if wish is .Some(w) {
+            let (port, why) = f.film(w)
+            if why != "" || port > 0 { f.dial(mut poll, fd, port, why, "", true) }
+            continue
+        }
+        let (id, web) = if f.clients.get_view(fd) is .Some(c) { (c.channel.clone(), c.web) } else { ("", false) }
+        // The channel itself comes first, as that's where it can fail.
+        let why = if f.find_run(id, false) is .None { f.begin(id, false, now) } else { "" }
+        if why == "" && web && f.find_run(id, true) is .None { why = f.begin(id, true, now) }
+        let port: u16 = if f.find_run(id, web) is .Some(i) { f.runs[i].port } else { 0 }
+        if why == "" && port == 0 { continue }
+        f.dial(mut poll, fd, port, why, if f.places.lookup(id) is .Some(k) { f.rows[k].now.name.clone() } else { "" }, false)
+    }
+}
+
+/// Connects a client to the program that has what it wants, or tells it why it can't have it.
+fn Front.dial(mut f: Front, mut poll: std.sys.Poller, fd: i32, port: u16, why: str, name: str, quiet: bool) needs { std.sys.Net, std.sys.Poll, std.sys.Fs } {
+    let .Some(c) = f.clients.remove(fd) else { return }
+    if why != "" {
+        // Recording tries again every other second, and says itself why it can't.
+        if !quiet && !c.records { f.log.add(true, name, "can't be watched: $why") }
+        refuse(mut c, why)
+    } else {
+        let made: Option<i32> = try {
+            match std.sys.Net.connect_start(std.sys.SocketAddr.localhost(port))? {
+                .Connected { fd } => .Some(std.os.into_raw(move fd)),
+                .InProgress { fd } => .Some(std.os.into_raw(move fd)),
+            }
+        } catch { std.sys.IoError { .. } => .None }
+        if made is .Some(up) {
+            c.up = up
+            c.stage = .Dialing
+            f.ups.insert(up, fd)
+            if !relay.watch(mut poll, up, relay.token_of(up), .Writable) { f.retry(mut poll, mut c) }
+        } else {
+            f.retry(mut poll, mut c)
+        }
+    }
+    f.clients.insert(fd, move c)
+    f.serve(mut poll, fd)
+}
+
+/// What's known of how a channel comes, or 0.
+fn Front.pause_of(f: Front, id: str) -> u64 {
+    for p in f.paces.list { if p.id == id { return p.pause } }
+    0
+}
+
+/// Learns from what a channel's program says about itself. Longer pauses count at once, shorter ones after a while.
+fn Front.learn(mut f: Front, id: str, status: str) needs { std.sys.Fs } {
+    let c = std.json.Cursor.new(std.bytes.of_str(status))
+    let pause = std.num.max(c.u64_or("pause_ms", 0) ?? 0, 1)
+    let up = c.u64_or("up_ms", 0) ?? 0
+    let known = f.pause_of(id)
+    let longer = pause > known + 500
+    let shorter = up > 180000 && (known == 0 || pause + 2000 < known)
+    if !(longer && pause > 1) && !shorter { return }
+    f.paces.list.retain { p => p.id != id }
+    f.paces.list.push(Pace { id: id.clone(), pause })
+    // It's only for a better start the next time, so it isn't worth a word if it can't be kept.
+    std.sys.write_text("${f.folder}/pace.json", std.json.encode(f.paces)) ?? ()
+}
+
+/// Hears what the channels say, and lets go of those that ended or that nobody watches.
+fn Front.tend(mut f: Front, now: u64) needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } {
+    let i: u64 = 0
+    while i < f.runs.len() {
+        let ended = false
+        loop {
+            let got: relay.Step = try {
+                let n = std.sys.IoChild.read_stdout_within(mut f.runs[i].child, mut f.runs[i].line, 0)?
+                if n == 0 { .Ended } else { .Moved(n) }
+            } catch { std.sys.IoError { kind, .. } => if kind == .TimedOut || kind == .WouldBlock { .Blocked } else { .Ended } }
+            match got { .Moved(_) => continue, .Blocked => break, .Ended => { ended = true; break } }
+        }
+        loop {
+            let end = std.bytes.find_byte(f.runs[i].line, 0, f.runs[i].line.len(), 10)
+            if end == f.runs[i].line.len() { break }
+            let line = f.runs[i].line.to_str_range(0, end) ?? ""
+            f.runs[i].line.consume(end + 1)
+            if line.starts_with("port ") {
+                f.runs[i].port = (std.num.parse_u64(line[5..].clone()) ?? 0).to_u16()
+            } else if line.starts_with("log ") && line.len() > 6 {
+                f.log.add(line.byte(4) == 33, f.runs[i].name, line[6..].clone())
+            } else if line.starts_with("{") {
+                let trouble = std.json.Cursor.new(std.bytes.of_str(line)).str_or("trouble", "") ?? ""
+                if trouble != f.runs[i].trouble {
+                    // What a browser's program has trouble with is the channel, which says so itself.
+                    if !f.runs[i].web { std.sys.Stdio.eprintln("${f.runs[i].name}: ${if trouble == "" { "going again" } else { trouble.clone() }}") }
+                    f.runs[i].trouble = trouble
+                }
+                f.runs[i].status = line
+                if !f.runs[i].web { f.learn(f.runs[i].id.clone(), f.runs[i].status.clone()) }
+            }
+            continue
+        }
+        if f.viewers(f.runs[i].id, f.runs[i].web) > 0 { f.runs[i].watched = now }
+        if ended || now >= f.runs[i].watched + LINGER * MS {
+            if !f.runs[i].web || ended { std.sys.Stdio.eprintln("${f.runs[i].name}: ${if ended { "its program ended" } else { "stopped, nobody is watching" }}") }
+            if !f.runs[i].web || ended { f.log.add(ended, f.runs[i].name, if ended { "its program ended by itself" } else { "stopped, as nobody is watching" }) }
+            f.stop(i)
+        } else {
+            i += 1
+        }
+    }
+}
+
+/// Starts reading the playlist and the guide again when it's time, and takes over what came of it.
+fn Front.refresh(mut f: Front, now: u64) needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } {
+    if f.job.len() == 0 {
+        let whole = f.settings.playlist != "" && now >= f.next_refresh
+        if !whole && (f.rebuild_at == 0 || now < f.rebuild_at) { return }
+        f.quick = !whole
+        f.rebuild_at = 0
+        if start(f.program, [if whole { "_refresh" } else { "_rebuild" }, f.path.clone()], "") is .Some(c) {
+            f.said.clear()
+            f.job.push(move c)
+        } else {
+            std.sys.Stdio.eprintln("can't start reading the playlist")
+            f.log.add(true, "", "can't start reading the playlist")
+            f.next_refresh = now + 60000 * MS
+        }
+        return
+    }
+    loop {
+        let got: relay.Step = try {
+            let n = std.sys.IoChild.read_stdout_within(mut f.job[0], mut f.said, 0)?
+            if n == 0 { .Ended } else { .Moved(n) }
+        } catch { std.sys.IoError { kind, .. } => if kind == .TimedOut || kind == .WouldBlock { .Blocked } else { .Ended } }
+        match got { .Moved(_) => continue, .Blocked => return, .Ended => break }
+    }
+    if f.take_job() is .Some(c) { std.sys.IoChild.abort(move c) }
+    let old = f.report.clone()
+    f.report = try { std.json.decode<heparin.refresh.Report>(f.said.to_str()?)? } catch { _ => heparin.refresh.Report { notes: ["reading the playlist broke off"] } }
+    if f.quick {
+        // It fetched nothing, so what went wrong the last time still counts.
+        f.report.notes = old.notes.clone()
+        if f.report.ok { f.load() } else { f.report = old }
+        return
+    }
+    for note in f.report.notes { std.sys.Stdio.eprintln(note); f.log.add(!f.report.ok, "", note) }
+    let said = ""
+    if f.report.ok {
+        f.load()
+        let films = if f.report.films > 0 { ", without ${f.report.films} films and episodes" } else { "" }
+        let others = if f.report.others > 0 { ", without ${f.report.others} of a kind that can't be played" } else { "" }
+        std.sys.Stdio.eprintln("${f.report.channels} channels, ${f.report.with_guide} of them with a guide$films$others")
+        said = "read the playlist: ${f.report.channels} channels, ${f.report.with_guide} of them with a guide$films$others. "
+    }
+    // Trouble is often over soon.
+    let whole = f.report.ok
+    for note in f.report.notes { if note != heparin.refresh.NO_GUIDE { whole = false } }
+    let soon: u64 = if whole { f.settings.refresh_hours * 3600000 } else if f.rows.len() == 0 { 30000 } else { 900000 }
+    let wait = std.num.min(soon, f.settings.refresh_hours * 3600000)
+    f.next_refresh = now + wait * MS
+    f.log.add(!f.report.ok, "", "${said}It's read again in ${if wait >= 3600000 { "${wait / 3600000} h" } else if wait >= 60000 { "${wait / 60000} min" } else { "${wait / 1000} s" }}")
+}
+
+fn Front.turn(mut f: Front, mut poll: std.sys.Poller, mut ready: Vec<std.sys.PollEvent>) needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    // The queue can't tell when a program says something, so they're asked now and then.
+    let most: u64 = if f.job.len() > 0 { 100 } else { 1000 }
+    for i in 0..f.runs.len() { if f.runs[i].port == 0 { most = 10 } }
+    for i in 0..f.shelf.films.len() { if f.shelf.films[i].port == 0 { most = 10 } }
+    if f.shelf.df.len() > 0 { most = std.num.min(most, 50) }
+    let _ = std.sys.Poll.wait(mut poll, mut ready, .Some(most * MS))?
+    let now = std.sys.Clock.now()
+    f.now = now
+    for i in 0..ready.len() {
+        let ev = ready[i]
+        if ev.token.raw == relay.LISTENER { let l = f.listener; f.accept(mut poll, l, !f.settings.network, now); continue }
+        if ev.token.raw == OWN { let l = f.own; f.accept(mut poll, l, true, now); continue }
+        let fd = (ev.token.raw - 1).to_i32()
+        if f.ups.lookup(fd) is .Some(client) {
+            f.upstream(mut poll, fd, client)
+        } else if ev.writable && !ev.readable {
+            f.serve(mut poll, fd)
+        } else {
+            f.heard(mut poll, fd, now)
+        }
+    }
+    f.tend(now)
+    f.look(now)
+    f.connect(mut poll, now)
+    f.refresh(now)
+    for fd in f.clients.keys_view().to_vec() {
+        let late = if f.clients.get_view(fd) is .Some(c) { c.stage == .Asking && now >= c.since + PATIENCE * MS } else { false }
+        if late && f.clients.remove(fd) is .Some(c) { f.drop(mut poll, fd, move c) }
+    }
+    f.log.write()
+}
+
+/// Stops the channels, too.
+pub fn Front.close(move f: Front) needs { std.sys.Process } {
+    let Front { runs, job, shelf, .. } = move f
+    Shelf.close(move shelf)
+    Vec.drain_with(move runs) { move r => { let Run { child, .. } = move r; std.sys.IoChild.abort(move child) } }
+    Vec.drain_with(move job) { move c => std.sys.IoChild.abort(move c) }
+}
+
+fn listen(where: std.sys.SocketAddr, mut poll: std.sys.Poller, token: u64) -> i32 needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let l = std.sys.Net.listen(where, std.sys.ListenOptions {})?
+    let listener = std.os.into_raw(move l)
+    let raw = std.os.from_raw(listener)
+    let quiet = try { std.sys.Net.set_nonblocking(raw, true)?; true } catch { std.sys.IoError { .. } => false }
+    let _ = std.os.into_raw(move raw)
+    if !quiet || !relay.watch(mut poll, listener, token, .Readable) { fail std.sys.io(.Invalid, "listener") }
+    listener
+}
+
+/// Opens the port that's in the settings.
+fn Front.open(mut f: Front, mut poll: std.sys.Poller) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let port = f.settings.port.to_u16()
+    f.listener = listen(if f.settings.network { std.sys.SocketAddr.unspecified(port) } else { std.sys.SocketAddr.localhost(port) }, mut poll, relay.LISTENER)?
+    f.own = if f.settings.network { listen(std.sys.SocketAddr.localhost(port), mut poll, OWN) ?? -1 } else { -1 }
+}
+
+/// Goes to another port, or lets others in or no longer. What's running goes on. If it can't, it stays where it was.
+fn Front.move_house(mut f: Front, mut poll: std.sys.Poller, port: u64, network: bool) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    relay.close_fd(mut poll, f.listener)
+    if f.own >= 0 { relay.close_fd(mut poll, f.own) }
+    let ok = try { f.open(mut poll)?; true } catch { std.sys.IoError { .. } => false }
+    if !ok {
+        std.sys.Stdio.eprintln("can't use port ${f.settings.port}, so it stays at $port")
+        f.settings.port = port
+        f.settings.network = network
+        f.open(mut poll)?
+    }
+    if !f.settings.network {
+        for fd in f.clients.keys_view().to_vec() {
+            let other = if f.clients.get_view(fd) is .Some(c) { !c.own } else { false }
+            if other && f.clients.remove(fd) is .Some(c) { f.drop(mut poll, fd, move c) }
+        }
+    }
+    f.where_it_is()
+}
+
+fn Front.where_it_is(f: Front) needs { std.sys.Net, std.sys.Stdio } {
+    let port = f.settings.port
+    std.sys.Stdio.eprintln("watch: http://127.0.0.1:$port/")
+    std.sys.Stdio.eprintln("choose channels: http://127.0.0.1:$port/channels")
+    std.sys.Stdio.eprintln("settings: http://127.0.0.1:$port/settings")
+    std.sys.Stdio.eprintln("playlist: http://127.0.0.1:$port/playlist.m3u")
+    if f.settings.network {
+        for a in std.sys.Net.local_addrs() ?? [] {
+            if a.octets()[0] != 127 { std.sys.Stdio.eprintln("on other devices: http://${a.text()}:$port/ and http://${a.text()}:$port/playlist.m3u") }
+        }
+    }
+}
+
+/// Serves players until waiting fails.
+pub fn run(path: str, settings: heparin.Settings, home: str) needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let poll = std.sys.Poll.open()?
+    let f = Front {
+        path: path.clone(), folder: heparin.folder(path), settings: settings.clone(), program: std.sys.Process.self_path()?,
+        base: heparin.lineup.Lineup {}, edits: heparin.edits.Edits {}, rows: [], places: Map.new<str, u64>(), clients: Map.new<i32, Client>(), ups: Map.new<i32, i32>(),
+        runs: [], job: [], said: std.bytes.Bytes.new(), report: heparin.refresh.Report {},
+        shelf: Shelf.new(home),
+        log: heparin.log.Log { folder: heparin.folder(path) },
+        paces: try { std.json.decode<Paces>(std.sys.Fs.read_text("${heparin.folder(path)}/pace.json")?)? } catch { _ => Paces {} },
+    }
+    defer Front.close(move f)
+    f.open(mut poll)?
+    let kept = "${f.folder}/edits.json"
+    f.edits = heparin.refresh.changes(f.folder)
+    if f.edits.channels.len() == 0 && f.edits.hidden_groups.len() == 0 && (std.sys.Fs.read_text(kept) ?? "").len() > 100 {
+        // Rather than write over what someone took hours to set up.
+        std.sys.Stdio.eprintln("heparin: $kept can't be read: move it away or put it right first")
+        fail std.sys.io(.Invalid, kept)
+    }
+    f.open_shelf()?
+    f.load()
+    if f.rows.len() > 0 { std.sys.Stdio.eprintln("${f.shown} channels from the last time") }
+    f.where_it_is()
+    f.log.add(false, "", "the program starts, on port ${f.settings.port}, with a delay of ${f.settings.cushion} s, ${f.settings.streams} streams at once and ${f.shown} channels")
+    if settings.playlist == "" { std.sys.Stdio.eprintln("there's no playlist yet: put one in on the settings page") }
+    let ready: Vec<std.sys.PollEvent> = Vec.with_capacity(std.sys.POLL_BATCH)
+    let open = true
+    while open {
+        f.turn(mut poll, mut ready)?
+        if f.was is .Some((port, network)) { f.was = .None; f.move_house(mut poll, port, network)? }
+    }
+}
+
+test "where players reach it" {
+    assert base("tv.local:8090", 1) == "http://tv.local:8090"
+    assert base("[fe80::1]:8090", 1) == "http://[fe80::1]:8090"
+    assert base("a\"b", 8090) == "http://127.0.0.1:8090"
+    assert base("", 8090) == "http://127.0.0.1:8090"
+}
+
+test "names that are only known at home" {
+    for good in ["127.0.0.1:8090", "localhost:8090", "192.168.1.5", "[::1]:8090", "mini.local:8090", "Mini:8090"] { assert at_home(good) }
+    for bad in ["evil.example:8090", "", "127.0.0.1.evil.example", "a.local.evil.example:80"] { assert !at_home(bad) }
+    assert channel_of("/watch/1a.mp4") == .Some(("1a", true)) && channel_of("/channel/1a.ts") == .Some(("1a", false)) && channel_of("/watch/.mp4") == .None
+}

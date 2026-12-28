@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Settings – Heparin</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="manage">
+<header class="top">
+  <span class="brand">Heparin</span>
+  <nav aria-label="Pages"><a href="/">Watch</a><a href="/recordings">Recordings</a><a href="/channels">Channels</a><a href="/settings" aria-current="page">Settings</a><a href="/log">Log</a></nav>
+</header>
+<main class="narrow">
+  <p class="locked" id="locked" hidden>Settings can only be seen and changed on the computer that this program runs on, at an address that starts with <code>http://127.0.0.1</code>. They hold your provider's address, which often has your password in it.</p>
+  <form id="form" class="settings" hidden novalidate>
+    <h1>Settings</h1>
+    <ul class="notes" id="notes" hidden></ul>
+    <section>
+      <h2>Channels</h2>
+      <label for="playlist">Playlist</label>
+      <input id="playlist" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="url" aria-describedby="playlisthelp">
+      <p id="playlisthelp">The M3U address from your provider, or the path of a file on this computer.</p>
+      <label for="guides">TV guide</label>
+      <textarea id="guides" rows="2" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="guideshelp"></textarea>
+      <p id="guideshelp">XMLTV addresses or files, one on each line. Leave it empty to use the guide that the playlist names.</p>
+      <label for="streams">Channels at the same time</label>
+      <input id="streams" type="number" min="0" max="1000" step="1" required aria-describedby="streamshelp">
+      <p id="streamshelp">How many your provider allows. 0 means no limit.</p>
+      <p class="found-now" id="result" role="status"></p>
+    </section>
+    <section>
+      <h2>Watching</h2>
+      <label for="cushion">Delay in seconds</label>
+      <input id="cushion" type="number" min="0" max="60" step="1" required aria-describedby="cushionhelp">
+      <p id="cushionhelp">Hides dropouts of up to about this long. You're that much further behind live, and channels take that long to start. Channels that come unevenly get more by themselves, up to 20 seconds.</p>
+      <label class="check"><input type="checkbox" id="convert" aria-describedby="converthelp"> Convert video for players</label>
+      <p id="converthelp">For players that show stripes or can't play some channels. This doesn't matter for the Watch page, which converts what it needs.</p>
+      <label for="mbit">Megabits a second when converting</label>
+      <input id="mbit" type="number" min="0" max="200" step="1" required aria-describedby="mbithelp">
+      <p id="mbithelp">0 picks it by the size of the picture.</p>
+    </section>
+    <section>
+      <h2>Recording</h2>
+      <label for="recordings">Folder</label>
+      <input id="recordings" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="~/Movies/TV recordings" aria-describedby="recordingshelp">
+      <p id="recordingshelp">Leave it empty for the usual one. Another disk works too, for example <code>/Volumes/My disk/TV</code>. Recordings that are there already stay where they are.</p>
+      <label for="keep_free">Gigabytes to keep free</label>
+      <input id="keep_free" type="number" min="0" max="100000" step="1" required aria-describedby="keepfreehelp">
+      <p id="keepfreehelp">Recording stops when there's less room than this. An hour of HD takes around 3 GB.</p>
+      <label for="before">Minutes more before a show</label>
+      <input id="before" type="number" min="0" max="60" step="1" required>
+      <label for="after">Minutes more after it</label>
+      <input id="after" type="number" min="0" max="180" step="1" required aria-describedby="afterhelp">
+      <p id="afterhelp">For shows from the guide, which often begin or end a little off.</p>
+      <label class="check"><input type="checkbox" id="stay_awake" aria-describedby="awakehelp"> Keep this Mac awake for recordings</label>
+      <p id="awakehelp">While it records, and when something is planned in the next 24 hours. The display may still turn off. Closing a laptop's lid puts it to sleep anyway.</p>
+    </section>
+    <section>
+      <h2>Other devices at home</h2>
+      <label class="check"><input type="checkbox" id="network" aria-describedby="networkhelp"> Let them watch</label>
+      <p id="networkhelp">There's no password: everyone on your network can watch.</p>
+      <label class="check"><input type="checkbox" id="manage"> Let them change channels and recordings</label>
+      <p>That covers the Channels and Recordings pages. Settings stay on this computer.</p>
+    </section>
+    <details>
+      <summary>More</summary>
+      <div>
+      <label for="groups">Only these groups of the playlist</label>
+      <textarea id="groups" rows="2" autocomplete="off" spellcheck="false" aria-describedby="groupshelp"></textarea>
+      <p id="groupshelp">One on each line, written as in the playlist. The others are left out completely. To only hide groups, use the Channels page.</p>
+      <label for="hours">Hours between reading the playlist and guide</label>
+      <input id="hours" type="number" min="1" max="720" step="1" required>
+      <label for="port">Port</label>
+      <input id="port" type="number" min="1" max="65535" step="1" required aria-describedby="porthelp">
+      <p id="porthelp">The number at the end of this program's address. When you change it, players need the new address.</p>
+      </div>
+    </details>
+    <p class="file">Kept in <code id="file"></code></p>
+    <div class="save">
+      <p id="says" role="status"></p>
+      <button type="button" id="undo" disabled>Undo</button>
+      <button type="submit" class="main" id="save" disabled>Save</button>
+    </div>
+  </form>
+</main>
+<script src="/common.js"></script>
+<script src="/settings.js"></script>
+</body>
+</html>
