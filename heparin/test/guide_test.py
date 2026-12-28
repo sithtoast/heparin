@@ -54,11 +54,13 @@ try:
     check(gaps(v) < 1.5 and not v.ended and wait(lambda: len(casts()) == 1, 3), "it goes on when the program that makes it ends", f"longest silence {gaps(v):.1f} s")
     whole = run("ffmpeg", "-v", "error", "-y", "-i", D + "/g.ts", "-t", "8", "-c", "copy", D + "/a.ts"); f = look(D + "/a.ts")
     check(not run("ffmpeg", "-v", "error", "-i", D + "/a.ts", "-f", "null", "-").stderr and 230 <= len(f) <= 245, "30 whole pictures a second", len(f))
-    top, bar = 256 * W, 300 * W
-    changes = [i for i in range(1, len(f)) if apart(f[i][W * 170:W * 230], f[i - 1][W * 170:W * 230]) > 0.7]; steps = {b - a for a, b in zip(changes, changes[1:])}
+    bar = 328 * W; part = lambda f, x, y, w, h: b''.join(f[r * W + x:r * W + x + w] for r in range(y, y + h))  # Where the channels begin; and a piece of a picture.
+    changes = [i for i in range(1, len(f)) if apart(part(f[i], 20, 100, 300, 64), part(f[i - 1], 20, 100, 300, 64)) > 0.7]; steps = {b - a for a, b in zip(changes, changes[1:])}
     check(6 <= len(changes) <= 9 and steps <= {29, 30, 31}, "the clock goes on each second", sorted(steps))
+    turns = [apart(part(f[i], 330, 84, 160, 180), part(f[i - 1], 330, 84, 160, 180)) for i in range(1, 90)]; check(min(turns) > 1, "the drop spins in every picture", f"{min(turns):.1f} to {max(turns):.1f} apart")
     # With few channels it goes up by one line of the big picture for each picture shown.
-    still, moved = apart(f[30][bar + 60 * W:], f[90][bar + 60 * W:]), apart(f[30][bar + 60 * W:], f[90][bar:F - 60 * W] )
+    # Each half hour all rows are drawn anew, so it's measured at two times, and the better one counts.
+    still, moved = min(((apart(f[i][bar + 60 * W:], f[i + 60][bar + 60 * W:]), apart(f[i][bar + 60 * W:], f[i + 60][bar:F - 60 * W])) for i in (30, 120)), key=lambda x: x[1])
     check(moved < 2 < still, "the channels go up evenly", f"{moved:.1f} apart where they should be, {still:.1f} if they stood still")
     a = run("ffmpeg", "-v", "error", "-i", D + "/a.ts", "-ac", "1", "-ar", "48000", "-f", "s16le", "-").stdout; import array; a = array.array("h", a); n = 48000
     loud = [i for i in range(0, len(a) - n // 4, n // 4) if max(a[i:i + n // 4]) > 500 and min(max(a[k:k + 480]) for k in range(i, i + n // 4, 480)) > 500]

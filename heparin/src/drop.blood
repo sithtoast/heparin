@@ -1,0 +1,81 @@
+/// A chequered drop of blood that spins and bounces before a wall, after the ball that the Amiga was first shown with.
+namespace heparin.drop
+
+pub const WIDE: u64 = 84
+pub const HIGH: u64 = 96
+/// How wide the round part is from its middle, and how high it all is.
+const ROUND: f64 = 22.0
+const TALL: f64 = 60.0
+/// How far it leans, as a part of a whole turn.
+const LEAN: f64 = 0.045
+/// How long it takes for a turn, a bounce, and to the other side and back, in milliseconds.
+const TURN: i64 = 2600
+const BOUNCE: i64 = 1500
+const ACROSS: i64 = 5200
+
+/// A dot of the drop: where it is in the picture, how far around, in turns, and whether its band is an odd one.
+struct Dot { x: i64, y: i64, around: f64, odd: bool }
+
+pub struct Drop { dots: Vec<Dot>, wall: heparin.canvas.Canvas }
+
+pub fn new() -> Drop {
+    let dots: Vec<Dot> = []
+    // It's round below, and a cone that touches the round part above.
+    let middle = TALL - ROUND
+    let slope = ROUND / middle
+    let touch = middle - ROUND * slope
+    let (sin, cos) = (std.f64.sin(LEAN * 2.0 * std.f64.PI), std.f64.cos(LEAN * 2.0 * std.f64.PI))
+    for py in -36..36i64 {
+        for px in -36..36i64 {
+            let (dx, dy) = (px.to_f64() + 0.5, py.to_f64() + 0.5)
+            let x = dx * cos + dy * sin
+            let y = dy * cos - dx * sin + TALL / 2.0
+            if y < 0.0 || y >= TALL { continue }
+            let wide = if y < touch { y * slope / std.f64.sqrt(1.0 - slope * slope) } else { std.f64.sqrt(std.f64.max(ROUND * ROUND - (y - middle) * (y - middle), 0.0)) }
+            if std.f64.abs(x) >= wide { continue }
+            dots.push(Dot { x: px, y: py, around: std.f64.asin(x / wide) / (2.0 * std.f64.PI) + 1.0, odd: (y / TALL * 8.0).to_u64() % 2 == 1 })
+        }
+    }
+    let wall = heparin.canvas.new(WIDE, HIGH, heparin.canvas.WALL)
+    for i in 0..7u64 { wall.box(5 + i * 12, 0, 1, HIGH, heparin.canvas.LINES) }
+    for i in 0..8u64 { wall.box(0, 5 + i * 12, WIDE, 1, heparin.canvas.LINES) }
+    Drop { dots: move dots, wall: move wall }
+}
+
+/// Goes from 0 to 1 and back, evenly.
+fn there_and_back(ms: i64, whole: i64) -> f64 {
+    let t = (ms % whole).to_f64() / whole.to_f64() * 2.0
+    if t < 1.0 { t } else { 2.0 - t }
+}
+
+/// The drop at a moment, in milliseconds.
+pub fn Drop.picture(d: Drop, ms: i64) -> heparin.canvas.Canvas {
+    let c = d.wall.clone()
+    let up = (ms % BOUNCE).to_f64() / BOUNCE.to_f64()
+    let x = 26 + (there_and_back(ms, ACROSS) * 26.0).to_i64()
+    let y = HIGH.to_i64() - 33 - (4.0 * up * (1.0 - up) * 30.0).to_i64()
+    let turned = (ms % TURN).to_f64() / TURN.to_f64()
+    // The shadow is on the wall, so it's behind all of the drop.
+    for shadow in [true, false] {
+        for o in d.dots {
+            let (px, py) = (x + o.x + (if shadow { 9 } else { 0 }), y + o.y)
+            if px < 0 || py < 0 { continue }
+            let color = if shadow { heparin.canvas.SHADE } else if (((o.around + turned) * 12.0).to_u64() % 2 == 1) == o.odd { heparin.canvas.RED } else { heparin.canvas.WHITE }
+            c.box(px.to_u64(), py.to_u64(), 1, 1, color)
+        }
+    }
+    c
+}
+
+test "a drop that turns and stays before its wall" {
+    let d = new()
+    assert d.dots.len() > 1500 && d.dots.len() < 2600
+    for i in 0..200i64 {
+        let c = d.picture(1798400000000 + i * 33)
+        assert c.dots.len() == WIDE * HIGH
+        let (red, white) = (0u64, 0u64)
+        for x in c.dots { if x == heparin.canvas.RED { red += 1 } else if x == heparin.canvas.WHITE { white += 1 } }
+        // All of it is in sight, wherever it is.
+        assert red + white == d.dots.len() && red > 500 && white > 500
+    }
+}

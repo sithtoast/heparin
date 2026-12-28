@@ -2,31 +2,31 @@
 /// computers.
 namespace heparin.canvas
 
-/// What a colour is for, in this order in `COLORS`.
+/// The colours, in this order in `COLORS`. The first four are those of the Amiga's desktop.
 pub const NIGHT: u8 = 0
 pub const WHITE: u8 = 1
-pub const YELLOW: u8 = 2
-pub const SHADOW: u8 = 3
-pub const NOW: u8 = 4
-pub const NOW_LIGHT: u8 = 5
-pub const NOW_DARK: u8 = 6
-pub const LATER: u8 = 7
-pub const LATER_LIGHT: u8 = 8
-pub const LATER_DARK: u8 = 9
-pub const NAME: u8 = 10
-pub const NAME_LIGHT: u8 = 11
-pub const NAME_DARK: u8 = 12
-pub const RED: u8 = 13
-pub const RED_LIGHT: u8 = 14
-pub const RED_DARK: u8 = 15
-pub const PALE: u8 = 16
+pub const ORANGE: u8 = 2
+pub const BLUE: u8 = 3
+/// Blue for what's less important: a surface, its edge, and what's written on it.
+pub const DEEP: u8 = 4
+pub const EDGE: u8 = 5
+pub const PALE: u8 = 6
+/// The wall behind the drop, the lines on it, the drop's shadow, and the drop.
+pub const WALL: u8 = 7
+pub const LINES: u8 = 8
+pub const SHADE: u8 = 9
+pub const RED: u8 = 10
+/// Colours that go from one to another in 16 steps each: a bar of copper from its edge to its middle, and the sky.
+pub const COPPER: u8 = 16
+pub const SKY: u8 = 32
+pub const STEPS: u64 = 16
 
 /// Red, green and blue.
-const COLORS: [(u8, u8, u8); 17] = [
-    (10, 14, 58), (240, 240, 236), (255, 214, 74), (4, 6, 30),
-    (42, 66, 168), (92, 122, 222), (22, 36, 104), (28, 44, 118), (62, 84, 172), (14, 24, 72),
-    (58, 62, 96), (112, 118, 160), (30, 32, 56), (138, 20, 38), (206, 66, 78), (78, 8, 20), (170, 182, 226),
+const COLORS: [(u8, u8, u8); 11] = [
+    (0, 0, 34), (255, 255, 255), (255, 136, 0), (0, 85, 170), (0, 54, 118), (62, 118, 184), (176, 208, 240),
+    (170, 170, 170), (170, 0, 170), (102, 102, 102), (230, 16, 24),
 ]
+const FADES: [((u8, u8, u8), (u8, u8, u8)); 2] = [((92, 26, 0), (255, 190, 84)), ((36, 0, 84), (255, 104, 60))]
 
 pub struct Canvas { w: u64, h: u64, dots: Vec<u8> }
 
@@ -42,30 +42,67 @@ pub fn Canvas.box(mut c: Canvas, x: u64, y: u64, w: u64, h: u64, color: u8) {
     }
 }
 
-/// A box that looks raised: light above and on the left, dark below and on the right. `color` is followed by both in `COLORS`.
-pub fn Canvas.raised(mut c: Canvas, x: u64, y: u64, w: u64, h: u64, color: u8) {
-    if w < 4 || h < 4 { c.box(x, y, w, h, color); return }
-    c.box(x, y, w, h, color + 2)
-    c.box(x, y, w - 2, h - 2, color + 1)
-    c.box(x + 2, y + 2, w - 4, h - 4, color)
+/// A box with an edge.
+pub fn Canvas.framed(mut c: Canvas, x: u64, y: u64, w: u64, h: u64, color: u8, edge: u8) {
+    c.box(x, y, w, h, edge)
+    if w > 4 && h > 4 { c.box(x + 2, y + 2, w - 4, h - 4, color) }
 }
 
-/// Writes `text` with a shadow, each dot `size` wide and high. `y` is where capitals begin.
-pub fn Canvas.write(mut c: Canvas, l: heparin.letters.Letters, x: u64, y: u64, text: str, color: u8, size: u64 = 1) {
-    for (shift, ink) in [(size, SHADOW), (0u64, color)] {
-        let at = x + shift
-        for letter in text.chars() {
-            let one = l.of(letter)
-            for r in 0..one.rows.len() {
-                if one.rows[r] == 0 { continue }
-                let top = (y + shift + r * size).to_i64() - (heparin.letters.ABOVE * size).to_i64()
-                if top < 0 { continue }
-                for d in 0..one.wide {
-                    if (one.rows[r] >> (one.wide - 1 - d).to_u32()) & 1 == 1 { c.box(at + d * size, top.to_u64(), size, size, ink) }
-                }
-            }
-            at += (one.wide + 2) * size
+/// A bar that shines like copper, all the way across.
+pub fn Canvas.copper(mut c: Canvas, y: u64, h: u64) {
+    for i in 0..h {
+        let near = std.num.min(i, h - 1 - i) * 2
+        c.box(0, y + i, c.w, 1, COPPER + std.num.min(near * STEPS / h, STEPS - 1).to_u8())
+    }
+}
+
+/// A window as on the Amiga's desktop: a bar with its name between the button that closes it and those that put it behind or in
+/// front of others. What's inside begins `BAR` below its top, and has an edge of 2.
+pub const BAR: u64 = 18
+pub fn Canvas.window(mut c: Canvas, l: heparin.letters.Letters, x: u64, y: u64, w: u64, h: u64, name: str) {
+    c.framed(x, y, w, h, BLUE, WHITE)
+    c.box(x, y, w, BAR, WHITE)
+    c.box(x + 5, y + 4, 11, 10, BLUE)
+    c.box(x + 7, y + 6, 7, 6, WHITE)
+    c.box(x + 9, y + 8, 3, 2, NIGHT)
+    c.box(x + 20, y, 2, BAR, BLUE)
+    let name = l.fit(name, w - 90)
+    c.write(l, x + 28, y + 2, name, BLUE)
+    let from = x + 34 + l.width(name)
+    c.box(from, y + 4, x + w - 52 - from, 3, BLUE)
+    c.box(from, y + 11, x + w - 52 - from, 3, BLUE)
+    c.order(x + w - 46, y)
+}
+
+/// The two buttons that change which window or screen is in front, 46 wide.
+pub fn Canvas.order(mut c: Canvas, x: u64, y: u64) {
+    for i in 0..2u64 {
+        let at = x + i * 23
+        c.box(at, y, 2, BAR, BLUE)
+        // One before the other, and on the second button the other way round.
+        for n in 0..2u64 {
+            let back = n == i
+            let (left, up): (u64, u64) = if back { (5, 3) } else { (9, 7) }
+            c.box(at + left, y + up, 11, 8, BLUE)
+            c.box(at + left + 1, y + up + 1, 9, 6, if back { NIGHT } else { WHITE })
         }
+    }
+}
+
+/// Writes `text`, each dot `size` wide and high. `y` is where capitals begin.
+pub fn Canvas.write(mut c: Canvas, l: heparin.letters.Letters, x: u64, y: u64, text: str, color: u8, size: u64 = 1) {
+    let at = x
+    for letter in text.chars() {
+        let one = l.of(letter)
+        for r in 0..one.rows.len() {
+            if one.rows[r] == 0 { continue }
+            let top = (y + r * size).to_i64() - (heparin.letters.ABOVE * size).to_i64()
+            if top < 0 { continue }
+            for d in 0..heparin.letters.CELL {
+                if (one.rows[r] >> (heparin.letters.CELL - 1 - d).to_u32()) & 1 == 1 { c.box(at + d * size, top.to_u64(), size, size, color) }
+            }
+        }
+        at += heparin.letters.CELL * size
     }
 }
 
@@ -80,10 +117,20 @@ pub fn Canvas.arrow(mut c: Canvas, x: u64, y: u64, left: bool, color: u8) {
 /// The dots at twice their size, as the encoder takes them (`Nv12`): the brightness of all, and the colour.
 pub struct Shown { light: std.bytes.Bytes, color: std.bytes.Bytes }
 
+/// One of the steps from `a` to `b`.
+fn between(a: u8, b: u8, i: u64) -> u8 { (a.to_i64() + (b.to_i64() - a.to_i64()) * i.to_i64() / (STEPS.to_i64() - 1)).to_u8() }
+
 /// The colours as HD video has them.
 fn video() -> Vec<(u8, u8, u8)> {
+    let all = COLORS.to_vec()
+    while all.len() < COPPER.to_u64() { all.push(COLORS[0]) }
+    for (a, b) in FADES {
+        for i in 0..STEPS {
+            all.push((between(a.0, b.0, i), between(a.1, b.1, i), between(a.2, b.2, i)))
+        }
+    }
     let out: Vec<(u8, u8, u8)> = []
-    for (r, g, b) in COLORS {
+    for (r, g, b) in all {
         let r = r.to_f64() / 255.0
         let g = g.to_f64() / 255.0
         let b = b.to_f64() / 255.0
@@ -91,6 +138,17 @@ fn video() -> Vec<(u8, u8, u8)> {
         out.push(((16.5 + 219.0 * y).to_u8(), (128.5 + 224.0 * (b - y) / 1.8556).to_u8(), (128.5 + 224.0 * (r - y) / 1.5748).to_u8()))
     }
     out
+}
+
+/// Puts a smaller picture into a whole one that begins at `start` in `out`, and is `wide` by `high` dots before they're doubled.
+pub fn Shown.onto(s: Shown, mut out: std.bytes.Bytes, start: u64, wide: u64, high: u64, x: u64, y: u64, w: u64) {
+    let (line, part) = (wide * 2, w * 2)
+    for (from, first, top) in [(s.light.view_of(), start, y * 2), (s.color.view_of(), start + line * high * 2, y)] {
+        for r in 0..from.len() / part {
+            let at = first + (top + r) * line + x * 2
+            let _ = std.slice.copy_bytes(mut out.slice_mut(at, at + part), from[r * part..(r + 1) * part])
+        }
+    }
 }
 
 pub fn Canvas.shown(c: Canvas) -> Shown {
@@ -123,4 +181,16 @@ test "a picture at twice its size" {
     let (white, u, v) = video()[1]
     assert s.light.byte(1) == dark && s.light.byte(2) == white && s.light.byte(8 + 7) == white && s.light.byte(16 + 7) == dark
     assert s.color.byte(2) == u && s.color.byte(3) == v && white > 215 && white < 236 && dark < 40
+}
+
+test "a small picture on a large one" {
+    let out = new(4, 4, NIGHT).shown()
+    let all = std.bytes.Bytes.new()
+    all.push_byte(7)
+    all.push_bytes(out.light.view_of())
+    all.push_bytes(out.color.view_of())
+    new(2, 1, WHITE).shown().onto(mut all, 1, 4, 4, 1, 2, 2)
+    let (white, u, _) = video()[1]
+    assert all.len() == 97 && all.byte(0) == 7 && all.byte(1 + 4 * 8 + 2) == white && all.byte(1 + 5 * 8 + 5) == white && all.byte(1 + 4 * 8 + 6) != white
+    assert all.byte(1 + 64 + 2 * 8 + 2) == u && all.byte(1 + 64 + 3 * 8 + 2) == video()[0].1
 }

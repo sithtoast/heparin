@@ -66,7 +66,7 @@ There's no password for players: with `network`, everyone at home can watch.
 
 ## The guide channel
 
-Channel 0, "Guide", shows what's on: the time, something that's on now, and all channels going by with the next hour and a half, as on old cable TV. It's a channel like the others, so it's in every player, and can be paused and recorded.
+Channel 0, "Guide", shows what's on: the time, something that's on now, and all channels going by with the next hour and a half, as on old cable TV, whose guides often came from an Amiga. So it looks like one from 1987, with a chequered drop that spins and bounces next to the clock. It's a channel like the others, so it's in every player, and can be paused and recorded.
 
 - This computer makes it, and only while someone watches. It doesn't count towards `streams`.
 - Channels without listings are left out, unless none has any. Those that are hidden on the Channels page are, too.
@@ -74,7 +74,7 @@ Channel 0, "Guide", shows what's on: the time, something that's on now, and all 
 - Its clock can be some seconds off, as players hold back every channel a little.
 - It knows the letters of Western and Central Europe. Others show as boxes.
 
-The picture is drawn by `src/board.blood` with the letters in `src/letters.blood`, and `src/cast.blood` makes the stream.
+The picture is drawn by `src/board.blood` with the letters in `src/letters.blood`, the windows in `src/canvas.blood` and the drop in `src/drop.blood`, and `src/cast.blood` makes the stream.
 
 ## Recording
 
