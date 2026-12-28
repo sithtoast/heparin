@@ -346,6 +346,19 @@ dialog .tick input, .ways input, .days input { width: 18px; height: 18px; min-he
 .mine .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .mine .buttons[hidden], .mine .buttons:empty { display: none; }
 .mine #byhand { padding: 12px 0 0; border: 0; }
+progress { appearance: none; display: block; width: 100%; height: 8px; border: 0; border-radius: 4px; background: var(--line); overflow: hidden; }
+progress::-webkit-progress-bar { background: var(--line); }
+progress::-webkit-progress-value { background: var(--main); border-radius: 4px; transition: width .4s; }
+progress::-moz-progress-bar { background: var(--main); border-radius: 4px; }
+.progress { max-width: 640px; margin: 4px 0 16px; }
+.mine .progress p { margin-top: 6px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.own .state progress { max-width: 320px; margin: 6px 0; }
+.lenders { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 10px; }
+.lenders li { border: 1px solid var(--line); border-radius: 8px; background: var(--page); padding: 12px 16px; min-width: 0; overflow-wrap: anywhere; }
+.lenders strong { font-weight: 600; }
+.mine .lenders p.wrong { color: var(--main); }
+.ticks { display: grid; margin-top: 8px; }
+.mine #sources .ticks label { display: flex; margin: 0; font-weight: 400; }
 .ideas { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 12px; margin: 12px 0; align-items: start; }
 .idea { display: grid; gap: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--page); padding: 14px 16px; min-width: 0; }
 .idea p { overflow-wrap: anywhere; }

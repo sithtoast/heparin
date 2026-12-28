@@ -32,7 +32,7 @@
     </section>
     <section aria-labelledby="ideashead">
       <div class="head"><h2 id="ideashead">Suggestions</h2><button type="button" id="seek">Look again</button></div>
-      <p>Films and shows of yours that would go together, by genre, network and decade. Heparin only looks in your folders and on your own Plex server.</p>
+      <p>Films and shows of yours that would go together, by genre, network and decade. Heparin only looks in your folders, on your own Plex server and in the shared libraries that you choose.</p>
       <p id="sought" role="status"></p>
       <details id="sources">
         <summary>Where to look</summary>
@@ -44,6 +44,11 @@
         <div class="buttons" role="group" aria-labelledby="plexhead"><button type="button" id="signin">Sign in with Plex</button><a class="button" id="signpage" target="_blank" rel="noopener noreferrer" hidden>Open Plex's page</a><button type="button" id="signstop" hidden>Cancel</button><button type="button" id="forget" hidden>Disconnect</button></div>
         <div class="buttons" id="servers" role="group" aria-label="Your Plex servers"></div>
         <p id="signhelp">You sign in on Plex's own page, so Heparin never sees your password. Only signing in contacts plex.tv. After that, Heparin gets genres, collections and films straight from your own server, and changes nothing on it.</p>
+        <div id="sharedbox" hidden>
+          <h3 id="sharedhead">Shared with you</h3>
+          <p>Nothing is used until you choose it. Out of courtesy to whoever shares it, Heparin plays one shared title at a time and only while someone watches, and never records any. When their server is away, the channel shows something of yours.</p>
+          <ul class="lenders" id="lenders" aria-labelledby="sharedhead"></ul>
+        </div>
         <details id="byhand">
           <summary>Connect without signing in</summary>
           <label for="plex">Address of your Plex server</label>
@@ -53,6 +58,7 @@
           <p id="tokenhelp">In Plex, open the menu of any film, then Get Info and View XML. The token is at the end of that page's address, after <code>X-Plex-Token=</code>. It's kept in the settings file on this computer.</p>
         </details>
       </details>
+      <div class="progress" id="progress" hidden><progress id="bar" max="1000" aria-labelledby="barsays"></progress><p id="barsays"></p></div>
       <div class="filters" id="filters" role="group" aria-label="Kind of suggestion" hidden></div>
       <div class="ideas" id="ideas"></div>
       <button type="button" id="moreideas" hidden>Show more</button>

@@ -61,13 +61,13 @@ function draw() {
   if (!done.length) $("done").replaceChildren(make("li", { class: "none", text: all.length ? "No recording matches." : "Nothing is recorded yet." }));
   $("more").hidden = everything || done.length <= 30; $("more").textContent = `Show all ${done.length}`;
 
-  const why = { skipped: "Taken out", had: "Recorded already, or comes earlier", again: "A repeat", same: "On another channel at the same time" };
+  const why = { skipped: "Taken out", had: "Recorded already, or comes earlier", again: "A repeat", same: "On another channel at the same time", shared: "Shared with you, so it can only be watched" };
   const on = new Set(tapes.map(t => t.key)), next = shelf.planned.filter(i => i.ends > now && !on.has(i.key) && !going.some(t => t.rule && t.rule === i.rule && t.channel === i.channel && Math.abs(t.from - i.from) < 1800));
   const left = next.some(i => i.why), list = next.filter(i => !i.why || $("left").checked);
   $("leftbox").hidden = !left;
   $("planned").replaceChildren(...(allPlanned ? list : list.slice(0, 20)).map(i => {
     const r = row(called(i), more(i), `${i.name || "A channel that's gone"} \u00b7 ${when(i.from)} to ${time(i.to)}${i.why ? ` \u00b7 ${why[i.why]}` : ""}`, i.clash && !i.why ? `More at once than your provider allows (${shelf.streams}). It starts as soon as a channel is free, so its beginning may be missing.` : "",
-      may && make("button", { text: i.why ? "Record it" : "Don't record", onclick: () => change("/api/skip", { key: i.key, skip: !i.why }, i.why ? "It's planned" : "Taken out") }));
+      may && i.why !== "shared" && make("button", { text: i.why ? "Record it" : "Don't record", onclick: () => change("/api/skip", { key: i.key, skip: !i.why }, i.why ? "It's planned" : "Taken out") }));
     r.classList.toggle("off", !!i.why);
     return r;
   }));

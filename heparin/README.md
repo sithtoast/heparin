@@ -62,6 +62,7 @@ They're in [`tv.json`](tv.json). The Settings page changes them, or you can do i
 | `folders` | Folders with films that are [channels](#channels-from-folders), each with `path`, `name`, `number`, `shuffle` for no particular order, and `turns` for shows that take turns. Also `more` folders, `slots` with times (`show`, `days`, `start` and `length` in minutes, `only`), `every` for round starting times, `trailers` for the folder with ads, `breaks` and `break_length` in minutes, `logo`, and `corner` to show that in the picture |
 | `library` | Folders with your films and shows, to look for [suggestions](#suggestions) |
 | `plex`, `plex_token` | The address of your Plex server, and what it lets Heparin in with. [Signing in](#plex) fills them in |
+| `shared` | The servers of others and which of their [libraries](#shared-libraries) are used. **My channels** fills it in |
 | `stay_awake` | `true` keeps the Mac from falling asleep while it records, and when something is planned within 24 hours |
 
 What it read is kept in a folder next to the settings, so it starts without the provider too. That folder and the settings can hold your password, so only you can open the folder, and the settings once the page has saved them. Players never get to see the provider's addresses.
@@ -110,20 +111,36 @@ A changed schedule begins after what's on now. The log says what came of it, suc
 - **Folders with your films and shows.** Genres come from `.nfo` files next to them, as Kodi and others write them, and decades from years in the names.
 - **Your Plex server**, if you have one. Heparin reads the genres, collections, networks and years of your titles there and matches them to your folders by name, as Plex may see other paths. What isn't in your folders is played from Plex.
 
-It looks again once a day when the page is opened. `src/library.blood` does this.
+- **Libraries that others share with you** on Plex, if you [choose some](#shared-libraries).
+
+It looks again once a day when the page is opened. A bar there shows how far it is. `src/library.blood` does this.
 
 ### Plex
 
 Under **Where to look**, press **Sign in with Plex** and say yes on Plex's own page. Heparin never sees your password. It finds your servers by itself, and lets you choose if there are several.
 
-- **What's contacted**: plex.tv, only while you sign in. After that Heparin talks to your server, at its address at home if that works. Away from home that needs Plex's remote access, and if there's no direct way, Plex passes the films on.
+- **What's contacted**: plex.tv, only while you sign in. After that Heparin talks to your server, and to those of others only if you use them. It reaches yours at its address at home if that works. Away from home that needs Plex's remote access, and if there's no direct way, Plex passes the films on.
 - **What's kept**: the server's address and a token for it, in the settings file. The token goes to no other address, and never into the log. **Disconnect** forgets both here. To take it back at Plex, too, remove Heparin from the authorized devices of your account.
 - **Without signing in**: give the address and a token yourself, under **Connect without signing in**. Then plex.tv isn't asked at all.
 - **Playing from Plex** works for titles that no folder on this computer has. They can be MKV, WebM, MP4 or MOV, as for folders. Heparin gets the files as they are and converts them itself, so Plex has little to do. Nothing is copied to this computer, and nothing in Plex is changed, so what a channel shows isn't marked as watched.
 - **When Plex is away** for a few seconds, nobody notices, as the next part of a film is fetched ahead. After that the channel says so, and the film comes back where it would be by then.
-- Only your own servers are offered, not libraries that others share with you.
 
 `src/plex.blood` signs in and reads the files.
+
+#### Shared libraries
+
+After signing in, **Shared with you** lists the Plex servers of others that you may use. Press **Choose libraries** and tick the ones you want. Until then nothing is asked of that server. What it adds is marked with who shares it, and what you have yourself is always taken from you.
+
+It's someone else's server and connection, so Heparin holds back:
+
+- **One at a time.** Only one channel at a time plays something shared, and only while someone watches. If a second channel comes to a shared title meanwhile, it shows something of yours instead, or a card if it has nothing else.
+- **No recordings.** Shared titles can't be recorded, and a recording next to one ends or begins where the shared one does. Going back in live TV works, as that hour is deleted again. Heparin can't tell when another program records from its playlist.
+- **No looking into the files.** Lengths come from what Plex says about them. So ads inside shared films come at regular times instead of at cuts, and the guide channel shows no live picture of them.
+- **Of several versions** the best one up to 12 Mbit/s is taken.
+
+A shared title is got ready a minute ahead. If you switch to a channel in the middle of one, a card may show for some seconds. If the server is away or too slow, the channel goes on with something of yours until that title is over, and the log says why.
+
+Films come straight from the other server, never by way of Plex, as that's too slow for this. A server that can only be reached that way can't be used. If a server gets a new address, sign in again and Heparin finds it. **Stop using** forgets a server and its token.
 
 `src/folders.blood` finds the files, `src/schedule.blood` plans, `src/breaks.blood` looks for places for breaks, and `src/own.blood` plays them, with [`films`](../films/README.md).
 
@@ -177,7 +194,6 @@ Some channels send several seconds at once, and then nothing for as long. The pr
 - Take channels that come as HLS (`.m3u8`). Such channels are in the playlist, but answer with an error.
 - Be watched away from home.
 - Skip ads.
-- Play from Plex libraries that others share with you.
 - Wake a Mac that's asleep.
 
 ## Tests
@@ -191,7 +207,7 @@ Some channels send several seconds at once, and then nothing for as long. The pr
 | `own_test.py [play or change]` | Channels from folders: films of all kinds one after the other, sound and picture together, new and missing files, and a crash |
 | `schedule_test.py [plan, play or guide]` | Times for shows, marathons, ads between and inside films, logos, and the live picture in the guide |
 | `library_test.py` | Suggestions from folders, `.nfo` files and a made-up Plex server, shows that take turns, and channels of single films |
-| `plex_test.py [play or drop]` | Signing in with a made-up plex.tv, films from a made-up server, where the token must not be, and a server that drops out |
+| `plex_test.py [play, drop, share or away]` | Signing in with a made-up plex.tv, films from a made-up server, where the token must not be, and a server that drops out. Then what someone else shares: only what's chosen, one at a time, never recorded, and what happens when it's slow, away or somewhere else |
 | `trouble_test.py` | Limits, channels that don't work, a provider that's gone, and a crash |
 | `live_test.py [keep, room, tight or taped]` | Going back in live TV, streams for phones, a full disk, making room for other channels, and recordings for phones |
 | `log_test.py` | What the log says about breaks, and what must not be in it |

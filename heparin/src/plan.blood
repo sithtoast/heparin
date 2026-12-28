@@ -65,8 +65,8 @@ pub struct Item {
     /// When recording begins and ends.
     begins: i64,
     ends: i64,
-    /// Why it isn't recorded: someone took it out (`skipped`), it's there already (`had`), it's a repeat (`again`), or it
-    /// comes again on another channel at the same time (`same`).
+    /// Why it isn't recorded: someone took it out (`skipped`), it's there already (`had`), it's a repeat (`again`), it comes again
+    /// on another channel at the same time (`same`), or it belongs to someone who only shares it (`shared`).
     why: str = "",
     /// There are more at the same time than the provider allows.
     clash: bool = false,
@@ -249,6 +249,18 @@ pub fn Book.items(b: Book, coming: [Airing], known: Known, ways: Ways, now: i64)
     out
 }
 
+/// Leaves out what others share, and keeps its neighbours from beginning before it's over.
+pub fn spare(mut items: Vec<Item>, lent: Map<str, Vec<(i64, i64)>>) {
+    for n in 0..items.len() {
+        if items[n].why != "" { continue }
+        if lent.get_view(items[n].channel) is .Some(all) { for k in 0..all.len() {
+            let (from, to) = all[k]
+            if from < items[n].to && to > items[n].from { items[n].why = "shared"; items[n].clash = false; break }
+            if to <= items[n].from { items[n].begins = std.num.max(items[n].begins, to) } else { items[n].ends = std.num.min(items[n].ends, from) }
+        } }
+    }
+}
+
 /// Marks those that come when all the streams that the provider allows are taken by earlier ones.
 fn clashes(mut items: Vec<Item>, streams: u64) {
     if streams == 0 { return }
@@ -365,4 +377,14 @@ test "names of files" {
     t.title = ""
     t.sub = ""
     assert place(t, at) == "Channel a/Channel a - 2026-12-26 17.30"
+}
+
+test "what others share isn't recorded" {
+    let item = Item { key: "a", channel: "own-1", from: 1000, to: 2000, begins: 940, ends: 2180 }
+    let lent = Map.new<str, Vec<(i64, i64)>>()
+    lent.insert("own-1", [(0, 1000), (2000, 3000)])
+    lent.insert("own-2", [(1500, 1600)])
+    let all: Vec<Item> = [item.clone(), Item { channel: "own-2", ..item.clone() }, Item { channel: "c", ..item.clone() }]
+    spare(mut all, lent)
+    assert all[0].why == "" && all[0].begins == 1000 && all[0].ends == 2000 && all[1].why == "shared" && all[2].why == "" && all[2].begins == 940
 }

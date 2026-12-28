@@ -55,6 +55,8 @@ fn folder(job: Job) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.
         let .Some(a) = plan.at(now / 1000) else { return }
         // There's only a card then.
         if a.kind == "gap" { return }
+        // Nor for what others share, as nobody is watching that here.
+        if plan.is_lent(a) { return }
         let start = a.from * 1000 - a.skip.to_i64()
         let end = if a.stop > 0 { std.num.min(start + a.stop.to_i64(), a.to * 1000) } else { a.to * 1000 }
         let p = films.pictures.open(plan.path_of(a))?

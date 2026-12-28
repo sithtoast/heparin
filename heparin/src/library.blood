@@ -17,6 +17,8 @@ pub struct Title {
     paths: Vec<str> = [],
     /// Where Plex has it, if that has files that can be shown.
     plex: str = "",
+    /// Who shares it, if it's only on their server.
+    by: str = "",
 }
 
 /// Some that would make a channel. `kind` is `genre`, `list`, `network`, `years`, or `both` for a genre of some years.
@@ -32,8 +34,30 @@ const MOST_IDEAS: u64 = 80
 /// A channel can't have more folders than this.
 const MOST_IN_IDEA: u64 = 1000
 /// How many episodes or films Plex is asked for at once, and how many times at most.
-const PAGE: u64 = 1000
-const PAGES: u64 = 200
+const PAGE: u64 = 250
+const PAGES: u64 = 800
+/// What someone shares isn't asked for again before so many seconds.
+const RARELY: i64 = 43200
+/// Of several versions that someone shares, the best that comes with no more than so many kbit in a second.
+const COMFORTABLE: u64 = 12000
+
+/// Says how far looking is, a line at a time: `step`, how much of 1000 is done, and what it's at.
+struct Meter {
+    /// How much there is to do and how much of it is done. The parts don't take equally long.
+    whole: u64,
+    done: u64 = 0,
+    now: u64 = 0,
+    told: u64 = 0,
+}
+
+/// Goes on to something that's `much` of the whole.
+fn Meter.begin(mut m: Meter, much: u64, what: str) needs { std.sys.Clock, std.sys.Stdio } { m.done += m.now; m.now = much; m.told = 0; m.say(0, what) }
+fn Meter.say(mut m: Meter, part: u64, what: str) needs { std.sys.Clock, std.sys.Stdio } {
+    let t = std.sys.Clock.now()
+    if m.told > 0 && t < m.told + 150000000 { return }
+    m.told = t
+    std.sys.Stdio.write_out("step ${std.num.min((m.done * 1000 + m.now * std.num.min(part, 1000)) / std.num.max(m.whole, 1), 1000)} ${heparin.log.clean(what, 200)}\n") ?? ()
+}
 
 /// The same genre has other names in other places.
 fn genre(raw: str) -> str {
@@ -168,7 +192,13 @@ struct Tag { tag: str = "" }
 @derive(std.Json)
 struct Piece { key: str = "", file: str = "", size: u64 = 0 }
 @derive(std.Json)
-struct Media { @std.Json(rename: "Part") pieces: Vec<Piece> = [] }
+struct Media {
+    @std.Json(rename: "Part") pieces: Vec<Piece> = [],
+    @std.Json(rename: "duration") ms: u64 = 0,
+    bitrate: u64 = 0,
+    @std.Json(rename: "videoCodec") pictures: str = "",
+    @std.Json(rename: "audioCodec") sound: str = "",
+}
 @derive(std.Json)
 struct Meta {
     @std.Json(rename: "ratingKey") key: str = "",
@@ -195,11 +225,43 @@ struct Box {
 @derive(std.Json)
 struct Answer { @std.Json(rename: "MediaContainer") box: Box = Box {} }
 
-/// What Plex has for the channels. When it doesn't answer, `down` says why, and it isn't asked again this time.
-pub struct Plex { door: heparin.plex.Door, id: str = "", down: str = "", films: Map<str, Meta> }
+/// What a Plex server has for the channels. When it doesn't answer, `down` says why, and it isn't asked again this time.
+pub struct Plex {
+    door: heparin.plex.Door,
+    /// For a library that someone shares: what stands for it in paths, which one it is, and who that is.
+    mark: str = "",
+    shelf: heparin.plex.Shelf = heparin.plex.Shelf {},
+    who: str = "",
+    /// Which server is at that address, and which one it should be.
+    id: str = "",
+    whose: str = "",
+    down: str = "",
+    films: Map<str, Meta>,
+}
 
-pub fn plex_of(s: heparin.Settings) -> Plex { Plex { door: door_of(s), down: if s.plex == "" { "Plex isn't connected" } else { "" }, films: Map.new<str, Meta>() } }
+/// The user's own server, or what stands for none, and then each library that others share.
+pub fn plexes_of(s: heparin.Settings) -> Vec<Plex> {
+    let out: Vec<Plex> = [Plex { door: door_of(s), down: if s.plex == "" { "Plex isn't connected" } else { "" }, films: Map.new<str, Meta>() }]
+    for f in s.shared { for l in f.libraries { out.push(Plex { door: heparin.plex.Door { base: f.base.clone(), token: f.token.clone() }, mark: f.mark(l), shelf: l.clone(), who: f.who(), whose: heparin.plex.short(f.id), films: Map.new<str, Meta>() }) } }
+    out
+}
 pub fn door_of(s: heparin.Settings) -> heparin.plex.Door { heparin.plex.Door { base: s.plex.clone(), token: s.plex_token.clone() } }
+
+/// Which of them a path is for. The user's own one also says why it can't be had when it's for none.
+fn which(all: Vec<Plex>, path: str) -> u64 {
+    if heparin.plex.place(path) is .Some(x) { for i in 1..all.len() { if all[i].mark == x.server { return i } } }
+    0
+}
+
+/// Finds out which server it is, once. Says whether it's the right one.
+fn Plex.is_there(mut p: Plex) -> bool needs { std.sys.Process } {
+    if p.down == "" && p.id == "" {
+        try { p.id = p.door.id()? } catch { heparin.plex.Refused { why } => { p.down = why } }
+        if p.down == "" && p.whose != "" && p.id != p.whose { p.down = "another server is at its address" }
+        if p.down != "" && p.whose != "" { p.down = "${p.who}'s Plex server: ${p.down}. If that stays so, sign in to Plex again, as its address may be a new one" }
+    }
+    p.down == ""
+}
 
 fn Plex.ask(p: Plex, path: str) -> Box needs { std.sys.Process } fails { heparin.plex.Refused } {
     let text = p.door.ask(path)?
@@ -210,6 +272,26 @@ fn Plex.ask(p: Plex, path: str) -> Box needs { std.sys.Process } fails { heparin
 fn Meta.file(m: Meta) -> Option<Piece> {
     for x in m.media { if x.pieces.len() == 1 && x.pieces[0].key.starts_with("/library/parts/") && among(FILMS, ending(x.pieces[0].file)) { return .Some(x.pieces[0].clone()) } }
     .None
+}
+
+/// The same for one that someone shares, with the whole of it: the best that isn't too much for the way it has to come.
+fn Meta.lent(m: Meta) -> Option<Media> {
+    let best: Option<Media> = .None
+    for x in m.media {
+        if x.pieces.len() != 1 || !x.pieces[0].key.starts_with("/library/parts/") || !among(FILMS, ending(x.pieces[0].file)) { continue }
+        if best is .Some(b) { if if b.bitrate > COMFORTABLE { x.bitrate >= b.bitrate } else { x.bitrate > COMFORTABLE || x.bitrate <= b.bitrate } { continue } }
+        best = .Some(x.clone())
+    }
+    best
+}
+
+/// Why it can't be shown, by what its server says, as nobody else's film is looked into just to find out.
+fn Media.why(m: Media) -> str {
+    if m.pictures != "" && !among(" h264 hevc mpeg2video vp8 vp9 av1 ", m.pictures) { return "its pictures are ${m.pictures}, which can't be shown yet" }
+    let sound = if m.sound.starts_with("dca") { "dca" } else { m.sound.clone() }
+    if sound != "" && !among(" aac ac3 eac3 dca truehd mlp mp3 flac opus vorbis ", sound) { return "its sound is ${m.sound}, which can't be played yet" }
+    if m.ms == 0 { return "its server doesn't say how long it is" }
+    if m.ms < SHORTEST { "it's shorter than ${SHORTEST / 1000} seconds" } else { "" }
 }
 
 /// What a film or an episode is called here: as people name files, so that everything else goes by that.
@@ -234,14 +316,14 @@ fn Plex.fetch_films(mut p: Plex, keys: Vec<str>) needs { std.sys.Process } {
 }
 
 /// The files of a show, or a film. Nothing if Plex can't say that now.
-fn Plex.files(mut p: Plex, path: str, mut others: u64) -> Option<Vec<File>> needs { std.sys.Process } {
+fn Plex.files(mut p: Plex, path: str, mut others: u64) -> Option<Vec<File>> needs { std.sys.Process, std.sys.Clock, std.sys.Stdio } {
     let .Some(x) = heparin.plex.place(path) else { return .None }
-    if p.down == "" && p.id == "" { try { p.id = p.door.id()? } catch { heparin.plex.Refused { why } => { p.down = why } } }
-    if p.down != "" || p.id != x.server { return .None }
+    if !p.is_there() || x.server != (if p.mark == "" { p.id.clone() } else { p.mark.clone() }) { return .None }
     let out: Vec<File> = []
     let found: Vec<Meta> = []
     if x.show {
-        try { found = p.all("/library/metadata/${x.key}/allLeaves?includeGuids=0")? } catch { heparin.plex.Refused { why } => { if why != heparin.plex.GONE { p.down = why; return .None } } }
+        let quiet = silent()
+        try { found = p.all("/library/metadata/${x.key}/allLeaves?includeGuids=0", mut quiet, 0, 0, "")? } catch { heparin.plex.Refused { why } => { if why != heparin.plex.GONE { p.down = why; return .None } } }
     } else {
         if !p.films.contains(x.key) { p.fetch_films([x.key.clone()]) }
         if p.down != "" { return .None }
@@ -249,26 +331,33 @@ fn Plex.files(mut p: Plex, path: str, mut others: u64) -> Option<Vec<File>> need
     }
     let been = Set.new<str>()
     for m in found {
-        let .Some(f) = m.file() else { others += 1; continue }
+        let lent: Option<Media> = if p.mark == "" { .None } else { m.lent() }
+        let one: Option<Piece> = if p.mark == "" { m.file() } else if lent is .Some(l) { .Some(l.pieces[0].clone()) } else { .None }
+        let .Some(f) = one else { others += 1; continue }
         // A film stays what it's called in the settings.
         let name = if x.show { m.name(f.file, true) } else { x.name.clone() }
         // Two episodes can have the same number, and title.
-        if out.len() < MOST_FILES && been.insert(name.clone()) { out.push(File { path: name, size: f.size, at: f.key.clone() }) }
+        if out.len() >= MOST_FILES || !been.insert(name.clone()) { continue }
+        let file = File { path: name, size: f.size, at: f.key.clone(), lent: p.mark.clone() }
+        if lent is .Some(l) { file.why = l.why(); file.ms = if file.why == "" { l.ms } else { 0 } }
+        out.push(file)
     }
     .Some(out)
 }
 
-/// All there is of a list, a page at a time.
-fn Plex.all(p: Plex, path: str) -> Vec<Meta> needs { std.sys.Process } fails { heparin.plex.Refused } {
+/// All there is of a list, a page at a time. Meanwhile the meter goes from `from` to `to`, and says `what`.
+fn Plex.all(p: Plex, path: str, mut m: Meter, from: u64, to: u64, what: str) -> Vec<Meta> needs { std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { heparin.plex.Refused } {
     let out: Vec<Meta> = []
     for _ in 0..PAGES {
         let b = p.ask("$path&X-Plex-Container-Start=${out.len()}&X-Plex-Container-Size=$PAGE")?
         let n = b.found.len()
         for m in b.found { out.push(m.clone()) }
+        if what != "" { m.say(from + (to - from) * std.num.min(out.len(), b.all) / std.num.max(b.all, 1), "$what, ${out.len()} of ${std.num.max(b.all, out.len())}") }
         if n == 0 || out.len() >= b.all { break }
     }
     out
 }
+fn silent() -> Meter { Meter { whole: 1 } }
 
 /// The folder of the show that an episode belongs to.
 fn show_folder(file: str) -> str {
@@ -280,50 +369,65 @@ fn show_folder(file: str) -> str {
     "/${std.text.join(some, "/")}"
 }
 
-/// All that Plex has, with the paths as Plex sees them.
-fn Plex.titles(p: Plex, mut notes: Vec<str>) -> Vec<Title> needs { std.sys.Process } fails { heparin.plex.Refused } {
+/// The libraries with films or shows on the user's own server.
+fn Plex.shelves(p: Plex) -> Vec<heparin.plex.Shelf> needs { std.sys.Process } fails { heparin.plex.Refused } {
+    let out: Vec<heparin.plex.Shelf> = []
+    for s in p.ask("/library/sections")?.folded { if s.kind == "movie" || s.kind == "show" { out.push(heparin.plex.Shelf { key: s.key.clone(), title: s.title.clone(), show: s.kind == "show" }) } }
+    out
+}
+/// About how much work a library is, compared with others. Shows have all their episodes.
+fn work_of(s: heparin.plex.Shelf) -> u64 { if s.show { 5 } else { 2 } }
+
+/// All that's in a library, with the paths as Plex sees them.
+fn Plex.titles(p: Plex, s: heparin.plex.Shelf, mut meter: Meter, mut notes: Vec<str>) -> Vec<Title> needs { std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { heparin.plex.Refused } {
     let out: Vec<Title> = []
-    let id = p.door.id()?
-    for s in p.ask("/library/sections")?.folded {
-        if s.kind != "movie" && s.kind != "show" { continue }
-        let show = s.kind == "show"
-        let n: u64 = if show { 2 } else { 1 }
-        let at = "/library/sections/${s.key}"
-        let places = Map.new<str, u64>()
-        let first = out.len()
-        for m in p.all("$at/all?type=$n")? {
-            if out.len() >= MOST_TITLES { break }
-            let t = Title { name: m.title.clone(), year: m.year, show, network: m.studio.clone() }
-            for g in m.genres { put_genre(mut t.genres, g.tag) }
-            for g in m.lists { put(mut t.lists, g.tag) }
-            for x in m.media { for f in x.pieces { put(mut t.paths, f.file.replace("\\", "/")) } }
-            if !show { if m.file() is .Some(f) { t.plex = heparin.plex.Place { server: id.clone(), show, key: m.key.clone(), name: m.name(f.file, false) }.path() } }
-            places.insert(m.key.clone(), out.len())
-            out.push(t)
-        }
-        // A list may only have the first genres of each. Going by genre gets all of them.
-        let genres = try { p.ask("$at/genre?type=$n")?.folded.clone() } catch { heparin.plex.Refused { .. } => [] }
-        let whole = out.len() - first
-        let same: u64 = 0
-        for g in genres {
-            if g.title == "" || g.key == "" { continue }
-            let path = if g.key.starts_with("/") { "${g.key}${if g.key.contains("?") { "" } else { "?type=$n" }}" } else { "$at/all?type=$n&genre=${g.key}" }
-            let these: Vec<Meta> = try { p.all(path)? } catch { heparin.plex.Refused { .. } => [] }
-            // One that doesn't know about genres gives everything for each.
-            if these.len() == whole && whole > 5 { same += 1; if same > 1 { notes.push("Plex can't sort “${s.title}” by genre, so only the first genres of each are known."); break } }
-            if these.len() == whole && whole > 5 { continue }
-            for m in these { if places.lookup(m.key) is .Some(i) { put_genre(mut out[i].genres, g.title) } }
-        }
-        if show {
-            for m in p.all("$at/all?type=4&excludeElements=Genre,Director,Writer,Role,Image,UltraBlurColors&excludeFields=summary,tagline")? {
-                let .Some(i) = places.lookup(m.of) else { continue }
-                if out[i].plex == "" && m.file().is_some() { out[i].plex = heparin.plex.Place { server: id.clone(), show, key: m.of.clone(), name: heparin.plex.named(if out[i].year > 0 { "${out[i].name} (${out[i].year})" } else { out[i].name.clone() }) }.path() }
-                for x in m.media { for f in x.pieces { if f.file != "" { put(mut out[i].paths, show_folder(f.file.replace("\\", "/"))) } } }
-            }
+    let lent = p.mark != ""
+    let server = if lent { p.mark.clone() } else { p.id.clone() }
+    let name = "“${s.title}”${if lent { ", shared by ${p.who}" } else { "" }}"
+    let (n, first, second): (u64, u64, u64) = if s.show && !lent { (2, 150, 350) } else if s.show { (2, 500, 1000) } else { (1, 600, 1000) }
+    let at = "/library/sections/${s.key}"
+    let places = Map.new<str, u64>()
+    meter.begin(work_of(s), "Reading $name")
+    for m in p.all("$at/all?type=$n", mut meter, 0, first, "Reading $name: ${if s.show { "shows" } else { "films" }}")? {
+        if out.len() >= MOST_TITLES { break }
+        let t = Title { name: m.title.clone(), year: m.year, show: s.show, network: m.studio.clone(), by: p.who.clone() }
+        for g in m.genres { put_genre(mut t.genres, g.tag) }
+        for g in m.lists { put(mut t.lists, g.tag) }
+        // Where others have their files says nothing about this computer.
+        if !lent { for x in m.media { for f in x.pieces { put(mut t.paths, f.file.replace("\\", "/")) } } }
+        let file: Option<Piece> = if lent { if m.lent() is .Some(l) { if l.why() == "" { .Some(l.pieces[0].clone()) } else { .None } } else { .None } } else { m.file() }
+        if !s.show { if file is .Some(f) { t.plex = heparin.plex.Place { server: server.clone(), show: false, key: m.key.clone(), name: m.name(f.file, false) }.path() } }
+        // Going through all their episodes would be a lot to ask of someone else's server.
+        if s.show && lent { t.plex = t.place(server, m.key) }
+        places.insert(m.key.clone(), out.len())
+        out.push(t)
+    }
+    // A list may only have the first genres of each. Going by genre gets all of them.
+    let genres = try { p.ask("$at/genre?type=$n")?.folded.clone() } catch { heparin.plex.Refused { .. } => [] }
+    let same: u64 = 0
+    let quiet = silent()
+    for i in 0..genres.len() {
+        let g = genres[i].clone()
+        if g.title == "" || g.key == "" { continue }
+        meter.say(first + (second - first) * i / genres.len(), "Reading $name: ${g.title}")
+        let path = if g.key.starts_with("/") { "${g.key}${if g.key.contains("?") { "" } else { "?type=$n" }}" } else { "$at/all?type=$n&genre=${g.key}" }
+        let these: Vec<Meta> = try { p.all(path, mut quiet, 0, 0, "")? } catch { heparin.plex.Refused { .. } => [] }
+        // One that doesn't know about genres gives everything for each.
+        if these.len() == out.len() && out.len() > 5 { same += 1; if same > 1 { notes.push("Plex can't sort $name by genre, so only the first genres of each are known."); break } }
+        if these.len() == out.len() && out.len() > 5 { continue }
+        for m in these { if places.lookup(m.key) is .Some(i) { put_genre(mut out[i].genres, g.title) } }
+    }
+    if s.show && !lent {
+        for m in p.all("$at/all?type=4&excludeElements=Genre,Director,Writer,Role,Image,UltraBlurColors&excludeFields=summary,tagline", mut meter, second, 1000, "Reading $name: episodes")? {
+            let .Some(i) = places.lookup(m.of) else { continue }
+            if out[i].plex == "" && m.file().is_some() { out[i].plex = out[i].place(server, m.of) }
+            for x in m.media { for f in x.pieces { if f.file != "" { put(mut out[i].paths, show_folder(f.file.replace("\\", "/"))) } } }
         }
     }
     out
 }
+/// Where a show is on a server.
+fn Title.place(t: Title, server: str, key: str) -> str { heparin.plex.Place { server: server.clone(), show: true, key: key.clone(), name: heparin.plex.named(if t.year > 0 { "${t.name} (${t.year})" } else { t.name.clone() }) }.path() }
 
 /// By what a title from Plex can be told in the folders here.
 fn keys(t: Title) -> Vec<str> {
@@ -363,6 +467,8 @@ fn merge(mut here: Vec<Title>, theirs: Vec<Title>, there: Set<str>) -> u64 {
         if paths.len() == 0 { if t.plex == "" { missing += 1; continue }; paths.push(t.plex.clone()) }
         let own = t.clone()
         own.plex = ""
+        // Others may share the same one.
+        for k in keys(t) { if !known.contains(k) { known.insert(k.clone(), here.len()) } }
         // One film can be there in several versions.
         own.paths = if t.show { paths } else { [paths[0].clone()] }
         here.push(own)
@@ -419,28 +525,56 @@ fn group(titles: Vec<Title>) -> Vec<Idea> {
 fn count(n: u64, one: str, more: str) -> str { if n == 1 { "1 $one" } else { "$n $more" } }
 
 /// Looks at everything and writes `ideas.json`. `home` stands for `~`.
-pub fn find_ideas(s: heparin.Settings, folder: str, home: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+pub fn find_ideas(s: heparin.Settings, folder: str, home: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    let begun = std.sys.Clock.now()
     let l = Library { at: (std.sys.Clock.wall().ns / 1000000000).to_u64() }
     let been = Set.new<str>()
     // Ads aren't films.
     for f in s.folders { if f.trailers != "" { try { let s = std.sys.Fs.stat(std.sys.Fs.resolve(heparin.at_home_in(home, f.trailers))?)?; let _ = been.insert("${s.dev}/${s.inode}") } catch { std.sys.IoError { .. } => () } } }
-    for p in s.library { if !walk(heparin.at_home_in(home, p), 5, mut been, mut l.titles) { l.notes.push("The folder $p isn't there, or it can't be read.") } }
+    let all = plexes_of(s)
+    // What there is to do has to be known first, to say how far it is.
+    let own: Vec<heparin.plex.Shelf> = []
     if s.plex != "" {
-        try {
-            let theirs = plex_of(s).titles(mut l.notes)?
-            let there = Set.new<str>()
-            for t in theirs { for p in t.paths { if std.sys.Fs.exists(p) ?? false { there.insert(p.clone()) } } }
-            let missing = merge(mut l.titles, theirs, there)
-            let from: u64 = 0
-            for t in l.titles { if t.paths.len() > 0 { if heparin.plex.is_far(t.paths[0]) { from += 1 } } }
-            if from > 0 { l.notes.push("${count(from, "of them is", "of them are")} played from Plex, as this computer has no folder with ${if from == 1 { "it" } else { "them" }}.") }
-            if missing > 0 { l.notes.push("${count(missing, "title that Plex has is", "titles that Plex has are")} left out, as ${if missing == 1 { "it's" } else { "they're" }} in a kind of file that Heparin can't read, such as AVI or TS.") }
-        } catch { heparin.plex.Refused { why } => l.notes.push("$why.") }
+        let first = silent()
+        first.say(0, "Asking your Plex server")
+        try { if all[0].is_there() { own = all[0].shelves()? } } catch { heparin.plex.Refused { why } => { all[0].down = why } }
+        if all[0].down != "" { l.notes.push("${all[0].down}.") }
     }
+    let meter = Meter { whole: s.library.len() }
+    for x in own { meter.whole += work_of(x) }
+    for i in 1..all.len() { meter.whole += work_of(all[i].shelf) }
+    for p in s.library {
+        meter.begin(1, "Looking in $p")
+        if !walk(heparin.at_home_in(home, p), 5, mut been, mut l.titles) { l.notes.push("The folder $p isn't there, or it can't be read.") }
+    }
+    let missing: u64 = 0
+    let theirs: Vec<Title> = []
+    try { for x in own { for t in all[0].titles(x, mut meter, mut l.notes)? { theirs.push(t.clone()) } } } catch { heparin.plex.Refused { why } => l.notes.push("$why.") }
+    let there = Set.new<str>()
+    for t in theirs { for p in t.paths { if std.sys.Fs.exists(p) ?? false { there.insert(p.clone()) } } }
+    missing += merge(mut l.titles, theirs, there)
+    // What the user has comes first, so only the rest of what others share is taken from them.
+    for i in 1..all.len() {
+        let shelf = all[i].shelf.clone()
+        let theirs: Vec<Title> = []
+        try { if all[i].is_there() { theirs = all[i].titles(shelf, mut meter, mut l.notes)? } } catch { heparin.plex.Refused { why } => { all[i].down = "${all[i].who}'s Plex server: $why" } }
+        // Several of their libraries are away together.
+        if all[i].down != "" && !l.notes.contains("${all[i].down}.") { l.notes.push("${all[i].down}.") }
+        missing += merge(mut l.titles, theirs, Set.new<str>())
+    }
+    let (from, lent): (u64, u64) = (0, 0)
+    for i in 0..l.titles.len() {
+        if l.titles[i].paths.len() == 0 { continue }
+        if !heparin.plex.is_far(l.titles[i].paths[0]) { continue }
+        if l.titles[i].by != "" { lent += 1 } else { from += 1 }
+    }
+    if from > 0 { l.notes.push("${count(from, "of them is", "of them are")} played from your Plex server, as this computer has no folder with ${if from == 1 { "it" } else { "them" }}.") }
+    if lent > 0 { l.notes.push("${count(lent, "of them is", "of them are")} shared with you.") }
+    if missing > 0 { l.notes.push("${count(missing, "title that Plex has is", "titles that Plex has are")} left out, as ${if missing == 1 { "it's" } else { "they're" }} in a kind of file that Heparin can't read, such as AVI or TS.") }
     let (shows, known): (u64, u64) = (0, 0)
     for t in l.titles { if t.show { shows += 1 }; if t.genres.len() > 0 { known += 1 } }
     l.ideas = group(l.titles)
-    let said = "found ${count(shows, "show", "shows")} and ${count(l.titles.len() - shows, "film", "films")}, $known of them with a genre, and ${count(l.ideas.len(), "idea", "ideas")} for channels"
+    let said = "found ${count(shows, "show", "shows")} and ${count(l.titles.len() - shows, "film", "films")}, $known of them with a genre, and ${count(l.ideas.len(), "idea", "ideas")} for channels${if lent > 0 { "; $lent of them are shared by others" } else { "" }}. That took ${(std.sys.Clock.now() - begun + 999999999) / 1000000000} s"
     try { std.sys.Fs.write_atomic("$folder/ideas.json", std.bytes.of_str(std.json.encode(l)))?; said } catch { std.sys.IoError { .. } => "the ideas for channels can't be saved in $folder" }
 }
 
@@ -462,6 +596,22 @@ test "Plex's answers" {
     assert e.name("/a/b.MKV", true) == "Season 2/Taxi S02E03 One-Two.mkv" && titled("Taxi (1978)//${e.name("/a/b.MKV", true)}") == ("Taxi", "One-Two", "S02E03")
     assert Meta { title: "Dune", year: 1984 }.name("x.mp4", false) == "Dune (1984).mp4" && Meta { title: "News", show: "News", day: "2020-01-02" }.name("x.mp4", true) == "Season 1/News 2020-01-02 News.mp4"
     assert show_folder("/tv/Taxi/Season 1/a.mkv") == "/tv/Taxi" && show_folder("/tv/Taxi/a.mkv") == "/tv/Taxi" && show_folder("a.mkv") == "/"
+}
+
+fn version(file: str, bitrate: u64, sound: str) -> Media { Media { pieces: [Piece { key: "/library/parts/1", file: file.clone() }], ms: 60000, bitrate, pictures: "h264", sound: sound.clone() } }
+
+test "what others share" {
+    let m = Meta { media: [version("a.mkv", 60000, "truehd"), version("b.mkv", 4000, "aac"), version("c.mkv", 9000, "eac3"), version("d.avi", 10000, "mp3"), version("e.mkv", 20000, "aac")] }
+    let .Some(l) = m.lent() else { assert false; return }
+    assert l.pieces[0].file == "c.mkv" && l.why() == "" && (Meta { media: [version("a.mkv", 60000, "aac"), version("e.mkv", 20000, "aac")] }.lent() ?? version("", 0, "")).bitrate == 20000
+    assert version("a.mkv", 1, "pcm").why().contains("pcm") && version("a.mkv", 1, "dca-ma").why() == "" && Media {}.why() != "" && Meta {}.lent().is_none()
+    // What the user has is taken from there, and the same from two others only once.
+    let here: Vec<Title> = [Title { name: "Taxi", show: true, year: 1978, paths: ["/tv/Taxi"] }]
+    let anna: Vec<Title> = [Title { name: "Taxi", show: true, year: 1978, genres: ["Comedy"], plex: "plex:/a-1/show/1/Taxi", by: "anna" }, Title { name: "Coach", show: true, year: 1989, plex: "plex:/a-1/show/2/Coach", by: "anna" }]
+    let ben: Vec<Title> = [Title { name: "Coach", show: true, year: 1989, genres: ["Sport"], plex: "plex:/b-1/show/7/Coach", by: "ben" }]
+    let none = Set.new<str>()
+    assert merge(mut here, anna, none) == 0 && merge(mut here, ben, none) == 0 && here.len() == 2
+    assert here[0].paths == ["/tv/Taxi"] && here[0].by == "" && here[0].genres == ["Comedy"] && here[1].by == "anna" && here[1].paths == ["plex:/a-1/show/2/Coach"] && here[1].genres == ["Sport"]
 }
 
 test "what goes together" {

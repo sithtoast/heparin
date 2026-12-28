@@ -176,6 +176,7 @@ fn Front.make_plan(mut f: Front, now: u64) needs { std.sys.Fs, std.sys.Clock } {
     if f.shelf.book.singles.len() != had || f.shelf.book.skips.len() != skips { changed = true }
     let ways = heparin.plan.Ways { before: f.settings.before.to_i64() * 60, after, streams: f.settings.streams }
     f.shelf.items = f.shelf.book.items(f.shelf.coming, f.known(), ways, t)
+    heparin.plan.spare(mut f.shelf.items, f.lent)
     // When the guide says that something takes longer, or ends sooner, recording follows.
     for i in f.shelf.items {
         if f.shelf.book.tape_of(i) is .Some(k) {
@@ -336,6 +337,9 @@ fn Front.hear_reels(mut f: Front) needs { std.sys.Process, std.sys.Fs } {
     }
 }
 
+/// Whether a channel shows something at `t` that others share.
+fn Front.is_lent(f: Front, channel: str, t: i64) -> bool { if f.lent.get_view(channel) is .Some(all) { for k in 0..all.len() { let (from, to) = all[k]; if from <= t && t < to { return true } } }; false }
+
 /// Records what's due, and ends what's over.
 fn Front.look(mut f: Front, now: u64) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     f.hear_reels()
@@ -348,6 +352,8 @@ fn Front.look(mut f: Front, now: u64) needs { std.sys.Process, std.sys.Fs, std.s
     while k < f.shelf.book.tapes.len() {
         if f.shelf.book.tapes[k].state != "recording" { k += 1; continue }
         let id = f.shelf.book.tapes[k].id
+        // What's planned can change while it records.
+        if f.is_lent(f.shelf.book.tapes[k].channel, t) { f.finish_tape(k, t, "what comes now is shared by someone else, and that's never recorded"); k = 0; continue }
         let reel = f.reel_of(id)
         let full = if reel is .Some(r) { f.shelf.reels[r].full } else { false }
         if t >= f.shelf.book.tapes[k].ends || full {
@@ -432,14 +438,24 @@ fn Front.hear_films(mut f: Front) needs { std.sys.Process } {
         }
         while next_line(mut f.shelf.films[i].line) is .Some(line) {
             if line.starts_with("port ") { f.shelf.films[i].port = (std.num.parse_u64(line[5..].clone()) ?? 0).to_u16() }
+            let name = if f.places.lookup(f.shelf.films[i].own) is .Some(k) { f.rows[k].now.name.clone() } else { "" }
+            if line.starts_with("instead ") && (f.shelf.films[i].told == 0 || f.now > f.shelf.films[i].told + 300000 * MS) { f.shelf.films[i].told = f.now; f.log.add(true, name, "shows something else instead of the shared ${heparin.log.clean(line[8..].clone(), 300)}") }
             if line.starts_with("trouble ") {
-                let name = if f.places.lookup(f.shelf.films[i].own) is .Some(k) { f.rows[k].now.name.clone() } else { "" }
                 if f.shelf.films[i].told == 0 || f.now > f.shelf.films[i].told + 60000 * MS { f.log.add(true, name, "Plex stopped giving ${heparin.log.clean(line[8..].clone(), 300)}. It's tried again every few seconds"); f.shelf.films[i].told = f.now }
             }
         }
         if !here.contains(f.shelf.films[i].mark) {
             if take_film(mut f.shelf.films, i) is .Some(r) { let Film { child, .. } = move r; std.sys.IoChild.abort(move child) }
         } else { i += 1 }
+    }
+}
+
+/// Ends the programs of channels with something shared. Whoever watches gets a new one, which goes by the settings of now.
+fn Front.end_lent(mut f: Front) needs { std.sys.Process } {
+    let i: u64 = 0
+    while i < f.shelf.films.len() {
+        if f.lent.get_view(f.shelf.films[i].own).is_none() { i += 1; continue }
+        if take_film(mut f.shelf.films, i) is .Some(r) { let Film { child, .. } = move r; std.sys.IoChild.abort(move child) }
     }
 }
 
@@ -455,7 +471,7 @@ fn Front.film(mut f: Front, w: Wish) -> (u16, str) needs { std.sys.Process } {
         let falls: u64 = 0
         for (id, at) in f.shelf.falls { if id == w.own && f.now < at + FALLS { falls += 1 } }
         if falls == 2 { f.log.add(true, c.name, "what's on now can't be shown, as it ended the program twice") }
-        let job = heparin.own.Job { folder: f.folder.clone(), id: w.own.clone(), name: c.name.clone(), ahead_ms: f.settings.cushion * 1000 + 2000, skip: falls >= 2, plex: heparin.folders.door_of(f.settings) }
+        let job = heparin.own.Job { folder: f.folder.clone(), id: w.own.clone(), name: c.name.clone(), ahead_ms: f.settings.cushion * 1000 + 2000, skip: falls >= 2, plex: heparin.folders.door_of(f.settings), shared: heparin.plex.keys(f.settings.shared) }
         let .Some(child) = start(f.program, ["_own"], std.json.encode(job)) else { return (0, "the channel can't be made") }
         f.shelf.films.push(Film { mark: w.mark, child: move child, line: std.bytes.Bytes.new(), own: w.own.clone() })
         return (0, "")
@@ -638,6 +654,7 @@ fn Front.add_single(mut f: Front, s: heparin.plan.Single, t: i64) -> str {
     if !f.places.contains(s.channel) { return "there's no such channel" }
     let why = heparin.plan.wrong_single(s, t)
     if why != "" { return why }
+    if f.lent.get_view(s.channel) is .Some(all) { for k in 0..all.len() { let (from, to) = all[k]; if from < s.to && to > s.from { return "that's shared by someone else, so it can only be watched, not recorded" } } }
     for i in f.shelf.items { if i.channel == s.channel && i.from == s.from && i.to == s.to && i.title == s.title && i.why == "" { return "that's planned already" } }
     let new = s.clone()
     new.id = f.shelf.book.next
@@ -672,6 +689,7 @@ fn Front.choose(mut f: Front, key: str, skip: bool, t: i64) -> str {
     let found: Option<heparin.plan.Item> = .None
     for i in f.shelf.items { if i.key == key { found = .Some(i.clone()) } }
     let .Some(i) = found else { return "that isn't planned any more" }
+    if i.why == "shared" { return "that's shared by someone else, so it can only be watched, not recorded" }
     if i.single > 0 { f.shelf.book.singles.retain { s => s.id != i.single }; return "" }
     f.shelf.book.skips.retain { s => s.rule != i.rule || s.channel != i.channel || s.from != i.from }
     if skip { f.shelf.book.skips.push(heparin.plan.Skip { rule: i.rule, channel: i.channel.clone(), from: i.from }) } else {

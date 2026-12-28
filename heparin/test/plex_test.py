@@ -1,10 +1,11 @@
 """Tests signing in to Plex and playing from the user's own server, with a made-up plex.tv and made-up servers: one at home, one
 that's off, one that only claims to be it, and one that someone else shares. Then the server drops out while a channel is watched.
-It needs FFmpeg. The parts are `play` and `drop`. Nothing here ever asks the real Plex. With `stay` it goes on, to look at the page."""
+`share` uses a library of someone else, whose server is slow and must never be asked more than it has to, and in `away` that drops
+out and moves. It needs FFmpeg. The parts are `play`, `drop`, `share` and `away`. Nothing here ever asks the real Plex. With `stay` it goes on, to look at the page."""
 import json, os, re, shutil, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-if not {"play", "drop", "stay"} & set(sys.argv):
-    both = [subprocess.Popen([sys.executable, __file__, x], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for x in ("play", "drop")]
+if not {"play", "drop", "share", "away", "stay"} & set(sys.argv):
+    both = [subprocess.Popen([sys.executable, __file__, x], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for x in ("play", "drop", "share", "away")]
     for b in both: print(b.communicate()[0], end="")
     ok = not any(b.returncode for b in both); print("PASS" if ok else "FAIL"); sys.exit(not ok)
 part = sys.argv[1]; bad = []; ACCOUNT, TOKEN = "acc-Ount_1", "ser-Ver_9.x"
@@ -42,19 +43,21 @@ def serve(kind): w = Server(("127.0.0.1", 0), kind); threading.Thread(target=w.s
 # The servers.
 show = lambda k, n, y, g: {"ratingKey": str(k), "title": n, "year": y, "studio": "NBC", "Genre": [{"tag": x} for x in g]}
 def media(name, key): return [{"id": 1, "Part": [{"id": key, "key": f"/library/parts/{key}/17/file.{name.rsplit('.', 1)[1]}", "file": f"/data/{key}/{name}", "size": len(files.get(name, b""))}]}]
-home = {"mode": "", "asked": [], "tokens": set(), "ranges": 0}
+home = {"mode": "", "asked": [], "tokens": set(), "ranges": 0, "wait": 0, "token": TOKEN, "id": "AAAA1111bbbb"}
 class Home(Web):
+    me = home
     def do_GET(self):
+        home = self.me; time.sleep(home["wait"]); FILMS = home["films"]; SHOWS = home["shows"]; EPISODES = home["episodes"]
         u = urllib.parse.urlsplit(self.path); p = u.path; home["asked"].append(self.path)
         if home["mode"] == "off": return self.say(503)
-        if p == "/identity": return self.say(200, {"MediaContainer": {"machineIdentifier": home.get("id", "AAAA1111bbbb"), "claimed": True}})
+        if p == "/identity": return self.say(200, {"MediaContainer": {"machineIdentifier": home["id"], "claimed": True}})
         home["tokens"].add(self.headers.get("X-Plex-Token"))
-        if self.headers.get("X-Plex-Token") != TOKEN: return self.say(401)
+        if self.headers.get("X-Plex-Token") != home["token"]: return self.say(401)
         m = re.fullmatch(r"/library/parts/(\d+)/17/file\.(\w+)", p)
         if m:
-            d = files["long.mkv" if m[1] == "30" else f"short.{m[2]}"]; r = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
+            d = files[{"30": "long.mkv", "40": "far.mkv"}.get(m[1], f"short.{m[2]}")]; r = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
             if not r or home["mode"] == "whole": return self.say(200, d)
-            a = int(r[1]); b = min(int(r[2] or len(d) - 1), len(d) - 1); home["ranges"] += 1
+            a = int(r[1]); b = min(int(r[2] or len(d) - 1), len(d) - 1); home["ranges"] += 1; time.sleep((b - a) / home.get("speed", 1e12))
             return self.say(416) if a >= len(d) else self.say(206, d[a:b + 1], Content_Range=f"bytes {a}-{b}/{len(d)}")
         q = dict(urllib.parse.parse_qsl(u.query)); kind = q.get("type")
         if p == "/library/sections": found = None; box = {"Directory": [{"key": "1", "type": "movie", "title": "Films"}, {"key": "2", "type": "show", "title": "TV"}]}
@@ -89,14 +92,13 @@ class Tv(Web):
             mine = [{"name": "Living room", "provides": "server", "owned": True, "clientIdentifier": "AAAA1111bbbb", "accessToken": TOKEN, "connections": [way(R, local=False, relay=True), way(I), way(P)]}]
             if tv["two"]: mine.append({"name": "Attic", "provides": "client,server", "owned": True, "clientIdentifier": "cccc", "accessToken": TOKEN, "connections": [way("http://127.0.0.1:1")]})
             return self.say(200, [{"name": "TV set", "provides": "player", "owned": True, "clientIdentifier": "p", "accessToken": None, "connections": []}, *mine,
-                {"name": "A friend's", "provides": "server", "owned": False, "clientIdentifier": "ffff", "accessToken": "friend", "connections": [way(F)]}])
+                {"name": "A friend's", "provides": "server", "owned": False, "sourceTitle": "anna", "home": False, "clientIdentifier": "ffff2222", "accessToken": "fri-End_7", "connections": [way(R, local=False, relay=True), way(I, local=False), way(tv["friend"], local=False)]}])
         self.say(401)
-shared = []; relayed = []
-class Friend(Web):
-    def do_GET(self): shared.append(self.path); self.say(200, {"MediaContainer": {"machineIdentifier": "ffff"}})
+friend = {"mode": "", "asked": [], "tokens": set(), "ranges": 0, "wait": 0.1, "speed": 6e6, "token": "fri-End_7", "id": "ffff2222"}; shared = friend["asked"]; relayed = []
+class Friend(Home): me = friend
 class Relay(Web):
     def do_GET(self): relayed.append(self.path); self.say(200, {"MediaContainer": {"machineIdentifier": "AAAA1111bbbb"}})
-_, P = serve(Home); _, I = serve(Impostor); _, F = serve(Friend); _, R = serve(Relay); _, T = serve(Tv)
+_, P = serve(Home); _, I = serve(Impostor); _, F = serve(Friend); _, R = serve(Relay); _, T = serve(Tv); tv["friend"] = F
 os.environ["HEPARIN_PLEX"] = T
 from provider import HEPARIN, Heparin, Viewer, look
 
@@ -125,8 +127,14 @@ try:
     SHOWS = [show(10, "Taxi", 1978, ["Comedy"]), show(11, "Cheers", 1982, ["Comedy", "Drama"]), show(12, "Old AVIs", 1980, ["Comedy"])]
     EPISODES = [{"ratingKey": str(100 * k + e), "grandparentRatingKey": str(k), "grandparentTitle": n, "parentIndex": 1, "index": e, "title": t, "Media": media(f, 100 * k + e)} for k, n, e, t, f in [(10, "Taxi", 1, "Like/Father", "short.mkv"), (10, "Taxi", 2, "Blind Date", "short.mp4"), (11, "Cheers", 1, "Pilot", "short.mkv"), (12, "Old AVIs", 1, "One", "one.avi")]]
     FILMS = [{**show(20 + k, n, y, ["Science Fiction"]), "Media": media(f, 20 + k if n != "Long" else 30)} for k, (n, y, f) in enumerate([("Dune", 1984, "short.mkv"), ("Tron", 1982, "short.mp4"), ("Long", 1985, "long.mkv"), ("Lost", 1990, "lost.avi")])]
+    home.update(films=FILMS, shows=SHOWS, episodes=EPISODES)
+    if part in ("share", "away", "stay"):
+        film("far.mkv", 30, "-b:v", "9M", "-minrate", "9M", "-maxrate", "9M", "-bufsize", "9M", "-x264-params", "nal-hrd=cbr")
+        about = lambda f, key, ms, video="h264": [{**media(f, key)[0], "duration": ms, "bitrate": 9000, "videoCodec": video, "audioCodec": "aac"}]
+        friend.update(films=[{**show(40, "Ran", 1985, ["Drama"]), "Media": about("far.mkv", 40, 30000)}, {**show(41, "Dune", 1984, ["Drama"]), "Media": about("short.mkv", 41, 40000)}, {**show(42, "Odd", 1986, ["Drama"]), "Media": about("odd.mkv", 42, 40000, "vc1")}],
+            shows=[show(50, "Wings", 1990, ["Comedy"])], episodes=[{"ratingKey": "501", "grandparentRatingKey": "50", "grandparentTitle": "Wings", "parentIndex": 1, "index": 1, "title": "Pilot", "Media": about("short.mkv", 501, 40000)}])
     s = Heparin(D, playlist="", stay_awake=False); assert wait(up)
-    check(state() == {"busy": False, "done": False, "url": "", "why": "", "servers": [], "before": "", "after": ""} and not tv["asked"], "nothing asks plex.tv by itself")
+    check(state() == {"busy": False, "asking": "", "done": False, "url": "", "why": "", "servers": [], "before": "", "after": ""} and not tv["asked"], "nothing asks plex.tv by itself")
     r = urllib.request.Request(f"http://127.0.0.1:{s.port}/api/plex", b'{"what":"sign"}', {"Content-Type": "application/json", "Origin": "http://evil.example"})
     try: code = urllib.request.urlopen(r).status
     except urllib.error.HTTPError as e: code = e.code
@@ -135,19 +143,67 @@ try:
     check(do("sign")[0] == 200 and wait(lambda: state()["url"]), "signing in begins"); u = state()["url"]; me = urllib.parse.parse_qs(u.split("#?")[1])
     check(u.startswith("https://app.plex.tv/auth#?") and me["code"] == ["abcDEF123"] and me["clientID"] == list(tv["ids"]) and len(me["clientID"][0]) == 32, "it's done on Plex's own page", u)
     time.sleep(3); check(state()["busy"] and not state()["servers"], "it waits for a yes")
-    tv["approved"] = True; check(wait(lambda: state()["done"], 30) and state()["servers"] == [{"id": "AAAA1111bbbb", "name": "Living room", "there": True}, {"id": "cccc", "name": "Attic", "there": False}], "it finds the user's own servers, and which one answers", state())
+    tv["approved"] = True; check(wait(lambda: state()["done"], 30) and [(x["name"], x["there"], x["owned"], x["by"]) for x in state()["servers"]] == [("Living room", True, True, ""), ("Attic", False, True, ""), ("A friend's", False, False, "anna")], "it finds the user's own servers, which one answers, and what others share", state())
     check(not shared and not relayed and other == [("/identity", None)] and got()["settings"]["plex"] == "", "it leaves those of others alone, and tells an impostor nothing", (shared, relayed, other))
-    before = got()["mark"]; check(do("take", server="cccc")[0] == 400 and do("take", server="AAAA1111bbbb")[0] == 200, "one is chosen"); g = got(); x = state()
+    before = got()["mark"]; home["wait"] = 0.1 if part == "share" else 0; check(do("take", server="cccc")[0] == 400 and do("take", server="ffff2222")[0] == 400 and do("take", server="AAAA1111bbbb")[0] == 200, "one is chosen"); g = got(); x = state()
     check((g["settings"]["plex"], g["settings"]["plex_token"]) == (P, TOKEN) and (x["before"], x["after"]) == (before, g["mark"]) and TOKEN not in json.dumps(x), "it's in the settings, and the page knows that it changed")
     kept = "".join(open(os.path.join(a, f), errors="replace").read() for a, _, b in os.walk(D) for f in b if not f.endswith(("mkv", "mp4")))
     check(ACCOUNT not in kept, "the token of the account isn't kept")
 
     ideas = lambda: json.loads(s.get("/api/ideas")[1])
+    if part == "share":
+        steps = []
+        while (x := json.loads(s.get("/api/ideas?brief")[1]))["busy"]: steps.append((x["part"], x["at"])); time.sleep(0.02)
+        parts = [p for p, _ in steps]; home["wait"] = 0
+        check("found" not in x and parts == sorted(parts) and len(set(parts)) >= 4 and parts[-1] > 800 and any("“TV”: episodes, 3 of 4" in t for _, t in steps), "it says how far looking is", sorted(set(steps)))
     check(wait(lambda: ideas()["found"] and not ideas()["busy"], 30), "it looks for ideas by itself"); i = ideas()["found"]; of = {t["name"]: t["paths"] for t in i["titles"]}
     check(of == {"Taxi": ["plex:/aaaa1111/show/10/Taxi (1978)"], "Cheers": ["plex:/aaaa1111/show/11/Cheers (1982)"], "Dune": ["plex:/aaaa1111/film/20/Dune (1984).mkv"], "Tron": ["plex:/aaaa1111/film/21/Tron (1982).mp4"], "Long": ["plex:/aaaa1111/film/22/Long (1985).mkv"]}, "titles that are only on Plex have their place there", of)
-    check(any("2 titles that Plex has are left out" in n for n in i["notes"]) and any("5 of them are played from Plex" in n for n in i["notes"]), "it says what can't be read", i["notes"])
+    check(any("2 titles that Plex has are left out" in n for n in i["notes"]) and any("5 of them are played from your Plex server" in n for n in i["notes"]), "it says what can't be read", i["notes"])
 
     FRESH = {"shuffle": False, "number": 0}
+    if part in ("share", "away"):
+        # Nothing of others is used until it's chosen, and then only that.
+        check(not shared and do("look", server="nobody")[0] == 400 and do("look", server="ffff2222")[0] == 200 and state()["asking"] == "ffff2222" and wait(lambda: not state()["busy"]), "someone else's server is asked once the user wants to know")
+        x = state()["servers"]; check(len(x) == 1 and x[0]["there"] and [(l["key"], l["title"], l["show"]) for l in x[0]["libraries"]] == [("1", "Films", False), ("2", "TV", True)] and shared == ["/identity", "/library/sections"], "and says what's on it", (x, shared))
+        check(all(t is None for _, t in other) and not relayed and "fri-End_7" not in json.dumps(x), "nobody else gets its token, and films don't go by way of Plex", (other, relayed))
+        check(do("share", server="ffff2222", libraries=["9"])[0] == 400 and do("share", server="ffff2222", libraries=["1"])[0] == 200 and [l["title"] for l in got()["settings"]["shared"][0]["libraries"]] == ["Films"], "one library is chosen")
+        check(wait(lambda: not ideas()["busy"], 30), "it looks again"); i = ideas()["found"]; of = {t["name"]: (t["paths"], t["by"]) for t in i["titles"]}
+        check(of["Ran"] == (["plex:/ffff2222-1/film/40/Ran (1985).mkv"], "anna") and of["Dune"][1] == "" and "Wings" not in of and "Odd" not in of and any("1 of them is shared with you" in n for n in i["notes"]), "its films are there, but not what the user has, or what isn't chosen", (of, i["notes"]))
+        check(not any("/sections/2" in a or "/parts/" in a for a in shared), "nothing else is asked for", shared)
+        far = of["Ran"][0][0]; mine = {"shuffle": False, "number": 0, "path": of["Dune"][0][0], "more": [far], "name": "One"}; n = len(shared)
+        code, why = settings(folders=[mine, {**mine, "path": of["Tron"][0][0], "name": "Two"}, {**mine, "path": far, "more": [], "name": "Only"}]); begun = time.time()
+        check(code == 200 and wait(lambda: len(folders()) == 3 and folders()[0]["films"] == 2 and folders()[2]["films"] == 1 and not s.status()["refreshing"], 40), "channels are made with it", (why, folders()))
+        check(not any("/parts/" in a for a in shared), "no film is looked into for that", shared[n:])
+        ids = got()["own"]; a, b, c = [json.load(open(f"{D}/tv-data/{x}.json")) for x in ids]; far_on = lambda p: [x for x in p["airings"] if x["title"].startswith("Ran")]
+        if part == "share":
+            n = s.ids(); v = [Viewer(s, n["One"], 74, f"{D}/0.ts")]; time.sleep(4); v.append(Viewer(s, n["Two"], 70, f"{D}/1.ts"))
+            # Meanwhile, what recording and the guide do with it.
+            on = far_on(a)[1]; code, why = post("/api/record", {"channel": ids[0], "title": on["title"], "from": on["from"], "to": on["to"]}); check(code == 400 and "only be watched" in why, "it can't be recorded", why)
+            t = time.localtime(time.time() + 7200); post("/api/rule", {"title": "Hours", "channel": ids[0], "timed": True, "start": t.tm_hour * 60 + t.tm_min, "length": 60})
+            x = json.loads(s.get("/api/recordings")[1])["planned"]; check(x and x[0]["why"] == "shared" and post("/api/skip", {"key": x[0]["key"], "skip": False})[0] == 400, "nor by the clock", x[:1])
+            peeks = subprocess.run([HEPARIN, "_peek"], input=json.dumps({"folder": f"{D}/tv-data", "id": ids[2], "port": s.port, "ahead_ms": 1000}).encode(), capture_output=True, timeout=10).stdout; check(peeks == b"", "the guide has no picture of it")
+            for x in v: x.join()
+            for j in range(2): x = seen_of(f"{D}/{j}.ts", [71, 67][j]); check(x == ([1920], 0, [], []), f"channel {j + 1} plays without a gap", x)
+            said = [l for l in log().splitlines() if "instead of the shared" in l]
+            check(any("/parts/40/" in a for a in shared) and said and all("one at a time" in l for l in said) and len({l.split("! ")[1].split(":")[0] for l in said}) >= 1, "only one shows what's shared, and the other something of the user's own", said)
+            check(not any(l.split("! ")[1].startswith("One") and l.split("! ")[1].split(":")[0] in {m.split("! ")[1].split(":")[0] for m in said if "Two" in m} for l in said), "they don't both go without")
+            n1 = len(shared); time.sleep(12); quiet = len(shared); time.sleep(5); check(len(shared) == quiet, "nothing is fetched when nobody watches", shared[n1:][-3:])
+        if part == "away":
+            # Whoever comes in the middle sees a card until it's there.
+            v = Viewer(s, s.ids()["Only"], 50, f"{D}/4.ts"); time.sleep(8); seen = args(); v.join(); x = seen_of(f"{D}/4.ts", 47); big = os.path.getsize(f"{D}/4.ts")
+            check(x == ([1920], 0, [], []) and any("/parts/40/" in a for a in shared) and "instead of the shared" not in log() and big > 2.5e7, "it plays, also from the middle and again and again", (x, big, [l for l in log().splitlines() if "instead" in l]))
+            # Its server is away.
+            friend["mode"] = "off"; v = Viewer(s, s.ids()["One"], 45, f"{D}/2.ts"); w = Viewer(s, s.ids()["Only"], 30, f"{D}/3.ts"); v.join(); w.join(); more = [l for l in log().splitlines() if "instead of the shared" in l]
+            x = seen_of(f"{D}/2.ts", 42); y = seen_of(f"{D}/3.ts", 27); check(x == ([1920], 0, [], []) and y == x and any("One:" in l and "503" in l or "One:" in l and "taking" not in l for l in more), "without its server something of the user's own is on, or a card", (x, y, more))
+            # It moves, and signing in again finds it.
+            _, F2 = serve(Friend); tv["friend"] = F2; friend["mode"] = ""; do("sign"); check(wait(lambda: got()["settings"]["shared"][0]["base"] == F2, 30), "its new address is found by signing in again"); wait(lambda: state()["done"])
+            where = {"log": "fri-End_7" in log(), "status": "fri-End_7" in json.dumps(s.status()), "addresses": any("fri-End_7" in x for x in shared), "arguments": "fri-End_7" in seen, "own": home["tokens"], "friend": friend["tokens"]}
+            check(where == {"log": False, "status": False, "addresses": False, "arguments": False, "own": {TOKEN}, "friend": {"fri-End_7"}}, "each server only gets its own token", where)
+            # Nothing is left of it when the user doesn't want it any more.
+            w = Viewer(s, s.ids()["Only"], 30, f"{D}/5.ts"); time.sleep(12); begun = any("/parts/" in a for a in shared[-5:])
+            check(do("share", server="ffff2222", libraries=[])[0] == 200 and got()["settings"]["shared"] == [] and len(got()["settings"]["folders"]) == 3, "it can be given up"); time.sleep(0.5); n = len(shared)
+            w.join(); wait(lambda: not s.status()["refreshing"] and not ideas()["busy"], 30); check(begun and not w.ended and len(shared) == n and "Ran" not in {t["name"] for t in ideas()["found"]["titles"]} and "that's connected" in folders()[2]["why"], "then it isn't asked any more, not even for who's watching", (begun, w.ended, shared[n:], folders()[2]["why"]))
+        raise SystemExit
     code, why = settings(folders=[{**FRESH, "path": of["Taxi"][0], "more": of["Cheers"], "name": "Sitcoms", "turns": True}, {**FRESH, "path": of["Dune"][0], "more": of["Tron"], "name": "Space"}, {**FRESH, "path": of["Long"][0], "name": "Long one"}])
     check(code == 200 and wait(lambda: len(folders()) == 3 and all(f["films"] and not f["left"] for f in folders()), 40), "channels are made of them", why)
     ids = got()["own"]; a, b, c = [json.load(open(f"{D}/tv-data/{x}.json")) for x in ids]
@@ -191,6 +247,7 @@ try:
         check(len(tv["asked"]) == n and not state()["busy"] and state()["url"] == "", "it can be stopped")
         tv["approved"] = True; tv["two"] = False; do("sign"); check(wait(lambda: state()["after"], 20) and got()["settings"]["plex"] == P and len(tv["ids"]) == 1, "with one server there's nothing to choose, and Heparin keeps its name")
     if "stay" in sys.argv: tv["two"] = True; tv["approved"] = False; do("forget"); print("http://127.0.0.1:%d/mine" % s.port, D, flush=True); threading.Thread(target=lambda: [time.sleep(1) or tv.update(approved=os.path.exists(D + "/yes")) for _ in range(3000)], daemon=True).start(); time.sleep(3000)
+except SystemExit: pass
 finally:
     if s: s.p.terminate(); s.p.wait(10)
     shutil.rmtree(D, ignore_errors=True)

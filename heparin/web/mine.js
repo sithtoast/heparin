@@ -105,8 +105,8 @@ function films(card, f, busy) {
   if (f.others) text.push(`${n(f.others)} of a kind that can't be read, such as AVI or TS.`);
   if (f.extras) text.push(`${n(f.extras)} ${f.extras === 1 ? "ad or trailer" : "ads and trailers"}.`);
   text.push(...f.notes);
-  const open = !!box.querySelector("details[open]");
-  box.replaceChildren(make("span", { text: text.join(" ") }), f.outs ? make("details", { open }, make("summary", { text: `${n(f.outs)} can't be shown` }), make("ul", {}, ...f.out.map(t => make("li", { text: t })), f.outs > f.out.length ? make("li", { text: `and ${n(f.outs - f.out.length)} more` }) : null)) : "");
+  const open = !!box.querySelector("details[open]"), seen = f.films + f.outs, bar = f.left ? make("progress", { max: seen + f.left, value: seen, "aria-label": "Files looked at" }) : "";
+  box.replaceChildren(make("span", { text: text.join(" ") }), bar, f.outs ? make("details", { open }, make("summary", { text: `${n(f.outs)} can't be shown` }), make("ul", {}, ...f.out.map(t => make("li", { text: t })), f.outs > f.out.length ? make("li", { text: `and ${n(f.outs - f.out.length)} more` }) : null)) : "");
 }
 
 const last = path => path.split("/").filter(Boolean).pop() || "";
@@ -197,10 +197,16 @@ function draw() {
 }
 
 const KINDS = { genre: "Genres", both: "Genres by decade", network: "Networks", years: "Decades", list: "Collections and tags" };
+/** How far looking is. It's below the places to look in, also when those are folded away. */
+function drawProgress() {
+  const busy = !!(library && library.busy); $("progress").hidden = !busy;
+  if (!busy) return;
+  $("bar").value = library.part; $("barsays").textContent = `${Math.floor(library.part / 10)}% \u00b7 ${library.at || "Starting"}`;
+}
 /** What some of the user's titles would make, as cards. */
 function drawIdeas() {
-  const found = library && library.found, all = found ? found.ideas : [], set = lines($("library").value).length || $("plex").value.trim(), text = [];
-  $("seek").disabled = !library || library.busy || !(kept.library.length || kept.plex);
+  const found = library && library.found, all = found ? found.ideas : [], set = lines($("library").value).length || $("plex").value.trim() || kept.shared.length, text = [];
+  $("seek").disabled = !library || library.busy || !(kept.library.length || kept.plex || kept.shared.length);
   if (library && library.busy) text.push("Looking through your films and shows\u2026");
   else if (found) {
     const n = found.titles.filter(t => t.show).length, m = found.titles.length - n, g = found.titles.filter(t => t.genres.length).length;
@@ -208,7 +214,7 @@ function drawIdeas() {
     if (found.titles.length && !all.length) text.push("None of them go together yet.");
     else if (found.titles.length && !g) text.push("With genres there would be more: sign in with Plex below.");
   } else if (!set) text.push("Say where your films and shows are to get suggestions.");
-  $("sought").textContent = text.join(" ");
+  $("sought").textContent = text.join(" "); drawProgress();
   const kinds = Object.keys(KINDS).filter(k => all.some(i => i.kind === k));
   if (!kinds.includes(kind)) kind = "";
   $("filters").hidden = kinds.length < 2;
@@ -232,7 +238,7 @@ function ideaCard(idea, titles, made, n) {
   const sync = () => { if (!there) go.disabled = !boxes.some(b => b.checked); };
   return make("article", { class: "idea", "aria-labelledby": `idea${n}` }, make("h3", { id: `idea${n}`, text: name }),
     make("p", { text: `${count}: ${mine.slice(0, 4).map(t => t.name).join(", ")}${mine.length > 4 ? "\u2026" : ""}` }),
-    make("details", {}, make("summary", { text: "Choose which" }), make("ul", { onchange: sync }, ...mine.map((t, k) => make("li", {}, make("label", {}, boxes[k], make("span", { text: t.year ? `${t.name} (${t.year})` : t.name })))))), go);
+    make("details", {}, make("summary", { text: "Choose which" }), make("ul", { onchange: sync }, ...mine.map((t, k) => make("li", {}, make("label", {}, boxes[k], make("span", { text: `${t.name}${t.year ? ` (${t.year})` : ""}${t.by ? ` \u00b7 shared by ${t.by}` : ""}` })))))), go);
 }
 
 /** What's in the fields. The other settings stay as they are. */
@@ -269,10 +275,10 @@ async function load() {
   $("form").hidden = false; $("notes").hidden = !got.wrong;
   if (got.wrong) $("notes").replaceChildren(make("li", { text: `The settings file has a mistake: ${got.wrong}. These are the settings from before; saving puts them in its place.` }));
   fill(kept); say("");
-  $("sources").open = !kept.library.length && !kept.plex;
+  $("sources").open = !kept.library.length && !kept.plex && !kept.shared.length;
   follow(); ideas(true);
   // Someone may have loaded this page again while signing in.
-  if (!signing) try { const s = await get("/api/plex"); if (s.busy || (s.done && !s.after)) { signing = s; heard(); if (s.busy) $("sources").open = true; } } catch { /* Then it isn't shown. */ }
+  if (!signing) try { const s = await get("/api/plex"); signing = s; heard(); if (s.busy) $("sources").open = true; } catch { /* Then it isn't shown. */ }
 }
 
 /** Says how reading the folders goes, and what's planned. */
@@ -294,11 +300,15 @@ async function follow() {
 /** Gets the ideas, and has new ones looked for when they're a day old. */
 async function ideas(first) {
   clearTimeout(ideas.timer);
-  const was = text(library);
-  try { library = await get("/api/ideas"); } catch { ideas.timer = setTimeout(ideas, 5000); return; }
-  if (text(library) !== was) drawIdeas();
-  if (library.busy) ideas.timer = setTimeout(ideas, 1000);
-  else if (first && (kept.library.length || kept.plex) && (!library.found || library.found.at < Date.now() / 1000 - 86400)) seek();
+  const was = library && library.busy;
+  try {
+    // All there is can be a lot, so while it's looking only that is asked for.
+    const now = library ? await get("/api/ideas?brief") : null;
+    library = now && now.busy ? { ...library, ...now } : await get("/api/ideas");
+  } catch { ideas.timer = setTimeout(ideas, 5000); return; }
+  if (was && library.busy) drawProgress(); else drawIdeas();
+  if (library.busy) ideas.timer = setTimeout(ideas, 500);
+  else if (first && (kept.library.length || kept.plex || kept.shared.length) && (!library.found || library.found.at < Date.now() / 1000 - 86400)) seek();
 }
 async function seek() {
   $("seek").disabled = true;
@@ -309,21 +319,47 @@ async function seek() {
 /** How signing in to Plex goes. The program does it, and this page only shows it. */
 let signing = null, page = null;
 function drawPlex() {
-  const s = signing || { busy: false, done: false, why: "", url: "", servers: [] }, on = !!(kept && kept.plex), choose = !s.busy && !s.after ? s.servers : [];
-  const away = choose.filter(x => !x.there), there = choose.filter(x => x.there);
+  const s = signing || { busy: false, asking: "", done: false, why: "", url: "", servers: [] }, on = !!(kept && kept.plex), signs = s.busy && !s.asking;
+  const own = signs ? [] : s.servers.filter(x => x.owned), away = own.filter(x => !x.there), there = own.filter(x => x.there), others = s.servers.some(x => !x.owned);
   let host = ""; try { host = new URL(kept.plex).hostname.replace(/^(\d+-\d+-\d+-\d+)\..*plex\.direct$/, (_, a) => a.replace(/-/g, ".")); } catch { /* It's written by hand. */ }
-  $("plexsays").textContent = s.busy ? s.url ? "Say yes on Plex's page, in the other tab. This page goes on by itself." : "Asking Plex\u2026"
+  $("plexsays").textContent = signs ? s.url ? "Say yes on Plex's page, in the other tab. This page goes on by itself." : "Asking Plex\u2026"
     : s.why ? `That didn't work: ${s.why}.`
     : there.length ? `Choose your server.${away.length ? ` ${away.map(x => x.name).join(" and ")} can't be reached from here.` : ""}`
     : away.length ? `You're signed in, but ${away.map(x => x.name).join(" and ")} can't be reached from here. Is it running?`
-    : s.done && !s.after ? "You're signed in, but this account has no Plex server of its own. Servers that others share with you can't be used yet."
-    : on ? `Connected to your Plex server at ${host}.` : "Not connected. With Plex, Heparin knows the genres of your films and shows, and can play what isn't in a folder on this computer.";
-  $("plexsays").classList.toggle("wrong", !s.busy && !!s.why);
-  $("signin").hidden = s.busy || !!there.length; $("signin").textContent = on ? "Sign in again" : "Sign in with Plex";
-  $("signstop").hidden = !s.busy; $("signpage").hidden = !(s.busy && s.url); if (s.url) $("signpage").href = s.url;
-  $("forget").hidden = !on || s.busy || !!there.length;
+    : on ? `Connected to your Plex server at ${host}.${s.done || kept.shared.length ? "" : " To see what others share with you, sign in again."}`
+    : s.done && !s.after ? `You're signed in, but this account has no Plex server of its own.${others ? " Choose from what others share with you below." : ""}` : "Not connected. With Plex, Heparin knows the genres of your films and shows, and can play what isn't in a folder on this computer.";
+  $("plexsays").classList.toggle("wrong", !signs && !!s.why);
+  $("signin").hidden = signs || !!there.length; $("signin").disabled = s.busy; $("signin").textContent = on ? "Sign in again" : "Sign in with Plex";
+  $("signstop").hidden = !signs; $("signpage").hidden = !(signs && s.url); if (s.url) $("signpage").href = s.url;
+  $("forget").hidden = !on || signs || !!there.length;
   $("servers").hidden = !there.length;
   $("servers").replaceChildren(...there.map(x => make("button", { type: "button", text: `Use ${x.name}`, onclick: () => plexDo({ what: "take", server: x.id }) })));
+  drawLenders(s, signs);
+}
+
+/** The servers that others share: what's used of each, and what else there is once someone wants to know. */
+let choosing = "";
+function drawLenders(s, signs) {
+  const used = new Map((kept ? kept.shared : []).map(x => [x.id, x])), known = new Map(s.servers.filter(x => !x.owned).map(x => [x.id, x]));
+  const all = [...new Set([...used.keys(), ...known.keys()])];
+  $("sharedbox").hidden = !all.length || signs;
+  // What someone has ticked so far stays while something else is drawn.
+  const ticked = new Map([...$("lenders").querySelectorAll("input")].map(e => [e.dataset.at, e.checked])), at = document.activeElement && document.activeElement.dataset.at;
+  $("lenders").replaceChildren(...all.map(id => {
+    const u = used.get(id), k = known.get(id), x = k || u, asks = s.busy && s.asking === id, name = `${x.name}${x.by ? `, shared by ${x.by}` : ""}`, pick = choosing === id && k && k.there && !asks;
+    const says = asks ? "Asking what's on it\u2026" : k && k.why ? `That didn't work: ${k.why}.` : pick ? "Which libraries should Heparin use?" : u ? `Uses ${u.libraries.map(l => l.title).join(", ")}.` : "Not used.";
+    const boxes = pick ? k.libraries.map(l => { const e = make("input", { type: "checkbox", "data-at": `${id} ${l.key}`, value: l.key }), was = ticked.get(`${id} ${l.key}`); e.checked = was === undefined ? !!u && u.libraries.some(o => o.key === l.key) : was; return e; }) : [];
+    const chosen = () => boxes.filter(e => e.checked).map(e => e.value), use = pick && make("button", { type: "button", "data-at": `${id} use`, text: "Use these", onclick: () => { const l = chosen(); choosing = ""; plexDo({ what: "share", server: id, libraries: l }); } });
+    const free = () => { if (use) use.disabled = !chosen().length; };
+    const row = make("li", {}, make("strong", { text: name }), make("p", { role: "status", class: !asks && k && k.why && "wrong", text: says }),
+      pick && make("div", { class: "ticks", role: "group", "aria-label": `Libraries of ${name}`, onchange: free }, ...boxes.map((e, n) => make("label", { class: "check" }, e, document.createTextNode(` ${k.libraries[n].title}`)))),
+      make("div", { class: "buttons" }, use,
+        pick ? make("button", { type: "button", "data-at": `${id} not`, text: "Cancel", onclick: () => { choosing = ""; drawPlex(); } })
+          : make("button", { type: "button", "data-at": `${id} look`, disabled: s.busy, text: u ? "Change" : "Choose libraries", "aria-label": `${u ? "Change" : "Choose"} the libraries of ${name}`, onclick: () => { choosing = id; plexDo({ what: "look", server: id }); } }),
+        u && !pick && make("button", { type: "button", "data-at": `${id} drop`, disabled: s.busy, text: "Stop using", "aria-label": `Stop using ${name}`, onclick: () => { choosing = ""; plexDo({ what: "share", server: id, libraries: [] }); } })));
+    free(); return row;
+  }));
+  if (at) { const e = [...$("lenders").querySelectorAll("[data-at]")].find(e => e.dataset.at === at) || $("lenders").querySelector("input, button"); if (e) e.focus({ preventScroll: true }); }
 }
 async function plexDo(what) {
   clearTimeout(plexDo.timer);
@@ -331,7 +367,7 @@ async function plexDo(what) {
     const r = await fetch("/api/plex", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(what) });
     if (!r.ok) throw new Error((await r.text()).trim() || `the server said ${r.status}`);
     signing = await r.json();
-  } catch (e) { if (page) { page.close(); page = null; } signing = { busy: false, done: true, why: e.message, url: "", servers: [] }; drawPlex(); return; }
+  } catch (e) { if (page) { page.close(); page = null; } signing = { busy: false, asking: "", done: true, url: "", servers: signing ? signing.servers.filter(x => !x.owned) : [], why: e.message }; drawPlex(); return; }
   await heard();
 }
 async function heard() {
@@ -344,10 +380,11 @@ async function heard() {
   // Only this has changed. What else is in the fields stays, saved or not.
   try {
     const got = await get("/api/settings");
-    mark = got.mark; kept = { ...kept, plex: got.settings.plex, plex_token: got.settings.plex_token };
+    mark = got.mark; kept = { ...kept, plex: got.settings.plex, plex_token: got.settings.plex_token, shared: got.settings.shared };
     $("plex").value = kept.plex; $("plex_token").value = kept.plex_token;
   } catch { return; }
   changed(); drawPlex(); ideas();
+  if (kept.plex || kept.shared.length) $("sources").open = true;
 }
 
 async function save() {
@@ -374,7 +411,7 @@ $("seek").addEventListener("click", seek);
 $("signin").addEventListener("click", () => { page = window.open("", "_blank"); if (page) page.opener = null; plexDo({ what: "sign" }); });
 $("signstop").addEventListener("click", () => plexDo({ what: "stop" }));
 $("forget").addEventListener("click", () => plexDo({ what: "forget" }));
-$("form").addEventListener("input", e => { if (!e.target.closest(".idea")) changed(); });
+$("form").addEventListener("input", e => { if (!e.target.closest(".idea, .lenders")) changed(); });
 $("form").addEventListener("submit", e => { e.preventDefault(); if (dirty()) save(); });
 $("undo").addEventListener("click", () => fill(kept));
 window.addEventListener("beforeunload", e => { if (dirty()) e.preventDefault(); });

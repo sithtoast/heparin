@@ -252,7 +252,7 @@ fn save_shows(folder: str, days: Map<str, std.bytes.Bytes>) needs { std.sys.Fs, 
 
 /// Reads the playlist and the guides. Without `fresh` it uses what was fetched the last time, for when only the choice of
 /// channels has changed.
-pub fn run(s: heparin.Settings, folder: str, fresh: bool, home: str) -> Report needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+pub fn run(s: heparin.Settings, folder: str, fresh: bool, home: str) -> Report needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
     let r = Report {}
     let own = s.folders.len() > 0
     if s.playlist == "" && !own { r.notes.push("there's no playlist in the settings yet"); return r }
@@ -274,9 +274,9 @@ pub fn run(s: heparin.Settings, folder: str, fresh: bool, home: str) -> Report n
     if from.len() == 0 && s.playlist != "" { r.notes.push(NO_GUIDE.clone()) }
     let plans: Vec<heparin.folders.Plan> = []
     let until = std.sys.Clock.now() + heparin.folders.LOOK * 1000000
-    let plex = heparin.folders.plex_of(s)
+    let plexes = heparin.folders.plexes_of(s)
     for f in s.folders {
-        let (plan, state) = heparin.folders.renew(folder, f, home, until, mut plex, mut r.news)
+        let (plan, state) = heparin.folders.renew(folder, f, home, until, mut plexes, mut r.news)
         plans.push(plan)
         r.folders.push(state)
     }

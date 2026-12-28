@@ -1,8 +1,12 @@
-/// The user's own Plex server: signing in, and reading its files as if they were on this computer.
+/// The user's own Plex server, and libraries that others share with them: signing in, and reading the files as if they were on this
+/// computer.
 ///
 /// The password is only ever typed on Plex's own page. What Heparin gets is a token for the server, which goes to curl through a
 /// pipe, never into an argument, an address or the log. Files are read a piece at a time, by all that reads films: `Files` stands
 /// in for the usual way to open them, and passes on everything that isn't on Plex.
+///
+/// What others share is a favour, so it's used with care: only the libraries that the user chose, one film at a time over all
+/// channels, and only while someone watches.
 namespace heparin.plex
 
 const MS: u64 = 1000000
@@ -13,8 +17,17 @@ const PIECE: u64 = 1048576
 const ONWARD: u64 = 2
 /// How many pieces are fetched in advance, which hides it when Plex is away for some seconds.
 const AHEAD: u64 = 12
-/// So many are kept in memory. Sound and pictures are read apart, though never far from each other.
-const MOST: u64 = 48
+/// The same for what others share, as that comes from further away.
+const AHEAD_LENT: u64 = 20
+/// So many are kept in memory, and so many of one file, so that there's room for the next film while one is on. Sound and pictures
+/// are read apart, though never far from each other.
+const MOST: u64 = 72
+const MOST_OF_ONE: u64 = 40
+/// So many have to be there before a film that someone shares begins, and how long to wait for them, in ms.
+const CUSHION: u64 = 4
+const SLOW: u64 = 8000
+/// What's ready from one place on isn't from another that's further away than so many ns.
+const NEAR: i64 = 20000000000
 const MARKS: u64 = 3
 /// Numbers for open files that the system never gives.
 const FIRST: i32 = 0x4000_0000
@@ -31,7 +44,57 @@ pub struct Refused { why: str }
 @derive(std.Json)
 pub struct Door { base: str = "", token: str = "" }
 
+/// A library that someone shares. `server` is what stands for it in paths: the start of the server's name, a line and the library.
+@derive(std.Json)
+pub struct Key { server: str, door: Door }
+
+/// One library of a server.
+@derive(std.Json, Eq)
+pub struct Shelf { key: str = "", title: str = "", show: bool = false }
+
+/// A server that someone else shares with the user, and the libraries of it that the user chose.
+@derive(std.Json)
+pub struct Friend { id: str = "", name: str = "", by: str = "", base: str = "", token: str = "", libraries: Vec<Shelf> = [] }
+
+/// What a library of a friend is called in paths.
+pub fn Friend.mark(f: Friend, l: Shelf) -> str { "${short(f.id)}-${l.key}" }
+/// Who to thank.
+pub fn Friend.who(f: Friend) -> str { if f.by != "" { f.by.clone() } else { f.name.clone() } }
+
+/// What lets this program into the libraries that others share.
+pub fn keys(all: Vec<Friend>) -> Vec<Key> {
+    let out: Vec<Key> = []
+    for f in all { for l in f.libraries { out.push(Key { server: f.mark(l), door: Door { base: f.base.clone(), token: f.token.clone() } }) } }
+    out
+}
+
+/// Whether something that could be used before can't be any more, or not in the same way.
+pub fn is_less(old: Vec<Friend>, new: Vec<Friend>) -> bool {
+    let now = Set.new<str>()
+    for k in keys(new) { now.insert(std.json.encode(k)) }
+    for k in keys(old) { if !now.contains(std.json.encode(k)) { return true } }
+    false
+}
+
+/// What's wrong with these in the settings, or nothing.
+pub fn wrong(all: Vec<Friend>) -> str {
+    if all.len() > 20 { return "there can't be more than 20 Plex servers in `shared`" }
+    let been = Set.new<str>()
+    for f in all {
+        if !is_plain(f.id) || f.id.contains("-") || !been.insert(short(f.id)) { return "each Plex server in `shared` needs an `id` of its own" }
+        if !f.base.starts_with("http://") && !f.base.starts_with("https://") { return "the address of a shared Plex server has to start with http:// or https://" }
+        if !is_token(f.token) { return "the token of a shared Plex server can only have letters, digits, dots, - and _" }
+        if f.libraries.len() == 0 || f.libraries.len() > 50 { return "a shared Plex server needs 1 to 50 `libraries`" }
+        for l in f.libraries { if !is_number(l.key) { return "the `key` of a shared library is a number" } }
+    }
+    ""
+}
+
 pub fn is_far(path: str) -> bool { path.starts_with(START) }
+/// Whether a file on Plex is one that someone shares.
+pub fn is_lent(path: str) -> bool { is_far(path) && !path.starts_with("$START/library/") }
+/// Where a file is, by what the server calls it.
+pub fn part_of(server: str, at: str) -> str { if server == "" { "$START$at" } else { "$START/$server$at" } }
 
 fn is_number(s: str) -> bool { if s == "" || s.len() > 18 { return false }; for b in std.bytes.of_str(s) { if b < 48 || b > 57 { return false } }; true }
 fn is_plain(s: str) -> bool { if s == "" || s.len() > 100 { return false }; for b in std.bytes.of_str(s) { if !(b >= 48 && b <= 57) && !(b | 32 >= 97 && b | 32 <= 122) && b != 45 { return false } }; true }
@@ -127,6 +190,9 @@ pub const GONE: str = "Plex doesn't have that"
 
 struct Held {
     path: str,
+    /// Whose it is: nothing for the user's own server.
+    server: str = "",
+    door: Door = Door {},
     size: Option<u64> = .None,
     /// Up to where it was read last, in pieces, by those who read on from one to the next, the latest one last.
     marks: Vec<u64> = [],
@@ -144,22 +210,33 @@ struct Want { file: u64, at: u64, n: u64 }
 /// The files that were opened, and what of them is in memory.
 pub struct State {
     door: Door,
-    /// How many ms anyone waits for something that doesn't come.
-    patience: u64,
+    keys: Vec<Key>,
     files: Vec<Held> = [],
     pieces: Vec<Piece> = [],
     clock: u64 = 0,
     /// What someone needs now, and what's on its way.
     needs: Vec<(u64, u64)> = [],
     busy: Vec<Want> = [],
-    /// When the waiting began, and when it was over. Several short waits in a row are as bad as a long one.
-    since: u64 = 0,
-    until: u64 = 0,
+    /// When the waiting began, and when it was over, for who plays and for who gets the next film ready. Several short waits in a
+    /// row are as bad as a long one.
+    since: [u64; 2] = [0u64; 2],
+    until: [u64; 2] = [0u64; 2],
     trouble: str = "",
     stop: bool = false,
+    /// The film to get ready and from where on, whether someone is at it, and what came of it: nothing if it's ready.
+    next_up: str = "",
+    next_at: i64 = 0,
+    waiting: bool = false,
+    came: Option<str> = .None,
+    /// From which piece of which file on that needs some more, before anyone reads on there.
+    lead: Option<(u64, u64)> = .None,
+    /// Where the file is that only one program at a time can hold, and that file once this one does.
+    lock: str = "",
+    held: i32 = -1,
 }
 
-pub fn hold(door: Door, patience: u64) -> std.sync.Shared<std.sync.Mutex<State>> { std.sync.Shared.new_mutex(State { door: door.clone(), patience }) }
+/// `lock` is only for who plays what others share.
+pub fn hold(door: Door, keys: Vec<Key>, lock: str) -> std.sync.Shared<std.sync.Mutex<State>> { std.sync.Shared.new_mutex(State { door: door.clone(), keys: keys.clone(), lock: lock.clone() }) }
 
 fn State.has(s: State, file: u64, at: u64) -> bool {
     if s.files[file].size is .Some(size) { if at * PIECE >= size { return true } }
@@ -180,6 +257,8 @@ fn State.take(mut s: State, file: u64, at: u64, n: u64, mut into: std.bytes.Byte
         s.pieces[i].used = s.clock
         into.push_bytes(s.pieces[i].data.view_range(from, to))
         s.mark(file, at / PIECE)
+        // Whoever reads on this far gets more without that.
+        if s.lead is .Some((f, from)) { if f == file && at / PIECE > from + CUSHION { s.lead = .None } }
         return .Some(to - from)
     }
     .None
@@ -197,13 +276,14 @@ fn State.mark(mut s: State, file: u64, at: u64) {
 /// What to fetch next: what someone waits for, and then what comes after what's being read.
 fn State.next(s: State, now: u64) -> Option<Want> {
     for (file, at) in s.needs { if !s.has(file, at) && !s.comes(file, at) && s.files[file].rest <= now { return .Some(Want { file, at, n: 1 }) } }
+    if s.lead is .Some((file, from)) { if s.files[file].rest <= now { for at in from..from + CUSHION * 2 { if !s.has(file, at) && !s.comes(file, at) { return .Some(Want { file, at, n: 1 }) } } } }
     for k in 0..s.files.len() {
         let i = s.files.len() - 1 - k
         if s.files[i].rest > now { continue }
         for m in s.files[i].marks {
             // The start of a file is read by all who open it.
             if m == 0 || !(s.has(i, m - 1)) { continue }
-            for at in m + 1..m + 1 + AHEAD {
+            for at in m + 1..m + 1 + (if s.files[i].server == "" { AHEAD } else { AHEAD_LENT }) {
                 if s.has(i, at) || s.comes(i, at) { continue }
                 let n: u64 = 1
                 while n < ONWARD && !s.has(i, at + n) && !s.comes(i, at + n) { n += 1 }
@@ -231,10 +311,20 @@ fn State.put(mut s: State, file: u64, at: u64, size: u64, d: std.bytes.Bytes) {
         from = to
         k += 1
     }
-    while s.pieces.len() > MOST {
-        let old: u64 = 0
-        for i in 0..s.pieces.len() { if s.pieces[i].used < s.pieces[old].used { old = i } }
-        let gone = s.pieces[old].used
+    loop {
+        let own: u64 = 0
+        for p in s.pieces { if p.file == file { own += 1 } }
+        // What the next film needs stays, though nobody has read it for a while.
+        let much = own > MOST_OF_ONE
+        if !much && s.pieces.len() <= MOST { break }
+        let old: Option<u64> = .None
+        for i in 0..s.pieces.len() {
+            if much && s.pieces[i].file != file { continue }
+            if old is .Some(k) { if s.pieces[i].used >= s.pieces[k].used { continue } }
+            old = .Some(i)
+        }
+        let .Some(k) = old else { break }
+        let gone = s.pieces[k].used
         s.pieces.retain { p => p.used != gone }
     }
 }
@@ -270,10 +360,10 @@ pub fn work(state: std.sync.Shared<std.sync.Mutex<State>>) needs { std.sys.Proce
     loop {
         let now = std.sys.Clock.now()
         let (stop, want, door, path): (bool, Option<Want>, Door, str) = state.with_mutex { s =>
-            if s.stop || s.door.base == "" { return (true, .None, Door {}, "") }
+            if s.stop || (s.door.base == "" && s.keys.len() == 0) { return (true, .None, Door {}, "") }
             let .Some(w) = s.next(now) else { return (false, .None, Door {}, "") }
             s.busy.push(w)
-            (false, .Some(w), s.door.clone(), s.files[w.file].path.clone())
+            (false, .Some(w), s.files[w.file].door.clone(), s.files[w.file].path.clone())
         }
         if stop { return }
         let .Some(w) = want else { std.sys.Clock.sleep(std.time.millis(4)); continue }
@@ -300,12 +390,12 @@ pub fn stop(state: std.sync.Shared<std.sync.Mutex<State>>) { state.with_mutex { 
 /// Whether nothing is on its way any more.
 pub fn is_quiet(state: std.sync.Shared<std.sync.Mutex<State>>) -> bool { state.with_mutex { s => s.busy.len() == 0 } }
 
-/// Waits for what's at `at`. Says whether it came.
-fn bring(state: std.sync.Shared<std.sync.Mutex<State>>, file: u64, at: u64) -> bool needs { std.sys.Clock } {
+/// Waits for what's at `at`, for so many ms at most. Says whether it came. `who` is 0 for who plays.
+fn bring(state: std.sync.Shared<std.sync.Mutex<State>>, file: u64, at: u64, who: u64, patience: u64) -> bool needs { std.sys.Clock } {
     let k = at / PIECE
     let now = std.sys.Clock.now()
     state.with_mutex { s =>
-        if now > s.until + 1000 * MS { s.since = now }
+        if now > s.until[who] + 1000 * MS { s.since[who] = now }
         s.needs.push((file, k))
         s.mark(file, k)
     }
@@ -313,11 +403,11 @@ fn bring(state: std.sync.Shared<std.sync.Mutex<State>>, file: u64, at: u64) -> b
         let now = std.sys.Clock.now()
         let over: Option<bool> = state.with_mutex { s =>
             let there = s.has(file, k)
-            let bad = s.door.base == "" || (s.files[file].never && s.files[file].rest > now)
-            if !there && !bad && now < s.since + s.patience * MS { return .None }
+            let bad = s.stop || s.files[file].door.base == "" || (s.files[file].never && s.files[file].rest > now)
+            if !there && !bad && now < s.since[who] + patience * MS { return .None }
             s.needs.retain { n => n.0 != file || n.1 != k }
-            s.until = now
-            if !there { s.trouble = if s.files[file].why != "" { s.files[file].why.clone() } else { "the server doesn't answer" } }
+            s.until[who] = now
+            if !there && who == 0 { s.trouble = s.why(file) }
             .Some(there)
         }
         if over is .Some(there) { return there }
@@ -325,20 +415,35 @@ fn bring(state: std.sync.Shared<std.sync.Mutex<State>>, file: u64, at: u64) -> b
     }
 }
 
+fn State.why(s: State, file: u64) -> str { if s.files[file].door.base == "" { "the server isn't connected any more" } else if s.files[file].why != "" { s.files[file].why.clone() } else { "the server doesn't answer" } }
+
 fn lost(path: str) -> std.sys.IoError { std.sys.IoError { kind: .UnexpectedEof, path: path.clone() } }
 
-/// The same files as ever, and those of the Plex server, too.
-pub layer Files(move state: std.sync.Shared<std.sync.Mutex<State>>): std.sys.Fs needs { std.sys.Fs, std.sys.Clock } {
+/// Takes a path apart into whose a file is and what the server calls it. Nothing but films is ever asked for.
+fn apart(path: str) -> Option<(str, str)> {
+    let at = path[START.len()..].clone()
+    if at.starts_with("/library/parts/") { return .Some(("", at)) }
+    let words = at.split("/")
+    if words.len() < 5 || words[0] != "" || !is_plain(words[1]) { return .None }
+    let at = at[words[1].len() + 1..].clone()
+    if at.starts_with("/library/parts/") { .Some((words[1].clone(), at)) } else { .None }
+}
+
+/// Which of the files that is, as one that was opened.
+fn State.file(mut s: State, server: str, at: str) -> u64 {
+    for k in 0..s.files.len() { if s.files[k].path == at && s.files[k].server == server { return k } }
+    let door = if server == "" { s.door.clone() } else { Door {} }
+    for k in s.keys { if server != "" && k.server == server { door = k.door.clone() } }
+    s.files.push(Held { path: at.clone(), server: server.clone(), door })
+    s.files.len() - 1
+}
+
+/// The same files as ever, and those on Plex, too. `who` waits for them, and for how many ms at most.
+pub layer Files(move state: std.sync.Shared<std.sync.Mutex<State>>, who: u64, patience: u64): std.sys.Fs needs { std.sys.Fs, std.sys.Clock } {
     fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
         if !is_far(path) { return std.sys.Fs.open(path, how)? }
-        let at = path[START.len()..].clone()
-        // Nothing but films is ever asked for here.
-        if !at.starts_with("/library/parts/") { fail lost(path) }
-        let i: u64 = state.with_mutex { s =>
-            for k in 0..s.files.len() { if s.files[k].path == at { return k } }
-            s.files.push(Held { path: at.clone() })
-            s.files.len() - 1
-        }
+        let .Some((server, at)) = apart(path) else { fail lost(path) }
+        let i: u64 = state.with_mutex { s => s.file(server, at) }
         std.os.from_raw(FIRST + i.to_i32())
     }
     fn size(fd: std.os.Fd) -> u64 fails { std.sys.IoError } {
@@ -347,7 +452,7 @@ pub layer Files(move state: std.sync.Shared<std.sync.Mutex<State>>): std.sys.Fs 
         let i = (raw - FIRST).to_u64()
         let known: Option<u64> = state.with_mutex { s => s.files[i].size }
         if known is .Some(n) { return n }
-        if !bring(state, i, 0) { fail lost("") }
+        if !bring(state, i, 0, who, patience) { fail lost("") }
         let known: Option<u64> = state.with_mutex { s => s.files[i].size }
         known ?? fail lost("")
     }
@@ -357,7 +462,7 @@ pub layer Files(move state: std.sync.Shared<std.sync.Mutex<State>>): std.sys.Fs 
         let i = (raw - FIRST).to_u64()
         let got: Option<u64> = state.with_mutex { s => s.take(i, at, len, mut into) }
         if got is .Some(n) { return n }
-        if !bring(state, i, at) { fail lost("") }
+        if !bring(state, i, at, who, patience) { fail lost("") }
         let got: Option<u64> = state.with_mutex { s => s.take(i, at, len, mut into) }
         got ?? 0
     }
@@ -368,20 +473,106 @@ pub layer Files(move state: std.sync.Shared<std.sync.Mutex<State>>): std.sys.Fs 
     ..
 }
 
-/// What went wrong with files on Plex.
+/// What went wrong with files on Plex, and what others share, which has to be got ready before it begins.
 pub shareable service Far {
     /// Why the last one couldn't be read, since this was asked before. Nothing if all went well.
     fn trouble() -> str
+    /// Gets a film ready that someone shares, from so many ns on. One that's on its way or ready there stays that.
+    fn prepare(path: str, at: i64)
+    /// What came of that: nothing yet, an empty text once it's ready, or why it can't be had.
+    fn ready(path: str) -> Option<str>
+    /// Lets other channels have what's shared.
+    fn release()
 }
-pub layer Live(move state: std.sync.Shared<std.sync.Mutex<State>>): Far {
+pub const TAKEN: str = "another channel is showing something shared, and that's only done one at a time"
+pub layer Live(move state: std.sync.Shared<std.sync.Mutex<State>>): Far needs { std.sys.Fs } {
     fn trouble() -> str { state.with_mutex { s => std.mem.replace(mut s.trouble, "") } }
+    fn prepare(path: str, at: i64) {
+        let (known, lock): (bool, str) = state.with_mutex { s =>
+            if s.next_up == path && at < s.next_at + NEAR && at > s.next_at - NEAR { if s.came is .Some(why) { if why == "" { return (true, "") } } else { return (true, "") } }
+            (false, if s.held < 0 { s.lock.clone() } else { "" })
+        }
+        if known { return }
+        let raw: i32 = -1
+        if lock != "" {
+            // It's let go of when this program ends, however that happens.
+            try {
+                let fd = std.sys.Fs.open(lock, .ReadWriteCreate)?
+                let mine = try { std.sys.Fs.lock(fd, .ExclusiveNonBlocking)?; true } catch { std.sys.IoError { .. } => false }
+                if mine { raw = std.os.into_raw(move fd) } else { std.sys.Fs.close_quiet(move fd) }
+            } catch { std.sys.IoError { .. } => () }
+        }
+        state.with_mutex { s =>
+            if raw >= 0 { s.held = raw }
+            s.next_up = path.clone()
+            s.next_at = at
+            s.waiting = s.held >= 0
+            s.came = if s.held >= 0 { .None } else { .Some(TAKEN.clone()) }
+        }
+    }
+    fn ready(path: str) -> Option<str> { state.with_mutex { s => if s.next_up == path { s.came.clone() } else { .None } } }
+    fn release() {
+        let raw: i32 = state.with_mutex { s => s.next_up = ""; s.lead = .None; s.came = .None; s.waiting = false; std.mem.replace(mut s.held, -1) }
+        if raw >= 0 { std.sys.Fs.close_quiet(std.os.from_raw(raw)) }
+    }
+}
+
+/// Where a film begins that was only looked at so far, in pieces. What's at the very end only says where things are.
+fn State.start(s: State, file: u64) -> u64 {
+    let far: u64 = 0
+    let end = (s.files[file].size ?? 0) / PIECE
+    for m in s.files[file].marks { if m > far && m + 1 < end { far = m } }
+    far
+}
+/// Whether enough of it is there to begin with.
+fn State.is_cushioned(s: State, file: u64, from: u64) -> bool { for k in from..from + CUSHION + 1 { if !s.has(file, k) { return false } }; true }
+
+/// Gets films ready for who plays, by reading the same as that will. Then it's all in memory already.
+pub fn warm(state: std.sync.Shared<std.sync.Mutex<State>>) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, angiogram.Mac } {
+    loop {
+        let (stop, path, at): (bool, str, i64) = state.with_mutex { s => if s.waiting { s.waiting = false; (s.stop, s.next_up.clone(), s.next_at) } else { (s.stop, "", 0) } }
+        if stop { return }
+        if path == "" { std.sys.Clock.sleep(std.time.millis(15)); continue }
+        let why = try {
+            let v = films.voice.open(path)?
+            v.seek(at)
+            let some: Vec<f32> = []
+            v.more(4800, mut some)
+            let p = films.pictures.open(path)?
+            p.seek(at)
+            let any = p.next().is_some()
+            p.close()
+            if any { "" } else { "its pictures can't be read" }
+        } catch { films.pcm.Error { why } => why }
+        let .Some((server, name)) = apart(path) else { continue }
+        let (i, from): (u64, u64) = state.with_mutex { s => let i = s.file(server, name); let from = s.start(i); if why == "" { s.lead = .Some((i, from)) }; (i, from) }
+        let until = std.sys.Clock.now() + SLOW * MS
+        while why == "" {
+            let (stop, good): (bool, bool) = state.with_mutex { s => (s.stop, s.is_cushioned(i, from)) }
+            if stop { return }
+            if good { break }
+            if std.sys.Clock.now() > until { why = "it comes too slowly" }
+            std.sys.Clock.sleep(std.time.millis(15))
+        }
+        state.with_mutex { s =>
+            if why != "" { s.lead = .None }
+            if s.files[i].why != "" && why != "" { why = s.files[i].why.clone() }
+            // Something else may be wanted by now.
+            if s.next_up == path && !s.waiting { s.came = .Some(why.clone()) }
+        }
+    }
 }
 
 // Signing in.
 
-/// A server that can be used, or, without a `base`, one that doesn't answer from here.
+/// A server that can be used, or, without a `base`, one that doesn't answer from here. Those of others aren't even asked until the
+/// user wants to know what's on them, and have the addresses to try in `ways`.
 @derive(std.Json)
-pub struct Server { id: str, name: str, base: str = "", token: str = "" }
+pub struct Server { id: str = "", name: str = "", base: str = "", token: str = "", owned: bool = true, by: str = "", ways: Vec<str> = [], libraries: Vec<Shelf> = [], why: str = "" }
+
+/// What the program that signs in is told: where to keep its name, and the servers of others that are used already.
+@derive(std.Json)
+pub struct Known { folder: str, shared: Vec<str> = [] }
 
 /// What the program that signs in has to say: first where to say yes, then what came of it.
 @derive(std.Json)
@@ -398,6 +589,7 @@ struct Thing {
     owned: bool = false,
     @std.Json(rename: "clientIdentifier") id: str = "",
     @std.Json(rename: "accessToken") token: Option<str> = .None,
+    @std.Json(rename: "sourceTitle") by: Option<str> = .None,
     connections: Vec<Way> = [],
 }
 @derive(std.Json)
@@ -406,7 +598,7 @@ struct Me { @std.Json(rename: "machineIdentifier") id: str = "" }
 struct Who { @std.Json(rename: "MediaContainer") me: Me = Me {} }
 
 /// Where a server may be, with the best first: at home, and only by way of Plex if nothing else works.
-fn ways(t: Thing) -> Vec<str> {
+fn ways(t: Thing, passed_on: bool) -> Vec<str> {
     let out: Vec<str> = []
     for round in 0..4u64 {
         for w in t.connections {
@@ -415,7 +607,7 @@ fn ways(t: Thing) -> Vec<str> {
                 // Some routers don't let names lead to addresses at home.
                 1 => if w.local && !w.relay && w.uri.starts_with("https://") && w.port > 0 && w.address != "" && !w.address.contains(":") { "http://${w.address}:${w.port}" } else { "" },
                 2 => if !w.local && !w.relay { w.uri.clone() } else { "" },
-                _ => if w.relay { w.uri.clone() } else { "" },
+                _ => if w.relay && passed_on { w.uri.clone() } else { "" },
             }
             while url.ends_with("/") { url = url[..url.len() - 1].clone() }
             if url != "" && !out.contains(url) && out.len() < 12 { out.push(url) }
@@ -450,9 +642,36 @@ fn own_name(folder: str) -> str needs { std.sys.Fs, std.sys.Random } {
     new
 }
 
-/// Signs in, for as long as the user takes to say yes on Plex's page, and finds the user's own servers. `home` is Plex.
-pub fn sign(folder: str, home: str, version: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random } {
-    let me = own_name(folder)
+@derive(std.Json)
+struct Section { key: str = "", title: str = "", @std.Json(rename: "type") kind: str = "" }
+@derive(std.Json)
+struct Places { @std.Json(rename: "Directory") all: Vec<Section> = [] }
+@derive(std.Json)
+struct Listed { @std.Json(rename: "MediaContainer") box: Places = Places {} }
+
+/// Asks a server that someone shares what's on it.
+pub fn libraries(server: Server) needs { std.sys.Process, std.sys.Stdio } {
+    let s = server.clone()
+    let ways: Vec<str> = if s.base != "" { [s.base.clone()] } else { [] }
+    for w in s.ways { if !ways.contains(w) { ways.push(w.clone()) } }
+    s.base = ""
+    s.libraries.clear()
+    s.why = ""
+    for w in ways { if who(w) == s.id { s.base = w.clone(); break } }
+    if s.base == "" { s.why = if ways.len() == 0 { "it can only be reached by way of Plex, which is too slow for films" } else { "it can't be reached from here" } } else {
+        try {
+            let text = Door { base: s.base.clone(), token: s.token.clone() }.ask("/library/sections")?
+            let all = try { std.json.decode<Listed>(text)?.box.all } catch { _ => fail Refused { why: "it gave an answer that Heparin can't read" } }
+            for l in all { if (l.kind == "movie" || l.kind == "show") && is_number(l.key) && s.libraries.len() < 50 { s.libraries.push(Shelf { key: l.key.clone(), title: named(l.title), show: l.kind == "show" }) } }
+            if s.libraries.len() == 0 { s.why = "it has no films or shows for you" }
+        } catch { Refused { why } => { s.why = why } }
+    }
+    tell(News { servers: [s], done: true })
+}
+
+/// Signs in, for as long as the user takes to say yes on Plex's page, and finds the user's servers. `home` is Plex.
+pub fn sign(known: Known, home: str, version: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random } {
+    let me = own_name(known.folder)
     if me == "" { tell(News { why: "This computer couldn't make up a name for Heparin", done: true }); return }
     let lines = "${header("Accept", "application/json")}${header("X-Plex-Product", "Heparin")}${header("X-Plex-Version", version)}${header("X-Plex-Platform", "macOS")}${header("X-Plex-Device-Name", "Heparin")}${header("X-Plex-Client-Identifier", me)}"
     try {
@@ -481,16 +700,29 @@ pub fn sign(folder: str, home: str, version: str) needs { std.sys.Fs, std.sys.Pr
         if s.status != 200 { fail Refused { why: "plex.tv answered with the error ${s.status}" } }
         let all = try { std.json.decode<Vec<Thing>>(s.body.to_str()?)? } catch { _ => fail Refused { why: "plex.tv gave an answer that Heparin can't read" } }
         let servers: Vec<Server> = []
+        let (own, others): (u64, u64) = (0, 0)
         for t in all {
-            // Only the user's own. Those that others share come later, with rules of their own.
-            if !t.owned || !t.provides.split(",").contains("server") || t.id == "" || servers.len() >= 8 { continue }
-            let mine = t.token.clone() ?? ""
-            let found = Server { id: t.id.clone(), name: named(t.name) }
-            if is_token(mine) { let all = ways(t); for w in all {
+            if !t.provides.split(",").contains("server") || t.id == "" { continue }
+            let token = t.token.clone() ?? ""
+            let s = Server { id: t.id.clone(), name: named(t.name), owned: t.owned }
+            if !t.owned {
+                if others >= 50 || !is_token(token) || !is_plain(t.id) || t.id.contains("-") { continue }
+                others += 1
+                s.by = if t.by is .Some(by) { by.trim() } else { "" }
+                s.token = token.clone()
+                s.ways = ways(t, false)
+                // One that's used already may have moved.
+                if known.shared.contains(t.id) { for w in s.ways { if who(w) == t.id { s.base = w.clone(); break } } }
+                servers.push(s)
+                continue
+            }
+            if own >= 8 { continue }
+            own += 1
+            if is_token(token) { let all = ways(t, true); for w in all {
                 // At an address at home there could be something else by now.
-                if who(w) == t.id { found.base = w.clone(); found.token = mine.clone(); break }
+                if who(w) == t.id { s.base = w.clone(); s.token = token.clone(); break }
             } }
-            servers.push(found)
+            servers.push(s)
         }
         tell(News { servers, done: true })
     } catch { Refused { why } => tell(News { why, done: true }) }
@@ -511,6 +743,23 @@ test "paths on Plex" {
     assert is_token("a-B_9.x") && !is_token("") && !is_token("a\"b") && !is_token("a\nb")
 }
 
+test "what others share" {
+    let f = Friend { id: "FFFF1111aaaa", name: "Attic", by: "anna", base: "https://a.example:32400", token: "t-1", libraries: [Shelf { key: "3", title: "Films" }, Shelf { key: "4", title: "TV", show: true }] }
+    let k = keys([f.clone()])
+    assert k.len() == 2 && k[0].server == "ffff1111-3" && k[1].door.token == "t-1" && f.who() == "anna" && wrong([f.clone()]) == ""
+    assert part_of(k[0].server, "/library/parts/5/1/file.mkv") == "plex:/ffff1111-3/library/parts/5/1/file.mkv" && part_of("", "/library/parts/5") == "plex:/library/parts/5"
+    assert is_lent("plex:/ffff1111-3/library/parts/5/1/file.mkv") && !is_lent("plex:/library/parts/5") && !is_lent("/a/b.mkv")
+    assert apart("plex:/ffff1111-3/library/parts/5/1/f.mkv") == .Some(("ffff1111-3", "/library/parts/5/1/f.mkv")) && apart("plex:/library/parts/5") == .Some(("", "/library/parts/5"))
+    for bad in ["plex:/other", "plex:/a/b/c/d/e", "plex:/../library/parts/1/2", "plex:"] { assert apart(bad).is_none() }
+    assert place("plex:/ffff1111-3/show/12/Taxi").is_some()
+    assert wrong([f.clone(), f.clone()]) != "" && wrong([Friend { libraries: [], ..f.clone() }]) != "" && wrong([Friend { token: "a b", ..f.clone() }]) != "" && wrong([Friend { base: "ftp://a", ..f.clone() }]) != ""
+    let fewer = Friend { libraries: [f.libraries[0].clone()], ..f.clone() }
+    assert !is_less([f.clone()], [f.clone()]) && !is_less([fewer.clone()], [f.clone()]) && is_less([f.clone()], [fewer.clone()]) && is_less([f.clone()], []) && is_less([f.clone()], [Friend { token: "t-2", ..f.clone() }])
+    let s = State { door: Door { base: "http://own" }, keys: k }
+    assert s.file("", "/x") == 0 && s.file("ffff1111-3", "/x") == 1 && s.file("gone-1", "/x") == 2 && s.file("", "/x") == 0
+    assert s.files[0].door.base == "http://own" && s.files[1].door.token == "t-1" && s.files[2].door.base == ""
+}
+
 test "what a server says" {
     let b = std.bytes.Bytes.new()
     b.push_str("HTTP/1.1 100 Continue\r\n\r\nHTTP/2 206\r\nContent-Range: bytes 5-9/10\r\n")
@@ -522,7 +771,7 @@ test "what a server says" {
 }
 
 test "pieces of files" {
-    let s = State { door: Door {}, patience: 1, files: [Held { path: "/a" }, Held { path: "/b" }] }
+    let s = State { door: Door {}, keys: [], files: [Held { path: "/a" }, Held { path: "/b" }] }
     let d = std.bytes.Bytes.new()
     d.resize(PIECE + 10, 7)
     let out = std.bytes.Bytes.new()
@@ -544,13 +793,29 @@ test "pieces of files" {
     assert s.take(1, 6 * PIECE, 1, mut out) == .Some(1)
     let w = s.next(0) ?? Want { file: 9, at: 9, n: 9 }
     assert w.file == 1 && w.at == 7 && w.n == ONWARD
+    // What's got ready gets some more, too.
+    s.files.push(Held { path: "/c" })
+    s.put(2, 0, 1 << 40, d)
+    assert s.start(2) == 0 && !s.is_cushioned(2, 0)
+    s.lead = .Some((2, 0))
+    let w = s.next(0) ?? Want { file: 9, at: 9, n: 9 }
+    assert w.file == 2 && w.at == 2
+    for k in 2..CUSHION * 2 { s.put(2, k, 1 << 40, d) }
+    assert s.is_cushioned(2, 0) && s.take(2, PIECE, 1, mut out) == .Some(1) && s.lead.is_some()
+    assert s.take(2, (CUSHION + 1) * PIECE, 1, mut out) == .Some(1) && s.lead.is_none()
+    s.files[2].marks.clear()
     s.files[1].rest = 5
     assert s.next(4).is_none() && s.next(5).is_some()
+    // One file never takes all the room, as the next film may be there already.
     for k in 0..MOST { s.put(1, k, 1 << 40, d) }
+    let kept: u64 = 0
+    for p in s.pieces { if p.file == 1 { kept += 1 } }
+    assert kept == MOST_OF_ONE && s.take(0, 0, 1, mut out) == .Some(1)
+    for f in 3..6u64 { s.files.push(Held { path: "/$f" }); for k in 0..MOST_OF_ONE { s.put(f, k, 1 << 40, d) } }
     assert s.pieces.len() == MOST && s.take(0, 0, 1, mut out).is_none()
 }
 
 test "where a server may be" {
     let t = Thing { connections: [Way { uri: "https://r.plex.direct:8443", relay: true }, Way { uri: "https://out.plex.direct:32400", address: "1.2.3.4", port: 32400 }, Way { uri: "https://in.plex.direct:32400", address: "192.168.1.9", port: 32400, local: true }, Way { uri: "http://nas:32400/", address: "nas", port: 32400, local: true }] }
-    assert ways(t) == ["https://in.plex.direct:32400", "http://nas:32400", "http://192.168.1.9:32400", "https://out.plex.direct:32400", "https://r.plex.direct:8443"]
+    assert ways(t, false).len() == 4 && ways(t, true) == ["https://in.plex.direct:32400", "http://nas:32400", "http://192.168.1.9:32400", "https://out.plex.direct:32400", "https://r.plex.direct:8443"]
 }

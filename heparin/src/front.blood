@@ -135,10 +135,14 @@ pub linear struct Front {
     /// Looks for ideas for channels.
     seeker: Vec<std.sys.IoChild>,
     sought: std.bytes.Bytes,
+    /// How far that is, of 1000, and what it's at.
+    step: (u64, str),
     /// Signs in to Plex: the program that does it, and what it said last. Its servers' tokens stay here.
     signer: Vec<std.sys.IoChild>,
     signed: std.bytes.Bytes,
     plex: heparin.plex.News,
+    /// The server of someone else that it asks for its libraries instead, or nothing.
+    asking: str = "",
     /// The marks of the settings before and after a server was put into them, for a page that has them open.
     plex_marks: (str, str),
     next_refresh: u64 = 0,
@@ -148,6 +152,8 @@ pub linear struct Front {
     /// When to look for new files in the folders.
     renew_at: u64 = 0,
     report: heparin.refresh.Report,
+    /// When each channel shows something that others share.
+    lent: Map<str, Vec<(i64, i64)>>,
     shelf: Shelf,
     /// What keeps the last hour of channels, and how many times that was started.
     keepers: Vec<Keeper>,
@@ -167,6 +173,14 @@ fn Front.load(mut f: Front) needs { std.sys.Fs } {
         if id.starts_with("own-") { try { let s = std.sys.Fs.stat("${f.folder}/${heparin.folders.logo(id)}")?; f.base.channels[i].logo = "/logo/$id.png?${s.modified.ns / 1000000}" } catch { std.sys.IoError { .. } => () } }
     }
     if f.settings.guide_channel { heparin.board.join(mut f.base) }
+    f.lent.clear()
+    for x in f.settings.folders {
+        let far = heparin.plex.is_far(x.path)
+        for m in x.more { if heparin.plex.is_far(m) { far = true } }
+        if !far { continue }
+        let times = heparin.folders.load(f.folder, heparin.folders.id(x)).lent()
+        if times.len() > 0 { f.lent.insert(heparin.folders.id(x), times) }
+    }
     f.arrange()
     f.load_coming()
 }
@@ -483,6 +497,7 @@ fn Front.set(mut f: Front, body: str, now: u64) -> str needs { std.sys.Fs, std.s
         let w = try { let _ = relay.Url.parse(s.plex)?; "" } catch { relay.Malformed { why } => why }
         if w != "" { return "the address of Plex: $w" }
     }
+    for x in s.shared { let w = try { let _ = relay.Url.parse(x.base)?; "" } catch { relay.Malformed { why } => why }; if w != "" { return "the address of ${x.name}: $w" } }
     let used = Set.new<u64>()
     for x in s.folders { used.insert(x.number) }
     for i in 0..s.folders.len() {
@@ -495,7 +510,7 @@ fn Front.set(mut f: Front, body: str, now: u64) -> str needs { std.sys.Fs, std.s
         for one in all {
             // One that was there already may be on a disk that isn't there now.
             if known.contains(one) { continue }
-            if heparin.plex.is_far(one) { if s.plex == "" { return "$one is on Plex, which isn't connected" }; continue }
+            if heparin.plex.is_far(one) { if s.plex == "" && s.shared.len() == 0 { return "$one is on Plex, which isn't connected" }; continue }
             let film = heparin.folders.is_film(one) && (std.sys.Fs.exists(f.at_home_in(one)) ?? false)
             let there = film || (try { let _ = std.sys.Fs.list(f.at_home_in(one))?; true } catch { std.sys.IoError { .. } => false })
             if !there { return "$one isn't there, or this program may not read it" }
@@ -513,7 +528,12 @@ fn Front.set(mut f: Front, body: str, now: u64) -> str needs { std.sys.Fs, std.s
     if !ok { return "the settings can't be saved in ${f.path}" }
     let old = f.settings.clone()
     f.settings = s
-    if std.json.encode(old.library) != std.json.encode(f.settings.library) || old.plex != f.settings.plex || old.plex_token != f.settings.plex_token { f.seek(true) }
+    if std.json.encode(old.library) != std.json.encode(f.settings.library) || old.plex != f.settings.plex || old.plex_token != f.settings.plex_token || std.json.encode(old.shared) != std.json.encode(f.settings.shared) { f.seek(true) }
+    if heparin.plex.is_less(old.shared, f.settings.shared) {
+        // From now on nothing asks for what isn't wanted any more.
+        f.end_lent()
+        if !f.quick { if f.take_job() is .Some(c) { std.sys.IoChild.abort(move c); f.next_refresh = 0 } }
+    }
     f.shelf.plan_at = 0
     f.shelf.df_at = 0
     if old.port != f.settings.port || old.network != f.settings.network { f.was = .Some((old.port, old.network)) }
@@ -524,7 +544,7 @@ fn Front.set(mut f: Front, body: str, now: u64) -> str needs { std.sys.Fs, std.s
         f.next_refresh = 0
     } else {
         f.next_refresh = std.num.min(f.next_refresh, now + f.settings.refresh_hours * 3600000 * MS)
-        if old.guide_channel != f.settings.guide_channel || std.json.encode(old.folders) != std.json.encode(f.settings.folders) {
+        if old.guide_channel != f.settings.guide_channel || std.json.encode(old.shared) != std.json.encode(f.settings.shared) || std.json.encode(old.folders) != std.json.encode(f.settings.folders) {
             // One that's at it still goes by the old settings.
             if f.quick { if f.take_job() is .Some(c) { std.sys.IoChild.abort(move c) } }
             f.load()
@@ -540,8 +560,9 @@ fn Front.seek(mut f: Front, again: bool) needs { std.sys.Fs, std.sys.Process } {
         if !again { return }
         if f.take_seeker() is .Some(c) { std.sys.IoChild.abort(move c) }
     }
-    if f.settings.library.len() == 0 && f.settings.plex == "" { std.sys.Fs.remove("${f.folder}/ideas.json") ?? (); return }
+    if f.settings.library.len() == 0 && f.settings.plex == "" && f.settings.shared.len() == 0 { std.sys.Fs.remove("${f.folder}/ideas.json") ?? (); return }
     f.sought.clear()
+    f.step = (0, "")
     if start(f.program, ["_ideas", f.path.clone()], "") is .Some(c) { f.seeker.push(move c) }
 }
 
@@ -549,16 +570,23 @@ fn Front.take_seeker(mut f: Front) -> Option<std.sys.IoChild> { try { .Some(f.se
 
 /// Sees whether that's done.
 fn Front.sought(mut f: Front) needs { std.sys.Process } {
-    if f.seeker.len() == 0 || !hear(mut f.seeker[0], mut f.sought) { return }
+    if f.seeker.len() == 0 { return }
+    let ended = hear(mut f.seeker[0], mut f.sought)
+    let said = ""
+    while next_line(mut f.sought) is .Some(line) {
+        if !line.starts_with("step ") { said = line.trim(); continue }
+        let at = std.text.find_from(line, " ", 5) ?? line.len()
+        f.step = (std.num.parse_u64(line[5..at].clone()) ?? 0, line[at..].trim())
+    }
+    if !ended { return }
     if f.take_seeker() is .Some(c) { std.sys.IoChild.abort(move c) }
-    let said = (f.sought.to_str() ?? "").trim()
     f.log.add(said == "", "", if said == "" { "looking for ideas for channels broke off" } else { said })
 }
 
 fn Front.take_signer(mut f: Front) -> Option<std.sys.IoChild> { try { .Some(f.signer.pop_linear()?) } catch { std.NotFound {} => .None } }
 
 @derive(std.Json)
-struct Order { what: str = "", server: str = "" }
+struct Order { what: str = "", server: str = "", libraries: Vec<str> = [] }
 
 /// Signs in to Plex, stops that, or takes one of the servers. Says what's wrong, or nothing.
 fn Front.sign(mut f: Front, body: str, now: u64) -> str needs { std.sys.Fs, std.sys.Net, std.sys.Process } {
@@ -567,34 +595,105 @@ fn Front.sign(mut f: Front, body: str, now: u64) -> str needs { std.sys.Fs, std.
         "sign" | "stop" => {
             if f.take_signer() is .Some(c) { std.sys.IoChild.abort(move c) }
             f.signed.clear()
-            f.plex = heparin.plex.News {}
             f.plex_marks = ("", "")
+            // Whoever only asked for libraries is still signed in.
+            if o.what == "stop" && f.asking != "" { f.asking = ""; return "" }
+            f.asking = ""
+            f.plex = heparin.plex.News {}
             if o.what == "stop" { return "" }
-            let .Some(c) = start(f.program, ["_sign"], f.folder.clone()) else { return "signing in can't be started" }
+            let known = heparin.plex.Known { folder: f.folder.clone() }
+            for x in f.settings.shared { known.shared.push(x.id.clone()) }
+            let .Some(c) = start(f.program, ["_sign"], std.json.encode(known)) else { return "signing in can't be started" }
             f.signer.push_linear(move c)
             ""
         },
         "take" => {
-            for s in f.plex.servers { if s.id == o.server && s.base != "" { return f.take_server(s.clone(), now) } }
+            for s in f.plex.servers { if s.id == o.server && s.owned && s.base != "" { return f.take_server(s.clone(), now) } }
             "that server isn't there"
+        },
+        "look" => {
+            if f.signer.len() > 0 { return "something else is going on. Wait for that first" }
+            let .Some(s) = f.lender(o.server) else { return "that server isn't there" }
+            f.signed.clear()
+            f.plex_marks = ("", "")
+            let .Some(c) = start(f.program, ["_libraries"], std.json.encode(s)) else { return "the server can't be asked" }
+            f.signer.push_linear(move c)
+            f.asking = s.id.clone()
+            ""
+        },
+        "share" => {
+            let .Some(s) = f.lender(o.server) else { return "that server isn't there" }
+            f.share(s, o.libraries, now)
         },
         "forget" => f.take_server(heparin.plex.Server { id: "", name: "" }, now),
         _ => "that isn't anything to do",
     }
 }
 
+/// A server of someone else, as far as it's known: from signing in, or from the settings.
+fn Front.lender(f: Front, id: str) -> Option<heparin.plex.Server> {
+    for s in f.plex.servers { if s.id == id && !s.owned { return .Some(s.clone()) } }
+    for x in f.settings.shared { if x.id == id { return .Some(heparin.plex.Server { id: x.id.clone(), name: x.name.clone(), base: x.base.clone(), token: x.token.clone(), owned: false, by: x.by.clone(), libraries: x.libraries.clone() }) } }
+    .None
+}
+
+/// Uses these libraries of someone else's server and no others of it. Without any, it's forgotten.
+fn Front.share(mut f: Front, s: heparin.plex.Server, libraries: Vec<str>, now: u64) -> str needs { std.sys.Fs, std.sys.Net, std.sys.Process } {
+    let one = heparin.plex.Friend { id: s.id.clone(), name: s.name.clone(), by: s.by.clone(), base: s.base.clone(), token: s.token.clone() }
+    for l in s.libraries { if libraries.contains(l.key) { one.libraries.push(l.clone()) } }
+    if one.libraries.len() < libraries.len() { return "it doesn't have such a library" }
+    let names: Vec<str> = []
+    for l in one.libraries { names.push("“${l.title}”") }
+    let (mark, new) = try { f.before_change()? } catch { heparin.Wrong { why } => return "the settings file has a mistake: $why" }
+    let at = new.shared.len()
+    for i in 0..new.shared.len() { if new.shared[i].id == one.id { at = i } }
+    let none = one.libraries.len() == 0
+    if none { if at < new.shared.len() { new.shared.retain { x => x.id != s.id } } } else if at < new.shared.len() { new.shared[at] = one } else { new.shared.push(one) }
+    f.change(mark, new, if none { "nothing of the shared Plex server ${s.name} is used any more" } else { "uses ${std.text.join(names, ", ")} of the shared Plex server ${s.name}" }, now)
+}
+
+/// The settings as they are in the file, to change something about Plex, and the mark of that.
+fn Front.before_change(f: Front) -> (str, heparin.Settings) needs { std.sys.Fs } fails { heparin.Wrong } {
+    let mark = heparin.lineup.mark(std.sys.Fs.read_text(f.path) ?? "")
+    (mark, heparin.read_settings(f.path)?)
+}
+
+/// Takes that over. Says what's wrong, or nothing.
+fn Front.change(mut f: Front, mark: str, new: heparin.Settings, said: str, now: u64) -> str needs { std.sys.Fs, std.sys.Net, std.sys.Process } {
+    let why = f.set(std.json.encode(Save { mark: mark.clone(), settings: new.clone() }), now)
+    if why != "" { return why }
+    f.plex_marks = (mark.clone(), heparin.lineup.mark(std.sys.Fs.read_text(f.path) ?? ""))
+    f.log.add(false, "", said)
+    ""
+}
+
 /// Puts a server into the settings, or none.
 fn Front.take_server(mut f: Front, s: heparin.plex.Server, now: u64) -> str needs { std.sys.Fs, std.sys.Net, std.sys.Process } {
-    let mark = heparin.lineup.mark(std.sys.Fs.read_text(f.path) ?? "")
-    let new = try { heparin.read_settings(f.path)? } catch { heparin.Wrong { why } => return "the settings file has a mistake: $why" }
+    let (mark, new) = try { f.before_change()? } catch { heparin.Wrong { why } => return "the settings file has a mistake: $why" }
     new.plex = s.base.clone()
     new.plex_token = s.token.clone()
-    let why = f.set(std.json.encode(Save { mark: mark.clone(), settings: new }), now)
+    let why = f.change(mark, new, if s.base == "" { "Plex is forgotten" } else { "connected to the Plex server ${s.name}" }, now)
     if why != "" { return why }
-    f.plex_marks = (mark, heparin.lineup.mark(std.sys.Fs.read_text(f.path) ?? ""))
-    f.log.add(false, "", if s.base == "" { "Plex is forgotten" } else { "connected to the Plex server ${s.name}" })
-    f.plex = heparin.plex.News { done: true }
+    // Those of others can still be chosen.
+    f.plex.servers.retain { x => !x.owned }
+    f.plex.done = true
+    f.plex.why = ""
     ""
+}
+
+/// Those of others that are used already may have a new address, or this program a new token.
+fn Front.move_lenders(mut f: Front, now: u64) needs { std.sys.Fs, std.sys.Net, std.sys.Process } {
+    let (mark, new) = try { f.before_change()? } catch { heparin.Wrong { .. } => return }
+    let moved: u64 = 0
+    for i in 0..new.shared.len() { for s in f.plex.servers {
+        if s.owned || s.base == "" || s.id != new.shared[i].id || (s.base == new.shared[i].base && s.token == new.shared[i].token) { continue }
+        new.shared[i].base = s.base.clone()
+        new.shared[i].token = s.token.clone()
+        moved += 1
+    } }
+    if moved == 0 { return }
+    let why = f.change(mark, new, "$moved of the shared Plex servers ${if moved == 1 { "has" } else { "have" }} a new address or token", now)
+    if why != "" { f.log.add(true, "", "the new address of a shared Plex server can't be saved: $why") }
 }
 
 /// Hears from the program that signs in.
@@ -603,31 +702,45 @@ fn Front.signs(mut f: Front, now: u64) needs { std.sys.Fs, std.sys.Net, std.sys.
     let ended = hear(mut f.signer[0], mut f.signed)
     while next_line(mut f.signed) is .Some(line) {
         let n = try { std.json.decode<heparin.plex.News>(line)? } catch { _ => heparin.plex.News { why: "signing in broke off", done: true } }
+        if f.asking != "" {
+            if n.servers.len() == 0 { continue }
+            let s = n.servers[0].clone()
+            f.plex.servers.retain { x => x.id != s.id }
+            f.log.add(s.why != "", "", if s.why != "" { "the shared Plex server ${s.name}: ${s.why}" } else { "the shared Plex server ${s.name} has ${s.libraries.len()} libraries with films or shows" })
+            f.plex.servers.push(s)
+            continue
+        }
         f.plex = n
         if !f.plex.done { continue }
         if f.plex.why != "" { f.log.add(true, "", "signing in to Plex didn't work: ${f.plex.why}"); continue }
         let there: Vec<heparin.plex.Server> = []
-        for s in f.plex.servers { if s.base != "" { there.push(s.clone()) } }
-        f.log.add(there.len() == 0, "", "signed in to Plex: ${f.plex.servers.len()} of the user's own servers, ${there.len()} of them can be used from here")
+        let own: u64 = 0
+        for s in f.plex.servers { if s.owned { own += 1; if s.base != "" { there.push(s.clone()) } } }
+        let others = f.plex.servers.len() - own
+        f.log.add(there.len() == 0 && others == 0, "", "signed in to Plex: $own of the user's own servers, ${there.len()} of them can be used from here${if others > 0 { ", and $others that others share" } else { "" }}")
+        f.move_lenders(now)
         // With only one there's nothing to choose.
-        if there.len() == 1 && f.plex.servers.len() == 1 { let why = f.take_server(there[0].clone(), now); if why != "" { f.plex.why = why } }
+        if there.len() == 1 && own == 1 { let why = f.take_server(there[0].clone(), now); if why != "" { f.plex.why = why } }
     }
     if !ended { return }
     if f.take_signer() is .Some(c) { std.sys.IoChild.abort(move c) }
+    if f.asking != "" { f.asking = ""; return }
     if !f.plex.done { f.plex = heparin.plex.News { why: "signing in broke off", done: true } }
 }
 
 /// How signing in goes, for the page. Without the tokens.
 fn Front.signing(f: Front) -> str {
     let rows: Vec<str> = []
-    for s in f.plex.servers { rows.push("{\"id\":${std.json.encode(s.id)},\"name\":${std.json.encode(s.name)},\"there\":${s.base != ""}}") }
-    "{\"busy\":${f.signer.len() > 0},\"done\":${f.plex.done},\"url\":${std.json.encode(f.plex.url)},\"why\":${std.json.encode(f.plex.why)},\"servers\":[${std.text.join(rows, ",")}],\"before\":\"${f.plex_marks.0}\",\"after\":\"${f.plex_marks.1}\"}\n"
+    for s in f.plex.servers { rows.push("{\"id\":${std.json.encode(s.id)},\"name\":${std.json.encode(s.name)},\"there\":${s.base != ""},\"owned\":${s.owned},\"by\":${std.json.encode(s.by)},\"why\":${std.json.encode(s.why)},\"libraries\":${std.json.encode(s.libraries)}}") }
+    "{\"busy\":${f.signer.len() > 0},\"asking\":${std.json.encode(f.asking)},\"done\":${f.plex.done},\"url\":${std.json.encode(f.plex.url)},\"why\":${std.json.encode(f.plex.why)},\"servers\":[${std.text.join(rows, ",")}],\"before\":\"${f.plex_marks.0}\",\"after\":\"${f.plex_marks.1}\"}\n"
 }
 
-/// The ideas, for the page.
-fn Front.ideas(f: Front) -> str needs { std.sys.Fs } {
+/// The ideas, for the page. While it waits for them, it only wants to know how far they are.
+fn Front.ideas(f: Front, brief: bool) -> str needs { std.sys.Fs } {
+    let busy = "{\"busy\":${f.seeker.len() > 0},\"part\":${f.step.0},\"at\":${std.json.encode(f.step.1)}"
+    if brief { return "$busy}\n" }
     let text = try { std.sys.Fs.read_text("${f.folder}/ideas.json")? } catch { _ => "" }
-    "{\"busy\":${f.seeker.len() > 0},\"found\":${if text == "" { "null" } else { text }}}\n"
+    "$busy,\"found\":${if text == "" { "null" } else { text }}}\n"
 }
 
 /// How a channel is going, for the page while it waits.
@@ -735,7 +848,7 @@ fn Front.reply(mut f: Front, mut c: Client, now: u64) needs { std.sys.Fs, std.sy
     } else if path == "/api/settings" {
         if c.own { answer(mut c, "200 OK", "application/json", f.setup(), head_only) } else { answer(mut c, "403 Forbidden", "text/plain", "only the computer that this runs on may see the settings\n", head_only) }
     } else if path == "/api/ideas" {
-        if c.own { answer(mut c, "200 OK", "application/json", f.ideas(), head_only) } else { answer(mut c, "403 Forbidden", "text/plain", "only the computer that this runs on may see that\n", head_only) }
+        if c.own { answer(mut c, "200 OK", "application/json", f.ideas(query == "brief"), head_only) } else { answer(mut c, "403 Forbidden", "text/plain", "only the computer that this runs on may see that\n", head_only) }
     } else if path == "/api/plex" {
         if c.own { answer(mut c, "200 OK", "application/json", f.signing(), head_only) } else { answer(mut c, "403 Forbidden", "text/plain", "only the computer that this runs on may see that\n", head_only) }
     } else if path == "/api/log" {
@@ -1344,7 +1457,7 @@ pub fn run(path: str, settings: heparin.Settings, home: str) needs { std.sys.Pro
     let f = Front {
         path: path.clone(), folder: heparin.folder(path), settings: settings.clone(), program: program.clone(), version_text: heparin.version(program),
         base: heparin.lineup.Lineup {}, edits: heparin.edits.Edits {}, rows: [], places: Map.new<str, u64>(), clients: Map.new<i32, Client>(), ups: Map.new<i32, i32>(),
-        runs: [], job: [], said: std.bytes.Bytes.new(), seeker: [], sought: std.bytes.Bytes.new(), signer: [], signed: std.bytes.Bytes.new(), plex: heparin.plex.News {}, plex_marks: ("", ""), report: heparin.refresh.Report {},
+        runs: [], job: [], said: std.bytes.Bytes.new(), seeker: [], sought: std.bytes.Bytes.new(), step: (0, ""), lent: Map.new<str, Vec<(i64, i64)>>(), signer: [], signed: std.bytes.Bytes.new(), plex: heparin.plex.News {}, plex_marks: ("", ""), report: heparin.refresh.Report {},
         shelf: Shelf.new(home), keepers: [], bell: [],
         log: heparin.log.Log { folder: heparin.folder(path) },
         paces: try { std.json.decode<Paces>(std.sys.Fs.read_text("${heparin.folder(path)}/pace.json")?)? } catch { _ => Paces {} },
