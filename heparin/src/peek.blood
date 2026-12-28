@@ -1,0 +1,120 @@
+/// Small moving pictures of what's on a channel, for the guide channel. It's a program of its own (`heparin _peek`), so that a
+/// damaged film or a slow start doesn't hold up the guide.
+///
+/// It never makes the provider send anything: it looks into the files of the channels made of folders, and at channels that
+/// someone is watching already.
+namespace heparin.peek
+
+const MS: u64 = 1000000
+pub const WIDE: u64 = 312
+pub const HIGH: u64 = 176
+/// How large what it says is for each picture: when it's shown, in ms since 1970, and the picture.
+pub const SIZE: u64 = 8 + WIDE * HIGH * 3 / 2
+/// So many ms from one to the next at least.
+const STEP: i64 = 60
+/// How long before it's due a picture is ready, in ms.
+const EARLY: i64 = 400
+
+@derive(std.Json)
+pub struct Job {
+    folder: str,
+    id: str,
+    port: u64,
+    ahead_ms: u64,
+}
+
+fn wall() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1000000 }
+
+/// Hands on a picture. Returns whether anyone still wants more.
+fn give(at: i64, some: std.bytes.Bytes, ahead: i64) -> bool needs { std.sys.Clock, std.sys.Stdio } {
+    let wait = at - ahead - EARLY - wall()
+    if wait > 0 { std.sys.Clock.sleep(std.time.millis(std.num.min(wait, 5000))) }
+    let out = std.bytes.Bytes.with_capacity(SIZE)
+    for k in 0..8u64 { out.push_byte(((at.to_u64() >> (k * 8)) & 255).to_u8()) }
+    out.push_bytes(some)
+    try { std.sys.Stdio.write_out_or_broken_pipe(out)? } catch { std.sys.IoError { .. } => false }
+}
+
+/// When the first picture in `b` is shown, and the second.
+pub fn time_of(b: std.bytes.Bytes) -> i64 { number(b, 0) }
+pub fn time_of_next(b: std.bytes.Bytes) -> i64 { number(b, SIZE) }
+fn number(b: std.bytes.Bytes, at: u64) -> i64 { let n: u64 = 0; for k in 0..8u64 { n |= b.byte(at + k).to_u64() << (k * 8) }; n.to_i64() }
+
+pub fn run(job: Job) needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, angiogram.Mac } fails { std.sys.IoError, films.pcm.Error, angiogram.Error } {
+    if heparin.folders.is_made(job.id) { folder(job)? } else { channel(job)? }
+}
+
+fn folder(job: Job) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, angiogram.Mac } fails { films.pcm.Error } {
+    let ahead = job.ahead_ms.to_i64()
+    let plan = heparin.folders.load(job.folder, job.id)
+    let last: i64 = 0
+    let small = std.bytes.Bytes.new()
+    loop {
+        let now = std.num.max(wall() + ahead, last)
+        let .Some(a) = plan.at(now / 1000) else { return }
+        // There's only a card then.
+        if a.kind == "gap" { return }
+        let start = a.from * 1000 - a.skip.to_i64()
+        let end = if a.stop > 0 { std.num.min(start + a.stop.to_i64(), a.to * 1000) } else { a.to * 1000 }
+        let p = films.pictures.open(plan.path_of(a))?
+        p.seek((std.num.max(now, a.from * 1000) - start) * MS.to_i64())
+        let fit = films.fit.new(p.shape, p.turned, WIDE, HIGH)
+        let wanted = true
+        while p.next() is .Some(s) {
+            let at = start + s.at / 90
+            if at >= end { break }
+            if at < last + STEP { continue }
+            fit.show(s, mut small)
+            last = at
+            if !give(at, small, ahead) { wanted = false; break }
+        }
+        p.close()
+        if !wanted { return }
+        last = std.num.max(last, a.to * 1000)
+    }
+}
+
+fn channel(job: Job) needs { std.sys.Net, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, angiogram.Mac } fails { std.sys.IoError } {
+    let ahead = job.ahead_ms.to_i64()
+    let from = std.sys.Net.connect(std.sys.SocketAddr.localhost(job.port.to_u16()), .None)?
+    defer std.sys.Net.close_quiet(move from)
+    std.sys.Net.send(from, "GET /channel/${job.id}.ts?peek HTTP/1.1\r\nHost: 127.0.0.1:${job.port}\r\n\r\n")?
+    let some = std.bytes.Bytes.new()
+    while relay.head_end(some).is_none() { if some.len() > 65536 || std.sys.Net.recv_upto(from, mut some, 65536)? == 0 { return } }
+    if !std.text.from_utf8_lossy(some.view_range(0, 16)).contains(" 200") { return }
+    some.consume(relay.head_end(some) ?? 0)
+    let c = relay.convert.Convert.new(0)
+    c.tap = true
+    defer relay.convert.Convert.close(move c)
+    let nowhere = std.bytes.Bytes.new()
+    let small = std.bytes.Bytes.new()
+    let fits: Vec<(u64, u64, films.fit.Fit)> = []
+    // What the time in the stream is on the clock.
+    let (base, last): (i64, i64) = (0, 0)
+    loop {
+        c.todo.push_bytes(some)
+        some.clear()
+        while c.todo.len() >= relay.ts.PACKET {
+            c.fresh = false
+            c.work(std.u64.MAX, mut nowhere)
+            nowhere.clear()
+            if !c.fresh { break }
+            let time = c.last / 90
+            let now = wall() + ahead
+            if base == 0 || base + time < now - 2000 || base + time > now + 25000 { base = now - time }
+            let at = base + time
+            if at < last + STEP && at >= last { continue }
+            let (w, h, _, _) = c.size
+            if fits.len() == 0 || fits[0].0 != w || fits[0].1 != h {
+                fits.clear()
+                // Nearly all channels are wide, also those with fewer lines.
+                fits.push((w, h, films.fit.new(films.film.Shape { w, h, wide: 16.0, high: 9.0, recipe: if h >= 720 { 709 } else { 601 } }, 0, WIDE, HIGH)))
+            }
+            let pixels = std.mem.take(mut c.whole_seen)
+            fits[0].2.show(films.pictures.Shot { pixels, w, h, at: 0 }, mut small)
+            last = at
+            if !give(at, small, ahead) { return }
+        }
+        if c.plain || std.sys.Net.recv_upto(from, mut some, 262144)? == 0 { return }
+    }
+}

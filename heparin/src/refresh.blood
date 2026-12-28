@@ -275,7 +275,7 @@ pub fn run(s: heparin.Settings, folder: str, fresh: bool, home: str) -> Report n
     let plans: Vec<heparin.folders.Plan> = []
     let until = std.sys.Clock.now() + heparin.folders.LOOK * 1000000
     for f in s.folders {
-        let (plan, state) = heparin.folders.renew(folder, f, if f.path.starts_with("~/") && home != "" { "$home${f.path[1..]}" } else { f.path.clone() }, until, mut r.news)
+        let (plan, state) = heparin.folders.renew(folder, f, home, until, mut r.news)
         plans.push(plan)
         r.folders.push(state)
     }
@@ -412,7 +412,7 @@ pub fn run(s: heparin.Settings, folder: str, fresh: bool, home: str) -> Report n
                 some.push_str("<channel id=\"$id\"><display-name>${heparin.guide.written(name)}</display-name></channel>\n")
                 let day = std.bytes.Bytes.new()
                 let list: Vec<Show> = []
-                for a in plans[i].airings {
+                for a in plans[i].listed() {
                     let about = heparin.folders.about(a, name)
                     some.push_str("<programme start=\"${stamp(a.from)}\" stop=\"${stamp(a.to)}\" channel=\"$id\"><title>${heparin.guide.written(a.title)}</title>")
                     if a.sub != "" { some.push_str("<sub-title>${heparin.guide.written(a.sub)}</sub-title>") }

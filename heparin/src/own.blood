@@ -16,6 +16,10 @@ const CLOSE: i64 = 1400
 const STAYS: i64 = 22500
 /// It ends when it's so much behind, or when the clock jumps. Then it's started again.
 const LATE: u64 = 5000
+/// How large a logo in the corner can be, how far it is from the edges, and how solid, of 256.
+const LOGO: (u64, u64) = (220, 110)
+const EDGE: u64 = 64
+const SOLID: u64 = 176
 
 @derive(std.Json)
 pub struct Job {
@@ -43,6 +47,8 @@ struct Out {
     sound: Vec<f32> = [],
     packets: Vec<relay.sound.Packet> = [],
     over: bool = false,
+    /// The channel's logo, one or none.
+    logo: Vec<heparin.png.Stamp> = [],
 }
 
 /// Waits until it's time for what's shown at `at`. Afterwards `over` says whether to begin anew.
@@ -101,8 +107,11 @@ fn card(name: str, lines: [str]) -> std.bytes.Bytes needs { std.tasks.Tasks } {
 
 /// The film's pictures until the airing is over. Returns whether there were any.
 fn Out.film(mut o: Out, a: heparin.folders.Airing, path: str, mut encoder: angiogram.Encoder, mut maker: relay.sound.Maker, to: std.os.Fd) -> bool needs { angiogram.Mac, relay.sound.Mac, std.tasks.Tasks, std.sys.Net, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, angiogram.Error } {
-    let (start, end) = ((a.from * 1000 - o.wall) * 90, (a.to * 1000 - o.wall) * 90)
-    let begin = std.num.max(o.at + CLOSE, start)
+    let (from, end) = ((a.from * 1000 - o.wall) * 90, (a.to * 1000 - o.wall) * 90)
+    let begin = std.num.max(o.at + CLOSE, from)
+    // When all of it would have begun, and where it's interrupted.
+    let start = from - a.skip.to_i64() * 90
+    let stop = if a.stop > 0 { std.num.min(start + a.stop.to_i64() * 90, end) } else { end }
     let offset = (begin - start) * 100000 / 9
     let voice: Vec<films.voice.Voice> = []
     let good = try { voice.push(films.voice.open(path)?); true } catch { films.pcm.Error { .. } => false }
@@ -118,20 +127,23 @@ fn Out.film(mut o: Out, a: heparin.folders.Airing, path: str, mut encoder: angio
     while !o.over {
         let .Some(s) = p.next() else { break }
         let at = std.num.max(start + s.at, begin)
-        if at >= end { break }
+        if at >= stop { break }
         if at < o.at + CLOSE { continue }
         o.stay(at, mut voice, mut encoder, mut maker, to)?
         fit.show(s, mut o.pixels)
+        if o.logo.len() > 0 && a.kind != "extra" { o.logo[0].on(mut o.pixels, WIDE, HIGH, WIDE - EDGE - o.logo[0].w, HIGH - EDGE - o.logo[0].h) }
         o.give(at, mut voice, !any, mut encoder, mut maker, to)?
         any = true
     }
+    // What it says next is for after the break.
+    if a.stop > 0 { voice.clear() }
     // Often the sound goes on for a moment.
     if any && !p.failed { o.stay(end, mut voice, mut encoder, mut maker, to)? }
     any && !p.failed
 }
 
 /// Makes the channel for one viewer, for as long as that stays.
-pub fn run(job: Job) needs { angiogram.Mac, relay.sound.Mac, std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, angiogram.Error } {
+pub fn run(job: Job) needs { angiogram.Mac, relay.sound.Mac, std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError, angiogram.Error } {
     let .Some(raw) = heparin.film.guest()? else { return }
     let to = std.os.from_raw(raw)
     defer std.sys.Net.close_quiet(move to)
@@ -147,16 +159,25 @@ pub fn run(job: Job) needs { angiogram.Mac, relay.sound.Mac, std.tasks.Tasks, st
     let o = Out { stream: heparin.cast.Stream { base: wall * 90, out: std.bytes.Bytes.new() }, wall, begun: std.sys.Clock.now(), ahead: job.ahead_ms, pixels: std.bytes.Bytes.new() }
     let silent: Vec<films.voice.Voice> = []
     let skip = job.skip
+    let twelve = heparin.cast.twelve()
     while !o.over {
         // The plan may have changed in the meantime.
         let plan = heparin.folders.load(job.folder, job.id)
+        o.logo.clear()
+        if plan.way.corner { try { o.logo.push(heparin.png.read(std.sys.Fs.read("${job.folder}/${heparin.folders.logo(job.id)}")?)?.stamp(LOGO.0, LOGO.1, SOLID)) } catch { _ => () } }
         let now = (wall + std.num.max(o.at + CLOSE, 0) / 90) / 1000
         let a = plan.at(now)
-        let (shown, lines, end) = if a is .Some(a) {
-            let good = if skip { false } else { o.film(a, "${plan.folder}/${a.file}", mut encoder, mut maker, to)? }
+        let (shown, lines, end) = if a is .Some(a) { if a.kind == "gap" || (a.kind == "extra" && skip) {
+            (false, plan.coming(now, twelve), std.num.min(now + 60, a.to))
+        } else {
+            let good = if skip { false } else { o.film(a, plan.path_of(a), mut encoder, mut maker, to)? }
             // What's wrong with a file now may be over soon, as when its disk wasn't there.
-            (good, ["This can't be shown right now:", a.title.clone(), "${a.episode} ${a.sub}".trim()], std.num.min(if skip { a.to } else { now + 60 }, a.to))
-        } else { (false, ["There's nothing to show yet.", "New films are looked at first.", ""], now + 10) }
+            let sorry: Vec<str> = ["This can't be shown right now:", a.title.clone(), "${a.episode} ${a.sub}".trim()]
+            (good, if a.kind == "extra" { plan.coming(now, twelve) } else { sorry }, std.num.min(if skip { a.to } else { now + 60 }, a.to))
+        } } else {
+            let none: Vec<str> = ["There's nothing to show yet.", "New films are looked at first.", ""]
+            (false, none, now + 10)
+        }
         skip = false
         if shown || o.over { continue }
         o.pixels = card(job.name, lines)
@@ -166,6 +187,14 @@ pub fn run(job: Job) needs { angiogram.Mac, relay.sound.Mac, std.tasks.Tasks, st
         // So that the next round begins with what comes then.
         if !o.over { o.at = std.num.max(o.at, end - CLOSE) }
     }
+}
+
+/// What a card says when there's only the time until the next film.
+fn heparin.folders.Plan.coming(p: heparin.folders.Plan, now: i64, twelve: bool) -> Vec<str> needs { std.sys.Clock } {
+    let .Some(a) = p.after(now) else { return ["There's nothing to show yet.", "", ""] }
+    // In the middle of a film, that goes on after the break.
+    for b in p.airings { if b.kind == "part" && b.from > now && b.from < a.from { return ["In a moment:", b.title.clone(), "${b.episode} ${b.sub}".trim()] } }
+    ["Next, at ${heparin.board.clock(a.from, twelve)}:", a.title.clone(), "${a.episode} ${a.sub}".trim()]
 }
 
 test "a card for what can't be shown" {

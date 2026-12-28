@@ -143,6 +143,8 @@ pub linear struct Front {
     /// What keeps the last hour of channels, and how many times that was started.
     keepers: Vec<Keeper>,
     keepings: u64 = 0,
+    /// What was last written down about which channels are on.
+    told: str = "",
     /// What tells apps at home where this is: one or none.
     bell: Vec<std.sys.IoChild>,
 }
@@ -150,6 +152,11 @@ pub linear struct Front {
 fn Front.load(mut f: Front) needs { std.sys.Fs } {
     f.base = heparin.refresh.load(f.folder)
     heparin.folders.join(mut f.base, f.settings.folders)
+    for i in 0..f.base.channels.len() {
+        let id = f.base.channels[i].id.clone()
+        // The number is a new one when the logo is, so that nobody shows the old one.
+        if id.starts_with("own-") { try { let s = std.sys.Fs.stat("${f.folder}/${heparin.folders.logo(id)}")?; f.base.channels[i].logo = "/logo/$id.png?${s.modified.ns / 1000000}" } catch { std.sys.IoError { .. } => () } }
+    }
     if f.settings.guide_channel { heparin.board.join(mut f.base) }
     f.arrange()
     f.load_coming()
@@ -325,7 +332,7 @@ struct Groups { groups: Vec<str>, hidden: bool }
 fn Front.may_change(f: Front, c: Client) -> bool { f.settings.manage_from_network || c.own }
 
 /// The channels for the page. Without `all`, those that are hidden are left out, and what was changed.
-fn Front.list(f: Front, c: Client, all: bool) -> str {
+fn Front.list(f: Front, c: Client, all: bool, here: str) -> str {
     let out = std.bytes.Bytes.with_capacity(f.rows.len() * 200 + 200)
     let may = f.may_change(c)
     out.push_str("{\"version\":${f.version},\"may_change\":$may,\"may_set\":${c.own},\"rewind\":${f.settings.rewind},\"set_up\":${f.settings.playlist != "" || f.settings.folders.len() > 0},\"reading\":${f.job.len() > 0 && !f.quick},\"channels\":[")
@@ -335,7 +342,7 @@ fn Front.list(f: Front, c: Client, all: bool) -> str {
     for i in 0..f.rows.len() {
         if f.rows[i].hidden && !all { continue }
         let n = f.rows[i].now.clone()
-        out.push_str("${if first { "" } else { ",\n" }}{\"id\":\"${n.id}\",\"number\":\"${n.number}\",\"name\":${std.json.encode(n.name)},\"logo\":${std.json.encode(n.logo)},\"group\":${std.json.encode(n.group)},\"guide\":${std.json.encode(n.guide)}")
+        out.push_str("${if first { "" } else { ",\n" }}{\"id\":\"${n.id}\",\"number\":\"${n.number}\",\"name\":${std.json.encode(n.name)},\"logo\":${std.json.encode(if n.logo.starts_with("/") { "$here${n.logo}" } else { n.logo.clone() })},\"group\":${std.json.encode(n.group)},\"guide\":${std.json.encode(n.guide)}")
         first = false
         if all {
             let was = f.base.channels[f.rows[i].from].clone()
@@ -412,6 +419,9 @@ fn tidy(list: Vec<str>) -> Vec<str> {
 }
 
 /// Keeps new settings and goes by them. Says what's wrong, or nothing.
+/// A path as someone wrote it, without what doesn't belong to it.
+fn bare(text: str) -> str { let p = text.trim(); while p.len() > 1 && p.ends_with("/") { p = p[..p.len() - 1].clone() }; p }
+
 fn Front.set(mut f: Front, body: str, now: u64) -> str needs { std.sys.Fs, std.sys.Net, std.sys.Process } {
     let got: Option<Save> = try { .Some(std.json.decode<Save>(body)?) } catch { _ => .None }
     let .Some(save) = got else { return "those aren't settings" }
@@ -422,6 +432,10 @@ fn Front.set(mut f: Front, body: str, now: u64) -> str needs { std.sys.Fs, std.s
     s.groups = tidy(s.groups)
     // The name of the folder is a good one for the channel.
     for i in 0..s.folders.len() {
+        s.folders[i].trailers = bare(s.folders[i].trailers)
+        let more: Vec<str> = []
+        for m in s.folders[i].more { if m.trim() != "" { more.push(bare(m)) } }
+        s.folders[i].more = move more
         let path = s.folders[i].path.trim()
         while path.len() > 1 && path.ends_with("/") { path = path[..path.len() - 1].clone() }
         if s.folders[i].name.trim() == "" { s.folders[i].name = heparin.folders.last(path) }
@@ -442,12 +456,16 @@ fn Front.set(mut f: Front, body: str, now: u64) -> str needs { std.sys.Fs, std.s
         while path.len() > 1 && path.ends_with("/") { path = path[..path.len() - 1].clone() }
         s.folders[i].path = path.clone()
         s.folders[i].name = s.folders[i].name.trim()
-        let known = false
-        for x in f.settings.folders { if x.path == path { known = true } }
-        // One that was there already may be on a disk that isn't there now.
-        if !known {
-            let there = try { let _ = std.sys.Fs.list(f.at_home_in(path))?; true } catch { std.sys.IoError { .. } => false }
-            if !there { return "the folder $path isn't there, or this program may not read it" }
+        let known = Set.new<str>()
+        for x in f.settings.folders { known.insert(x.path.clone()); known.insert(x.trailers.clone()); for m in x.more { known.insert(m.clone()) } }
+        let all: Vec<str> = [path.clone()]
+        for m in s.folders[i].more { all.push(m.clone()) }
+        if s.folders[i].trailers != "" { all.push(s.folders[i].trailers.clone()) }
+        for one in all {
+            // One that was there already may be on a disk that isn't there now.
+            if known.contains(one) { continue }
+            let there = try { let _ = std.sys.Fs.list(f.at_home_in(one))?; true } catch { std.sys.IoError { .. } => false }
+            if !there { return "the folder $one isn't there, or this program may not read it" }
         }
         // It keeps its number, whatever happens to the others.
         if s.folders[i].number == 0 { let n = heparin.folders.FIRST; while !used.insert(n) { n += 1 }; s.folders[i].number = n }
@@ -569,7 +587,7 @@ fn Front.reply(mut f: Front, mut c: Client, now: u64) needs { std.sys.Fs, std.sy
         answer(mut c, "403 Forbidden", "text/plain", "use this computer's address\n", head_only)
     } else if path == "/api/channels" {
         // Changing needs all of them, and who can't change anything has no use for the hidden ones.
-        answer(mut c, "200 OK", "application/json", f.list(c, query == "all" && f.may_change(c)), head_only)
+        answer(mut c, "200 OK", "application/json", f.list(c, query == "all" && f.may_change(c), here), head_only)
     } else if path == "/api/settings" {
         if c.own { answer(mut c, "200 OK", "application/json", f.setup(), head_only) } else { answer(mut c, "403 Forbidden", "text/plain", "only the computer that this runs on may see the settings\n", head_only) }
     } else if path == "/api/log" {
@@ -597,6 +615,8 @@ fn Front.reply(mut f: Front, mut c: Client, now: u64) needs { std.sys.Fs, std.sy
         c.wish = .Some(Wish { id: 0, mark: f.shelf.marks, made: true, own: path[6..path.len() - 3].clone() })
         c.stage = .Waiting
         c.since = now
+    } else if path.starts_with("/logo/own-") && path.ends_with(".png") && f.places.contains(path[6..path.len() - 4].clone()) {
+        if !f.give_file(mut c, heparin.folders.logo(path[6..path.len() - 4].clone()), "image/png", head_only) { answer(mut c, "404 Not Found", "text/plain", "it has no logo\n", head_only) }
     } else if path == "/api/soon" {
         if !f.give_file(mut c, "soon.json", "application/json", head_only) { answer(mut c, "200 OK", "application/json", "{}\n", head_only) }
     } else if path == "/api/guide" {
@@ -622,10 +642,12 @@ fn Front.reply(mut f: Front, mut c: Client, now: u64) needs { std.sys.Fs, std.sy
             c.out.push_str("HTTP/1.1 200 OK\r\nContent-Type: video/${if web { "mp4" } else { "mp2t" }}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")
             return
         }
+        // The guide only looks at what's there anyway.
+        if query == "peek" && (!c.own || f.find_run(id, false).is_none()) { answer(mut c, "404 Not Found", "text/plain", "nobody is watching that\n", head_only); return }
         c.channel = id
         c.web = web
         c.keeps = web && query == "keep" && c.own
-        c.inner = !web && query == "web"
+        c.inner = !web && (query == "web" || query == "peek")
         c.records = !web && query == "rec" && c.own
         c.stage = .Waiting
         c.since = now
@@ -644,7 +666,7 @@ fn channel_of(path: str) -> Option<(str, bool)> {
 /// The playlist of what isn't hidden.
 fn Front.playlist(f: Front, here: str, hls: bool) -> str {
     let l = heparin.lineup.Lineup {}
-    for i in 0..f.rows.len() { if !f.rows[i].hidden { l.channels.push(f.rows[i].now.clone()) } }
+    for i in 0..f.rows.len() { if !f.rows[i].hidden { let c = f.rows[i].now.clone(); if c.logo.starts_with("/") { c.logo = "$here${c.logo}" }; l.channels.push(c) } }
     heparin.lineup.playlist(l, here, hls)
 }
 
@@ -997,6 +1019,19 @@ fn Front.tend(mut f: Front, now: u64) needs { std.sys.Process, std.sys.Stdio, st
     }
 }
 
+/// Writes down what the guide channel can't know otherwise: which channels are made of folders, and which of the provider are on,
+/// as it can show pictures of those.
+fn Front.tell(mut f: Front) needs { std.sys.Fs } {
+    let on: Vec<str> = []
+    if f.settings.guide_channel && f.settings.guide_picture { for i in 0..f.runs.len() { if !f.runs[i].web && !heparin.folders.is_made(f.runs[i].id) { on.push(f.runs[i].id.clone()) } } }
+    let l = heparin.lineup.Lineup {}
+    heparin.folders.join(mut l, f.settings.folders)
+    let text = std.json.encode(heparin.board.Said { running: on, folders: l.channels })
+    if text == f.told { return }
+    f.told = text
+    try { std.sys.Fs.write_atomic("${f.folder}/running.json", std.bytes.of_str(f.told))? } catch { std.sys.IoError { .. } => () }
+}
+
 /// Starts reading the playlist and the guide again when it's time, and takes over what came of it.
 fn Front.refresh(mut f: Front, now: u64) needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } {
     if f.job.len() == 0 {
@@ -1082,6 +1117,7 @@ fn Front.turn(mut f: Front, mut poll: std.sys.Poller, mut ready: Vec<std.sys.Pol
     f.look(now)
     f.connect(mut poll, now)
     f.refresh(now)
+    f.tell()
     for fd in f.clients.keys_view().to_vec() {
         let late = if f.clients.get_view(fd) is .Some(c) { c.stage == .Asking && now >= c.since + PATIENCE * MS } else { false }
         if late && f.clients.remove(fd) is .Some(c) { f.drop(mut poll, fd, move c) }

@@ -1,0 +1,111 @@
+/// Where a film can be interrupted: near the times that were asked for, where it's quiet, and best where it's dark, too. Films that
+/// were made for TV go dark and quiet just where the ads were.
+namespace heparin.breaks
+
+const MS: u64 = 1000000
+/// How far from the time that was asked for it looks at most, in ms.
+const NEAR: u64 = 45000
+/// The sound is measured in pieces of so many ms, and has to be quiet for so many of them.
+const PIECE: u64 = 100
+const QUIET: u64 = 4
+/// How many quiet moments it looks at, and how far these are apart, in pieces.
+const LOOK: u64 = 6
+const APART: u64 = 15
+/// A picture is dark when it's not much brighter than black, which is 16.
+const DARK: u64 = 26
+/// It stops looking after so many ms. What's left is cut where it was asked for.
+const LONG: u64 = 9000
+
+/// When breaks are due in a film of `ms`, about every so many minutes, and all parts as long as each other.
+pub fn due(ms: u64, minutes: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if minutes == 0 { return out }
+    let parts = (ms + minutes * 30000) / (minutes * 60000)
+    for k in 1..std.num.max(parts, 1) { out.push(ms * k / parts) }
+    out
+}
+
+/// Of pieces of sound, those in the middle of the quietest moments, the quietest first, and how loud it is there.
+fn quiet(loud: Vec<f64>) -> Vec<(u64, f64)> {
+    let all: Vec<(u64, f64)> = []
+    if loud.len() < QUIET { return all }
+    for i in 0..loud.len() - QUIET + 1 {
+        let most = 0.0
+        for k in i..i + QUIET { if loud[k] > most { most = loud[k] } }
+        // Of equally quiet ones, that closest to the middle.
+        let middle = loud.len() / 2
+        let at = i + QUIET / 2
+        let off = (if at > middle { at - middle } else { middle - at }).to_f64() / loud.len().to_f64()
+        all.push((at, (most + 0.0000001) * (1.0 + off * 4.0)))
+    }
+    let out: Vec<(u64, f64)> = []
+    while out.len() < LOOK {
+        let best: Option<(u64, f64)> = .None
+        for (at, l) in all {
+            let free = true
+            for (x, _) in out { if (if x > at { x - at } else { at - x }) < APART { free = false; break } }
+            if !free { continue }
+            if best is .Some((_, b)) { if l >= b { continue } }
+            best = .Some((at, l))
+        }
+        let .Some(b) = best else { break }
+        out.push(b)
+    }
+    out
+}
+
+fn is_dark(s: films.pictures.Shot) -> bool {
+    let (sum, n): (u64, u64) = (0, 0)
+    let i: u64 = 0
+    let all = std.num.min(s.w * s.h, s.pixels.len())
+    while i < all { sum += s.pixels.byte(i).to_u64(); n += 1; i += 97 }
+    n > 0 && sum / n < DARK
+}
+
+/// The moments to interrupt a film at, in ms from its beginning.
+pub fn find(path: str, ms: u64, minutes: u64) -> Vec<u64> needs { std.sys.Fs, std.tasks.Tasks, std.sys.Clock, angiogram.Mac } fails { films.pcm.Error } {
+    let out = due(ms, minutes)
+    if out.len() == 0 { return out }
+    let near = std.num.min(NEAR, ms / (out.len() + 1) / 3)
+    let until = std.sys.Clock.now() + LONG * MS
+    let voice = films.voice.open(path)?
+    let pictures = films.pictures.open(path)?
+    let some: Vec<f32> = []
+    for n in 0..out.len() {
+        if std.sys.Clock.now() > until { break }
+        let from = out[n] - near
+        voice.seek((from * MS).to_i64())
+        let loud: Vec<f64> = []
+        for _ in 0..near * 2 / PIECE {
+            some.clear()
+            voice.more(films.voice.RATE * PIECE / 1000, mut some)
+            let sum = 0.0
+            for x in some { let v = x.to_f64(); sum += v * v }
+            loud.push(sum / std.num.max(some.len(), 1).to_f64())
+        }
+        let found = quiet(loud)
+        if found.len() == 0 { continue }
+        let best = found[0].0
+        for (at, l) in found {
+            // It has to be quiet, too, and not only quieter than the rest.
+            if l > 0.0004 || std.sys.Clock.now() > until { break }
+            pictures.seek(((from + at * PIECE) * MS).to_i64())
+            if pictures.next() is .Some(s) { if is_dark(s) { best = at; break } }
+        }
+        out[n] = from + best * PIECE
+    }
+    pictures.close()
+    out
+}
+
+test "breaks are spread over a film" {
+    assert due(22 * 60000, 10) == [660000] && due(8 * 60000, 10).len() == 0 && due(45 * 60000, 15) == [900000, 1800000] && due(3600000, 0).len() == 0
+}
+
+test "the quietest moments" {
+    let loud: Vec<f64> = []
+    for i in 0..400 { loud.push(if i >= 100 && i < 106 { 0.00001 } else if i >= 300 && i < 310 { 0.0 } else if i == 50 { 0.0 } else { 0.01 }) }
+    let q = quiet(loud)
+    // One that's only as short as a pause between two words doesn't count.
+    assert q[0].0 >= 302 && q[0].0 <= 308 && q[1].0 >= 102 && q[1].0 <= 104 && q[2].1 > 0.009
+}

@@ -1,0 +1,460 @@
+/// What a folder channel shows when: films one after the other, some at times of their own, and trailers in between.
+namespace heparin.folders
+
+/// A time in the settings, on one day. `to` is 0 if it's for a single film or episode.
+@derive(Copy)
+pub struct Block { from: i64, to: i64, slot: u64 }
+
+/// How long after its time something may still begin, when what was on before took longer.
+const LATE: i64 = 10800
+/// When nothing in turn fits into a gap as long as this, something comes again.
+const REPEAT: i64 = 900
+/// Breaks aren't made shorter than this so that a film is over in time.
+const LEAST: i64 = 30
+/// A gap as long as this has a place of its own in the guide.
+const LISTED: i64 = 600
+
+/// How far the files of a show, a folder or the channel are: the last one, and those that came before their turn because they fit.
+@derive(std.Json)
+pub struct Mark { key: str, round: u64 = 0, file: str = "", early: Vec<str> = [] }
+
+/// The key of the trailers. A `/` can't be the first letter of anything inside a folder.
+const EXTRAS: str = "/"
+
+struct Line { mark: Mark, shuffle: bool, picks: Vec<u64>, row: Vec<(str, u64)> = [], next: u64 = 0, last: str = "" }
+
+/// Whether a time in the settings is for a file: a folder ends with `/`, a show has only its name, and nothing means anything.
+fn wanted(show: str, path: str, title: str) -> bool {
+    if show == "" { true } else if show.ends_with("/") { path.starts_with(show) } else { heparin.m3u.lower(show) == heparin.m3u.lower(title) }
+}
+
+/// Notes in `marks` that an airing is over.
+fn note(mut marks: Vec<Mark>, a: Airing) {
+    if a.kind == "gap" || a.kind == "part" || a.turn == 2 { return }
+    let k: u64 = 0
+    while k < marks.len() && marks[k].key != a.key { k += 1 }
+    if k == marks.len() { marks.push(Mark { key: a.key.clone(), round: a.round }) }
+    if a.round != marks[k].round { marks[k].round = a.round; marks[k].file = ""; marks[k].early.clear() }
+    if a.turn == 1 { marks[k].early.push(a.file.clone()) } else { marks[k].file = a.file.clone() }
+}
+
+fn Line.key(l: Line, path: str) -> str { if l.shuffle { heparin.lineup.mark("${l.mark.round}/$path") } else { sorting(path) } }
+
+/// Puts the files in the order of the round.
+fn Line.arrange(mut l: Line, files: Vec<File>) {
+    let row: Vec<(str, u64)> = []
+    for i in l.picks { row.push((l.key(files[i].path), i)) }
+    row.sort_by { a, b => a.0.cmp(b.0) }
+    l.row = move row
+    l.next = 0
+    if l.mark.file != "" {
+        let key = l.key(l.mark.file)
+        while l.next < l.row.len() && l.row[l.next].0.cmp(key) != .Greater { l.next += 1 }
+    }
+}
+
+fn Line.is_early(l: Line, path: str) -> bool { for x in l.mark.early { if x == path { return true } }; false }
+
+/// The next file that's at most `room` seconds long, and whether it's in turn (0), before its turn (1) or comes again (2).
+fn Line.choose(mut l: Line, files: Vec<File>, spans: Vec<i64>, names: Vec<(str, str, str)>, room: i64) -> Option<(u64, u64)> {
+    if l.picks.len() == 0 { return .None }
+    loop {
+        while l.next < l.row.len() && l.is_early(files[l.row[l.next].1].path) { l.next += 1 }
+        if l.next < l.row.len() { break }
+        l.mark = Mark { key: l.mark.key.clone(), round: l.mark.round + 1 }
+        l.arrange(files)
+        if l.row.len() > 1 && files[l.row[0].1].path == l.last { l.next = 1 }
+    }
+    // Episodes stay in their order, so of each show only the next one can come before its turn.
+    let shows = Set.new<str>()
+    for k in l.next..l.row.len() {
+        let i = l.row[k].1
+        let path = files[i].path.clone()
+        if l.is_early(path) || (names[i].2 != "" && !l.shuffle && !shows.insert(names[i].0.clone())) { continue }
+        if spans[i] > room { continue }
+        l.last = path.clone()
+        if k == l.next { l.next += 1; l.mark.file = path; return .Some((i, 0)) }
+        l.mark.early.push(path)
+        return .Some((i, 1))
+    }
+    .None
+}
+
+/// One that was there already in this round.
+fn Line.again(mut l: Line, files: Vec<File>, spans: Vec<i64>, room: i64) -> Option<(u64, u64)> {
+    for k in 0..l.next {
+        let i = l.row[k].1
+        if spans[i] <= room && files[i].path != l.last { l.last = files[i].path.clone(); return .Some((i, 2)) }
+    }
+    .None
+}
+
+fn line(key: str, shuffle: bool, picks: Vec<u64>, files: Vec<File>, marks: Vec<Mark>) -> Line {
+    let l = Line { mark: Mark { key: key.clone() }, shuffle, picks: picks.clone() }
+    for m in marks { if m.key == key { l.mark = m.clone(); l.last = m.file.clone() } }
+    l.arrange(files)
+    l
+}
+
+/// Where a film is interrupted: where it's quiet if that's known already, or else just when it's due.
+fn cuts(f: File, way: heparin.Folder) -> Vec<u64> {
+    if way.breaks == 0 { return [] }
+    let due = heparin.breaks.due(f.ms, way.breaks)
+    if f.cut_for == way.breaks && f.cuts.len() == due.len() { f.cuts.clone() } else { due }
+}
+
+/// How long a film takes at most, with all that's in its breaks.
+fn span(f: File, way: heparin.Folder) -> i64 {
+    let (sum, at): (i64, u64) = (0, 0)
+    let cuts = cuts(f, way)
+    for c in cuts { sum += ((c - at + 999) / 1000).to_i64() + way.break_length.to_i64() * 60; at = c }
+    sum + ((f.ms - at + 999) / 1000).to_i64()
+}
+
+/// The times of the settings, as they come from `now` on.
+pub fn blocks(slots: Vec<heparin.Slot>, now: i64) -> Vec<Block> needs { std.sys.Clock } {
+    let out: Vec<Block> = []
+    let today = heparin.plan.day_of(now)
+    for i in 0..slots.len() {
+        let s = slots[i].clone()
+        // Those of yesterday may still be going on, and what comes last has to know what follows.
+        for d in 0..(DAYS + 4).to_u64() {
+            let day = today - 1 + d.to_i64()
+            if s.days & (1u64 << ((day + 3) % 7).to_u64()) == 0 { continue }
+            let from = heparin.plan.moment(day, s.start.to_i64())
+            out.push(Block { from, to: if s.length == 0 { 0 } else { from + s.length.to_i64() * 60 }, slot: i })
+        }
+    }
+    out.sort_by { a, b => a.from.cmp(b.from) }
+    out
+}
+
+/// Goes on with the plan until some days from `now`. Without `keep`, all that's planned already stays. With it, only what begins
+/// within so many seconds does. `zone` is how far the clocks here are ahead of the world's.
+pub fn Plan.extend(mut p: Plan, now: i64, keep: Option<i64>, blocks: Vec<Block>, zone: i64) {
+    let names: Vec<(str, str, str)> = []
+    let good = Set.new<str>()
+    let lengths = Map.new<str, u64>()
+    for f in p.files { names.push(titled(f.path)); if f.why == "" && f.ms > 0 { let _ = good.insert(f.path.clone()); lengths.insert(f.path.clone(), f.ms) } }
+    let short = Map.new<str, i64>()
+    let extra_names: Vec<(str, str, str)> = []
+    for f in p.extras { extra_names.push(("", "", "")); if f.why == "" && f.ms > 0 { short.insert(f.path.clone(), seconds(f)) } }
+
+    let kept: Vec<Airing> = []
+    let i: u64 = 0
+    while i < p.airings.len() {
+        let a = p.airings[i].clone()
+        // A film goes with all its parts, and what's between them.
+        let last = i
+        let whole = true
+        if a.kind == "" {
+            let k = i + 1
+            while k < p.airings.len() && p.airings[k].kind != "" { if p.airings[k].kind == "part" { last = k }; k += 1 }
+            for m in i..last { if p.airings[m].kind == "extra" && !short.contains(p.airings[m].file) { whole = false } }
+        }
+        let ends = p.airings[last].to
+        // What was on today can still be looked up.
+        if ends < now - DAY / 4 { note(mut p.marks, a); i = last + 1; continue }
+        if ends > now {
+            let there = if a.kind == "gap" || a.kind == "part" { true } else if a.kind == "extra" { short.lookup(a.file) == .Some(a.to - a.from) } else if a.ms == 0 {
+                // From before films could have breaks.
+                ((lengths.lookup(a.file) ?? 0) + 999) / 1000 == (a.to - a.from).to_u64()
+            } else { lengths.lookup(a.file) == .Some(a.ms) }
+            if !there { break }
+            if a.from > now && !whole { break }
+            if keep is .Some(k) { if a.from >= now + k { break } }
+        }
+        for m in i..last + 1 { kept.push(p.airings[m].clone()) }
+        i = last + 1
+    }
+    if kept.len() < p.airings.len() {
+        // What follows is new, so what was to lead up to it goes, too.
+        while kept.len() > 0 && (kept[kept.len() - 1].kind == "gap" || kept[kept.len() - 1].kind == "extra") && kept[kept.len() - 1].from > now { let _ = kept.pop() ?? Airing { file: "", from: 0, to: 0, title: "" } }
+        let n = kept.len()
+        if n > 0 && kept[n - 1].kind == "gap" && kept[n - 1].to > now { kept[n - 1].to = std.num.max(now, kept[n - 1].from + 1) }
+    }
+    p.airings = move kept
+    if good.len() == 0 { return }
+
+    let marks = p.marks.clone()
+    let done = Set.new<i64>()
+    for a in p.airings { note(mut marks, a); if a.slot != 0 { done.insert(a.slot) } }
+    let at = now
+    let since = now
+    if p.airings.len() > 0 {
+        let a = p.airings[p.airings.len() - 1].clone()
+        at = std.num.max(at, a.to)
+        // Something may have been due while the last one is still on, unless that time was only just set.
+        if keep != .Some(0) {
+            since = a.from
+            if a.kind == "part" { for b in p.airings { if b.kind == "" { since = b.from } } }
+        }
+    }
+
+    // First everything that has a time, and then the rest.
+    let slots = p.way.slots.clone()
+    let lines: Vec<Line> = []
+    let bound = Set.new<u64>()
+    for s in slots {
+        let picks: Vec<u64> = []
+        for i in 0..p.files.len() { if good.contains(p.files[i].path) && wanted(s.show, p.files[i].path, names[i].0) { picks.push(i); if s.only && s.show != "" { bound.insert(i) } } }
+        lines.push(line(s.show, p.way.shuffle && (s.show == "" || s.show.ends_with("/")), picks, p.files, marks))
+    }
+    let rest: Vec<u64> = []
+    for i in 0..p.files.len() { if good.contains(p.files[i].path) && !bound.contains(i) { rest.push(i) } }
+    if rest.len() == 0 { for i in 0..p.files.len() { if good.contains(p.files[i].path) { rest.push(i) } } }
+    let main = lines.len()
+    lines.push(line("", p.way.shuffle, rest, p.files, marks))
+    let between: Vec<u64> = []
+    for i in 0..p.extras.len() { if short.contains(p.extras[i].path) { between.push(i) } }
+    let extras = line(EXTRAS, true, between, p.extras, marks)
+    let way = p.way.clone()
+    if between.len() == 0 { way.breaks = 0 }
+    let (spans, extra_spans): (Vec<i64>, Vec<i64>) = ([], [])
+    for f in p.files { spans.push(if good.contains(f.path) { span(f, way) } else { 0 }) }
+    for f in p.extras { extra_spans.push(seconds(f)) }
+    // Two times for the same go on where the other was, and so does anything at all.
+    let which: Vec<u64> = []
+    for i in 0..slots.len() {
+        let w = if slots[i].show == "" { main } else { i }
+        for k in 0..i { if w == i && slots[k].show == slots[i].show { w = k } }
+        which.push(w)
+    }
+
+    let count: u64 = p.airings.len()
+    while at < now + DAYS * DAY && (count < MOST_AIRINGS || at < now + DAY) {
+        count += 1
+        let current: Option<Block> = .None
+        let limit: i64 = std.i64.MAX
+        for b in blocks {
+            if lines[which[b.slot]].picks.len() == 0 { continue }
+            if b.from > at { limit = std.num.min(limit, b.from); continue }
+            // The one that began last counts.
+            if b.to > 0 { if at < b.to { current = .Some(b) } } else if !done.contains(b.from) && b.from >= since && at <= b.from + LATE { current = .Some(b) }
+        }
+        let room = limit - at
+        let pick: Option<(u64, u64)> = .None
+        let n = main
+        let slot: i64 = 0
+        if current is .Some(b) {
+            // What has a time is shown then, even if something else has to wait for it.
+            let first = !done.contains(b.from) && b.from >= since
+            n = which[b.slot]
+            pick = lines[n].choose(p.files, spans, names, if first { std.i64.MAX } else if b.to > 0 { std.num.min(room, b.to - at) } else { room })
+            done.insert(b.from)
+            slot = b.from
+            if pick.is_none() { n = main; slot = 0 }
+        }
+        if pick.is_none() { pick = lines[main].choose(p.files, spans, names, room) }
+        if pick.is_none() && room >= REPEAT { pick = lines[main].again(p.files, spans, room) }
+        if pick is .Some((i, turn)) {
+            let f = p.files[i].clone()
+            let (title, sub, episode) = names[i].clone()
+            let one = Airing { file: f.path.clone(), from: at, to: at, title, sub, episode, round: lines[n].mark.round, key: lines[n].mark.key.clone(), turn, slot, ms: f.ms }
+            let cuts = cuts(f, way)
+            let long = way.break_length.to_i64() * 60
+            if cuts.len() > 0 && way.every > 0 {
+                // With slightly shorter breaks it may be over just before the next round time, and not just after it.
+                let step = way.every.to_i64() * 60
+                let bare = span(f, way) - cuts.len().to_i64() * long
+                let each = (step - (at + bare + zone) % step) % step / cuts.len().to_i64()
+                if each >= std.num.min(LEAST, long) { long = std.num.min(long, each) }
+            }
+            for c in cuts {
+                let before = one.clone()
+                before.stop = c
+                before.to = at + ((c - one.skip + 999) / 1000).to_i64()
+                let (t, end) = (before.to, before.to + long)
+                let ads: Vec<Airing> = []
+                // None comes twice in the same break.
+                while ads.len() < between.len() {
+                    let .Some((i, turn)) = extras.choose(p.extras, extra_spans, extra_names, end - t) else { break }
+                    let again = false
+                    for x in ads { if x.file == p.extras[i].path { again = true } }
+                    if again { break }
+                    ads.push(Airing { file: p.extras[i].path.clone(), from: t, to: t + extra_spans[i], title: "", kind: "extra", round: extras.mark.round, key: EXTRAS, turn })
+                    t += extra_spans[i]
+                }
+                if ads.len() == 0 { continue }
+                p.airings.push(before)
+                for x in ads { p.airings.push(x.clone()) }
+                count += ads.len() + 1
+                at = t
+                one.from = at
+                one.skip = c
+                one.kind = "part"
+            }
+            one.to = at + ((f.ms - one.skip + 999) / 1000).to_i64()
+            at = one.to
+            p.airings.push(one)
+        }
+        // On to the next round time, or to what has one.
+        let until = if pick.is_none() { limit } else if p.way.every == 0 { at } else {
+            let step = p.way.every.to_i64() * 60
+            // What had to wait begins now.
+            if at >= limit { at } else { std.num.min(at + (step - (at + zone) % step) % step, limit) }
+        }
+        // One alone would only be the same again and again.
+        let most: u64 = if between.len() > 1 { 500 } else { 1 }
+        while until > at && most > 0 {
+            most -= 1
+            let .Some((i, turn)) = extras.choose(p.extras, extra_spans, extra_names, until - at) else { break }
+            let to = at + seconds(p.extras[i])
+            p.airings.push(Airing { file: p.extras[i].path.clone(), from: at, to, title: "", kind: "extra", round: extras.mark.round, key: EXTRAS, turn })
+            at = to
+            count += 1
+        }
+        if until > at { p.airings.push(Airing { file: "", from: at, to: until, title: "", kind: "gap" }); at = until }
+    }
+}
+
+/// What the guide lists: a film with all that interrupts it, and until the next one begins, unless that's a while.
+pub fn Plan.listed(p: Plan) -> Vec<Airing> {
+    // Each film, and when it's over itself.
+    let all: Vec<(Airing, i64)> = []
+    for a in p.airings {
+        let n = all.len()
+        if a.kind == "" { all.push((a.clone(), a.to)) } else if n == 0 { all.push((Airing { file: "", from: a.from, to: a.to, title: "Coming up", kind: "gap" }, a.to)) } else {
+            all[n - 1].0.to = a.to
+            if a.kind == "part" { all[n - 1].1 = a.to }
+        }
+    }
+    let out: Vec<Airing> = []
+    for i in 0..all.len() {
+        let (a, over) = (all[i].0.clone(), all[i].1)
+        let next = if i + 1 < all.len() { all[i + 1].0.title.clone() } else { "" }
+        let ends = a.to
+        if a.kind == "gap" { a.sub = next.clone() } else if ends - over >= LISTED { a.to = over }
+        out.push(a.clone())
+        if a.to < ends { out.push(Airing { file: "", from: over, to: ends, title: "Coming up", sub: next, kind: "gap" }) }
+    }
+    out
+}
+
+/// What comes after a moment.
+pub fn Plan.after(p: Plan, now: i64) -> Option<Airing> {
+    for a in p.airings { if a.kind == "" && a.from > now { return .Some(a.clone()) } }
+    .None
+}
+
+test "a time for a show, in its order" {
+    let p = sample(["Films/a.mkv", "Films/b.mkv", "Show/S01E01.mkv", "Show/S01E02.mkv", "Show/S01E03.mkv"])
+    for i in 0..5 { p.files[i].ms = if i < 2 { 5000000 } else { 1500000 } }
+    p.way.slots = [heparin.Slot { show: "Show" }]
+    let times: Vec<Block> = []
+    for d in 0..6i64 { times.push(Block { from: 19000 + d * DAY, to: 0, slot: 0 }) }
+    p.extend(0, .None, times, 0)
+    let shows: Vec<str> = []
+    for i in 0..p.airings.len() {
+        let a = p.airings[i]
+        if i > 0 { assert a.from == p.airings[i - 1].to }
+        if a.kind == "" && a.title == "Show" { assert (a.from - 19000) % DAY == 0 && a.slot == a.from; shows.push(a.file.clone()) }
+        assert a.to > a.from
+    }
+    // It has all days, one after the other, and isn't shown at other times.
+    assert std.text.join(shows, " ") == "Show/S01E01.mkv Show/S01E02.mkv Show/S01E03.mkv"
+    // The gap before it is listed by itself, as it's long, and says what's next.
+    let gap = p.airings[3].clone()
+    assert gap.from == 15000 && gap.kind == "gap" && gap.to == 19000 && (p.after(gap.from) ?? gap.clone()).title == "Show"
+    let list = p.listed()
+    for i in 1..list.len() { assert list[i].from == list[i - 1].to }
+    let k: u64 = 0
+    while list[k].kind != "gap" { k += 1 }
+    assert list[k].title == "Coming up" && list[k].sub == "Show" && list[k].to == 19000
+    // Two days later it goes on where it was, though the first ones are forgotten.
+    let later: Vec<Block> = []
+    for b in times { later.push(Block { from: b.from + 2 * DAY, to: 0, slot: 0 }) }
+    p.extend(3 * DAY, .None, later, 0)
+    let next = ""
+    for a in p.airings { if a.title == "Show" && a.from == 19000 + 3 * DAY { next = a.file.clone() } }
+    assert next == "Show/S01E01.mkv"
+}
+
+test "a marathon, and another time in it" {
+    let p = sample(["Films/a.mkv", "Films/b.mkv", "Show/S01E01.mkv", "Show/S01E02.mkv", "Show/S01E03.mkv", "Show/S01E04.mkv"])
+    for i in 0..6 { p.files[i].ms = 1800000 }
+    p.way.slots = [heparin.Slot { show: "Show/", length: 180 }, heparin.Slot { show: "Films/", only: false }]
+    // From 10 to 13 o'clock, with a film at 11:15.
+    p.extend(36000 - 1800, .None, [Block { from: 36000, to: 46800, slot: 0 }, Block { from: 40500, to: 0, slot: 1 }], 0)
+    let seen: Vec<str> = []
+    for a in p.airings { if a.from >= 36000 && a.from < 46800 { seen.push(if a.kind == "" { a.file[a.file.len() - 5..a.file.len() - 4].clone() } else { a.kind.clone() }) } }
+    assert std.text.join(seen, " ") == "1 2 gap a 3 4 b"
+    assert p.airings[0].file == "Films/a.mkv"
+}
+
+test "round times with trailers in between" {
+    let p = sample(["a.mkv", "b.mkv", "c.mkv"])
+    for i in 0..3 { p.files[i].ms = 1500000 + i * 200000; p.extras.push(File { path: "t$i.mp4", ms: 60000 + i * 30000 }) }
+    p.way.every = 30
+    // In a place that's a quarter of an hour off.
+    p.extend(100, .None, [], 900)
+    let (trailers, gaps): (u64, i64) = (0, 0)
+    for i in 0..p.airings.len() {
+        let a = p.airings[i]
+        if i > 0 { assert a.from == p.airings[i - 1].to }
+        if i > 0 && a.kind == "" { assert (a.from + 900) % 1800 == 0 }
+        if a.kind == "extra" { trailers += 1 }
+        if a.kind == "gap" { gaps += a.to - a.from; assert i + 1 == p.airings.len() || p.airings[i + 1].kind == "" }
+    }
+    assert trailers > 100 && gaps > 0
+    // All trailers have their turn, and the guide has none of them.
+    for t in 0..3 { let n: u64 = 0; for a in p.airings { if a.file == "t$t.mp4" { n += 1 } }; assert n > trailers / 6 }
+    for a in p.listed() { assert a.kind != "extra" }
+    // A new way goes on after what's on now.
+    let on = p.at(5000) ?? p.airings[0].clone()
+    p.way.every = 0
+    p.extend(5000, .Some(0), [], 900)
+    let now = p.at(5000) ?? p.airings[0].clone()
+    assert now.file == on.file && now.from == on.from && p.at(now.to).is_some()
+}
+
+test "what fits before a time comes first" {
+    let p = sample(["a.mkv", "b.mkv", "c.mkv", "d.mkv"])
+    p.files[1].ms = 7200000
+    p.files[2].ms = 1200000
+    p.way.slots = [heparin.Slot { show: "d" }]
+    p.extend(0, .None, [Block { from: 5400, to: 0, slot: 0 }], 0)
+    let order: Vec<str> = []
+    for i in 0..6 { order.push(if p.airings[i].kind == "" { p.airings[i].file.clone() } else { p.airings[i].kind.clone() }) }
+    // b is too long, so c comes before its turn, and not again after it.
+    assert std.text.join(order, " ") == "a.mkv c.mkv gap d.mkv b.mkv a.mkv"
+}
+
+test "ads in the middle of films" {
+    let p = sample(["Show/S01E01.mkv", "Show/S01E02.mkv", "Show/S01E03.mkv"])
+    for i in 0..3 { p.files[i].ms = 1500400 }
+    // Quiet moments are known for one of them.
+    p.files[1].cuts = [500250, 1000800]
+    p.files[1].cut_for = 8
+    for i in 0..4 { p.extras.push(File { path: "ad$i.mp4", ms: 30000 }) }
+    p.trailers = "/ads"
+    p.way = heparin.Folder { trailers: "/ads", breaks: 8, break_length: 1, every: 30 }
+    p.extend(0, .None, [], 0)
+    let second: Vec<Airing> = []
+    let (skip, film): (u64, u64) = (0, 0)
+    for i in 0..p.airings.len() {
+        let a = p.airings[i].clone()
+        if i > 0 { assert a.from == p.airings[i - 1].to }
+        if a.kind == "" { assert a.from % 1800 == 0 && a.skip == 0; film += 1; skip = 0 }
+        if a.kind == "part" { assert a.skip == skip && p.airings[i - 1].kind == "extra" }
+        if a.kind == "" || a.kind == "part" { skip = a.stop; if film == 2 { second.push(a) } }
+    }
+    assert second.len() == 3 && second[0].stop == 500250 && second[0].to - second[0].from == 501 && second[1].skip == 500250 && second[2].skip == 1000800 && second[2].stop == 0
+    // Two ads of half a minute in each of two breaks, and the guide has only the shows.
+    assert second[2].from - second[0].from == 501 + 501 + 120
+    let list = p.listed()
+    for i in 1..list.len() { assert list[i].from == list[i - 1].to && list[i].kind == "" && list[i].from % 1800 == 0 }
+    // In the middle of one, a new way of doing it leaves that one whole.
+    let old = p.clone()
+    p.way.breaks = 0
+    p.extend(second[1].from + 5, .Some(0), [], 0)
+    let n: u64 = 0
+    for a in p.airings { if a.kind == "part" { n += 1 } }
+    // Two in the first one, which is over, and two in this one.
+    assert n == 4 && (p.at(second[2].from) ?? second[0].clone()).skip == 1000800
+    // When an ad is gone, what's planned with it is planned again.
+    let q = old
+    let _ = q.extras.remove(0) ?? File { path: "" }
+    q.extend(100, .Some(KEEP), [], 0)
+    for a in q.airings { if a.from > 1800 { assert a.file != "ad0.mp4" } }
+}

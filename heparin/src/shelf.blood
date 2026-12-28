@@ -456,7 +456,7 @@ fn Front.film(mut f: Front, w: Wish) -> (u16, str) needs { std.sys.Process } {
     }
     if w.made {
         // Players begin so much behind what's there, and need all of it at once. A little more makes up for what they hold themselves.
-        let job = heparin.cast.Job { folder: f.folder.clone(), music: f.at_home_in(f.settings.guide_music), ahead_ms: f.settings.cushion * 1000 + 2000 }
+        let job = heparin.cast.Job { folder: f.folder.clone(), music: f.at_home_in(f.settings.guide_music), ahead_ms: f.settings.cushion * 1000 + 2000, port: if f.settings.guide_picture { f.settings.port } else { 0 } }
         let .Some(child) = start(f.program, ["_guide"], std.json.encode(job)) else { return (0, "the guide can't be made") }
         f.shelf.films.push(Film { mark: w.mark, child: move child, line: std.bytes.Bytes.new() })
         return (0, "")

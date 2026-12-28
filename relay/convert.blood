@@ -64,6 +64,10 @@ pub linear struct Convert {
     news: Vec<str>,
     pictures: u64 = 0,
     damaged: u64 = 0,
+    /// Only show the pictures, and encode nothing: `work` then stops after each, with `fresh` set and the picture in `whole_seen`.
+    tap: bool = false,
+    fresh: bool = false,
+    whole_seen: std.bytes.Bytes = std.bytes.Bytes.new(),
 }
 
 pub fn Convert.new(bitrate: u64) -> Convert {
@@ -108,7 +112,7 @@ pub fn Convert.work(mut c: Convert, until: u64, mut out: std.bytes.Bytes) needs 
         } else {
             more = false
         }
-        if std.sys.Clock.now() >= until { more = false }
+        if std.sys.Clock.now() >= until || c.fresh { more = false }
     }
     todo.consume(i)
     for b in mut c.breaks { b -= i }
@@ -450,6 +454,14 @@ fn Convert.show_moments(mut c: Convert, n: angiogram.Picture, after: angiogram.P
 fn Convert.encode(mut c: Convert, pixels: [u8], like: angiogram.Picture, at: i64, twice: u64, mut out: std.bytes.Bytes) needs { angiogram.Mac } {
     if c.plain || at <= c.last { return }
     let size = (like.width, like.height, like.dot_w, like.dot_h)
+    if c.tap {
+        c.whole_seen.clear()
+        c.whole_seen.push_bytes(pixels)
+        c.size = size
+        c.last = at
+        c.fresh = true
+        return
+    }
     if c.encoders.len() > 0 && size != c.size {
         c.encoders[0].finish() ?? ()
         c.collect(mut out)

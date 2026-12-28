@@ -35,7 +35,7 @@
     </section>
     <section>
       <h2>Your own films</h2>
-      <p>A folder with films or episodes becomes a channel that shows them one after the other, day and night. Folders inside it count, too. New files are found by themselves within three hours, or right away with <b>Read again</b> on the Channels page.</p>
+      <p>A folder with films or episodes becomes a channel that shows them one after the other, day and night. Folders inside it count, too. A channel can have several folders, times for certain shows, and ads. New files are found by themselves within three hours, or right away with <b>Read again</b> on the Channels page.</p>
       <div id="folders"></div>
       <button type="button" id="add">Add a folder</button>
       <p>It reads MKV, MP4, MOV and WebM files. The channel is the same HD video whatever the files are, so that players don't stop between two of them.</p>
@@ -58,6 +58,8 @@
       <h2>Guide channel</h2>
       <label class="check"><input type="checkbox" id="guide_channel" aria-describedby="guidechannelhelp"> Show a channel with what's on</label>
       <p id="guidechannelhelp">All your channels go by with what they show, as on old cable TV. This computer makes it, so it doesn't count as one of your provider's. Its name and number can be changed on the Channels page.</p>
+      <label class="check"><input type="checkbox" id="guide_picture" aria-describedby="guidepicturehelp"> With a live picture</label>
+      <p id="guidepicturehelp">It shows your own films, and channels that someone is watching anyway. It never takes a stream from your provider for this.</p>
       <label for="guide_music">Folder with music for it</label>
       <input id="guide_music" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="No music" aria-describedby="guidemusichelp">
       <p id="guidemusichelp">MP3 files in it and in the folders inside it are played in no particular order. Leave it empty for silence.</p>

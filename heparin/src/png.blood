@@ -1,0 +1,160 @@
+/// Reads PNG pictures, for the logos of channels.
+namespace heparin.png
+
+/// Four bytes for each dot: red, green, blue, and how solid it is.
+pub struct Image { w: u64, h: u64, dots: Vec<u8> }
+
+pub struct Bad { why: str }
+
+const MOST: u64 = 4096
+const MARK: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10]
+
+fn number(d: [u8], at: u64) -> u64 { d[at].to_u64() << 24 | d[at + 1].to_u64() << 16 | d[at + 2].to_u64() << 8 | d[at + 3].to_u64() }
+
+fn size(n: i64) -> i64 { if n < 0 { -n } else { n } }
+
+/// Of three dots around one, that which the sum of two less the third is closest to.
+fn near(a: u64, b: u64, c: u64) -> u64 {
+    let p = a.to_i64() + b.to_i64() - c.to_i64()
+    let (x, y, z) = (size(p - a.to_i64()), size(p - b.to_i64()), size(p - c.to_i64()))
+    if x <= y && x <= z { a } else if y <= z { b } else { c }
+}
+
+pub fn read(d: [u8]) -> Image fails { Bad } {
+    if d.len() < 33 || d[0..8] != MARK { fail Bad { why: "it isn't a PNG file" } }
+    let (w, h, bits, kind) = (number(d, 16), number(d, 20), d[24].to_u64(), d[25])
+    if w == 0 || h == 0 || w > MOST || h > MOST { fail Bad { why: "it's larger than $MOST by $MOST dots" } }
+    if d[28] != 0 { fail Bad { why: "it's interlaced, so please save it without that" } }
+    // How many numbers there are for a dot.
+    let each: u64 = match kind { 0 | 3 => 1, 2 => 3, 4 => 2, 6 => 4, _ => 0 }
+    if each == 0 || (bits != 8 && bits != 16 && !(each == 1 && kind != 4 && (bits == 1 || bits == 2 || bits == 4))) { fail Bad { why: "it's damaged" } }
+    let packed: Vec<u8> = []
+    let (colors, clear): (Vec<u8>, Vec<u8>) = ([], [])
+    let at: u64 = 8
+    while at + 12 <= d.len() {
+        let size = number(d, at)
+        if size > d.len() - at - 12 { break }
+        let what = number(d, at + 4)
+        let body = d[at + 8..at + 8 + size]
+        // IDAT, PLTE, tRNS and IEND.
+        if what == 0x49444154 { for x in body { packed.push(x) } } else if what == 0x504C5445 { for x in body { colors.push(x) } } else if what == 0x74524E53 { for x in body { clear.push(x) } } else if what == 0x49454E44 { break }
+        at += size + 12
+    }
+    let line = (w * each * bits + 7) / 8
+    if packed.len() < 7 { fail Bad { why: "it's damaged" } }
+    let raw = try { std.compress.deflate.inflate_raw(packed[2..packed.len() - 4], (line + 1) * h)? } catch { _ => fail Bad { why: "it's damaged" } }
+    if raw.len() != (line + 1) * h { fail Bad { why: "it's damaged" } }
+    let back = std.num.max(each * bits / 8, 1)
+    let out: Vec<u8> = Vec.with_capacity(w * h * 4)
+    for y in 0..h {
+        let from = y * (line + 1) + 1
+        let way = raw[from - 1]
+        if way > 4 { fail Bad { why: "it's damaged" } }
+        for i in 0..line {
+            if way == 0 { break }
+            let a = if i >= back { raw[from + i - back].to_u64() } else { 0 }
+            let b = if y > 0 { raw[from + i - line - 1].to_u64() } else { 0 }
+            let c = if y > 0 && i >= back { raw[from + i - back - line - 1].to_u64() } else { 0 }
+            let add = if way == 1 { a } else if way == 2 { b } else if way == 3 { (a + b) / 2 } else { near(a, b, c) }
+            raw[from + i] = ((raw[from + i].to_u64() + add) & 255).to_u8()
+        }
+        for x in 0..w {
+            if bits < 8 {
+                let v = (raw[from + x * bits / 8].to_u64() >> (8 - bits - x * bits % 8)) & ((1u64 << bits) - 1)
+                if kind == 3 { color(mut out, colors, clear, v)? } else {
+                    let g = (v * 255 / ((1u64 << bits) - 1)).to_u8()
+                    let solid: u8 = if clear.len() >= 2 && clear[1].to_u64() == v { 0 } else { 255 }
+                    out.push(g); out.push(g); out.push(g); out.push(solid)
+                }
+                continue
+            }
+            // Of 16 bits, the first 8 are enough.
+            let step = bits / 8
+            let p = from + x * each * step
+            if kind == 3 { color(mut out, colors, clear, raw[p].to_u64())?; continue }
+            let (r, g, b) = if each < 3 { (raw[p], raw[p], raw[p]) } else { (raw[p], raw[p + step], raw[p + step * 2]) }
+            let solid: u8 = if each == 2 || each == 4 { raw[p + step * (each - 1)] } else {
+                // One colour can stand for nothing at all.
+                let same = clear.len() >= each * 2
+                if same { for k in 0..each { if clear[k * 2 + 2 - step] != raw[p + k * step] || clear[k * 2 + 1] != raw[p + k * step + step - 1] { same = false } } }
+                if same { 0 } else { 255 }
+            }
+            out.push(r); out.push(g); out.push(b); out.push(solid)
+        }
+    }
+    Image { w, h, dots: out }
+}
+
+fn color(mut out: Vec<u8>, colors: Vec<u8>, clear: Vec<u8>, v: u64) fails { Bad } {
+    if v * 3 + 2 >= colors.len() { fail Bad { why: "it's damaged" } }
+    for k in 0..3 { out.push(colors[v * 3 + k]) }
+    out.push(if v < clear.len() { clear[v] } else { 255 })
+}
+
+/// A logo as it's put on pictures: the light and the colours of each dot, and how solid it is.
+pub struct Stamp { w: u64, h: u64, light: Vec<u8>, blue: Vec<u8>, red: Vec<u8>, solid: Vec<u8> }
+
+/// Makes it as large as fits into `w` by `h`, in even numbers, but not larger than it is. `part` of 256 is how solid all of it is.
+pub fn Image.stamp(p: Image, w: u64, h: u64, part: u64) -> Stamp {
+    let (tw, th) = if p.w <= w && p.h <= h { (p.w, p.h) } else if p.w * h > p.h * w { (w, p.h * w / p.w) } else { (p.w * h / p.h, h) }
+    let (tw, th) = (std.num.max(tw & ~1u64, 2), std.num.max(th & ~1u64, 2))
+    let s = Stamp { w: tw, h: th, light: [], blue: [], red: [], solid: [] }
+    for y in 0..th {
+        for x in 0..tw {
+            // The middle of all dots that come together in this one, by how solid they are.
+            let (x0, y0) = (x * p.w / tw, y * p.h / th)
+            let (x1, y1) = (std.num.max((x + 1) * p.w / tw, x0 + 1), std.num.max((y + 1) * p.h / th, y0 + 1))
+            let (r, g, b, a, n): (u64, u64, u64, u64, u64) = (0, 0, 0, 0, 0)
+            for v in y0..std.num.min(y1, p.h) {
+                for u in x0..std.num.min(x1, p.w) {
+                    let i = (v * p.w + u) * 4
+                    let k = p.dots[i + 3].to_u64()
+                    r += p.dots[i].to_u64() * k; g += p.dots[i + 1].to_u64() * k; b += p.dots[i + 2].to_u64() * k; a += k; n += 1
+                }
+            }
+            if a > 0 { r /= a; g /= a; b /= a }
+            let (r, g, b) = (r.to_i64(), g.to_i64(), b.to_i64())
+            // As the rules for HD say.
+            s.light.push((16 + (47 * r + 157 * g + 16 * b + 128) / 256).to_u8())
+            s.blue.push((128 + (-26 * r - 87 * g + 112 * b) / 256).to_u8())
+            s.red.push((128 + (112 * r - 102 * g - 10 * b) / 256).to_u8())
+            s.solid.push(std.num.min(a / std.num.max(n, 1) * part / 256, 255).to_u8())
+        }
+    }
+    s
+}
+
+/// Puts it on a picture that's `w` by `h`, whose colours come after its light, two for each four dots.
+pub fn Stamp.on(s: Stamp, mut pixels: std.bytes.Bytes, w: u64, h: u64, x: u64, y: u64) {
+    if x + s.w > w || y + s.h > h || pixels.len() < w * h * 3 / 2 { return }
+    for v in 0..s.h {
+        for u in 0..s.w {
+            let i = v * s.w + u
+            let k = s.solid[i].to_u64()
+            if k == 0 { continue }
+            let at = (y + v) * w + x + u
+            pixels.set(at, ((pixels.byte(at).to_u64() * (255 - k) + s.light[i].to_u64() * k) / 255).to_u8())
+            if v & 1 == 0 && u & 1 == 0 {
+                let c = w * h + (y + v) / 2 * w + x + u
+                pixels.set(c, ((pixels.byte(c).to_u64() * (255 - k) + s.blue[i].to_u64() * k) / 255).to_u8())
+                pixels.set(c + 1, ((pixels.byte(c + 1).to_u64() * (255 - k) + s.red[i].to_u64() * k) / 255).to_u8())
+            }
+        }
+    }
+}
+
+test "a logo on a picture" {
+    // Two dots: solid white, and nothing.
+    let s = Image { w: 4, h: 2, dots: [255, 255, 255, 255, 255, 255, 255, 255, 9, 9, 9, 0, 9, 9, 9, 0, 255, 255, 255, 255, 255, 255, 255, 255, 9, 9, 9, 0, 9, 9, 9, 0] }.stamp(4, 4, 256)
+    assert s.w == 4 && s.h == 2
+    let p = std.bytes.Bytes.new()
+    for _ in 0..96 { p.push_byte(50) }
+    s.on(mut p, 8, 8, 2, 4)
+    assert p.byte(34) >= 234 && p.byte(35) >= 234 && p.byte(36) == 50 && p.byte(33) == 50 && p.byte(42) >= 234 && p.byte(50) == 50
+    assert p.byte(64 + 18) >= 127 && p.byte(64 + 18) <= 129 && p.byte(64 + 20) == 50
+}
+
+test "what isn't a picture" {
+    let why = try { let _ = read(std.bytes.of_str("something else that is long enough"))?; "" } catch { Bad { why } => why }
+    assert why == "it isn't a PNG file"
+}

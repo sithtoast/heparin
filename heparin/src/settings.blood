@@ -1,14 +1,42 @@
 /// The settings file, and where things are kept.
 namespace heparin
 
+/// Something in a folder that has a time of its own.
+@derive(std.Json)
+pub struct Slot {
+    /// The name of a show, or a folder in the folder, which ends with `/`. Nothing stands for whatever is next.
+    show: str = "",
+    /// The days: 1 for Monday, 2 for Tuesday, 4 for Wednesday, and so on, added up.
+    days: u64 = 127,
+    /// When it begins, in minutes after midnight, and for how many minutes. 0 is for one film or episode.
+    start: u64 = 0,
+    length: u64 = 0,
+    /// It isn't shown at other times.
+    only: bool = true,
+}
+
 /// A folder with films that's a channel.
 @derive(std.Json)
 pub struct Folder {
-    path: str,
+    path: str = "",
     name: str = "",
     /// In no particular order, instead of by name.
     shuffle: bool = false,
     number: u64 = 0,
+    /// Films begin only at so many minutes of the hour, or at any time with 0.
+    every: u64 = 0,
+    /// A folder with short films for what's left before the next one, or nothing.
+    trailers: str = "",
+    /// Films are interrupted for some of these about every so many minutes, for up to so many minutes. 0 doesn't interrupt them.
+    breaks: u64 = 0,
+    break_length: u64 = 2,
+    /// More folders for the same channel.
+    more: Vec<str> = [],
+    slots: Vec<Slot> = [],
+    /// A PNG file. Without one, `logo.png` in the folder is taken if it's there.
+    logo: str = "",
+    /// Whether it's also in a corner of the picture while a film is on.
+    corner: bool = false,
 }
 
 @derive(std.Json)
@@ -47,6 +75,8 @@ pub struct Settings {
     stay_awake: bool = true,
     /// A channel of its own that shows what's on all the others.
     guide_channel: bool = true,
+    /// Whether the guide channel has a live picture, where that needs no other stream from the provider.
+    guide_picture: bool = true,
     /// A folder with MP3 files to play on it, or nothing.
     guide_music: str = "",
     /// Folders with films and episodes, each of which is a channel.
@@ -83,6 +113,25 @@ pub fn wrong(s: Settings) -> str {
         if !f.path.starts_with("/") && !f.path.starts_with("~/") { return "the path of a folder with films has to be a whole one that begins with / or ~/" }
         if f.name == "" { return "a folder with films needs a name" }
         if f.number > 99999999 { return "the number of a folder with films can't have more than 8 digits" }
+        if f.every > 60 || (f.every > 0 && 60 % f.every != 0) { return "films in ${f.name} can only begin every 5, 10, 15, 20, 30 or 60 minutes" }
+        if f.trailers != "" && !f.trailers.starts_with("/") && !f.trailers.starts_with("~/") { return "the folder with trailers for ${f.name} has to be a whole path that begins with / or ~/" }
+        if f.trailers == f.path { return "the trailers for ${f.name} can't be in the same folder as its films. One inside it is fine" }
+        if f.breaks > 0 && (f.breaks < 5 || f.breaks > 120) { return "the breaks in ${f.name} have to be 5 to 120 minutes apart" }
+        if f.break_length < 1 || f.break_length > 15 { return "a break in ${f.name} can take 1 to 15 minutes" }
+        if f.breaks > 0 && f.trailers == "" { return "breaks in ${f.name} need a folder with ads or trailers" }
+        if f.more.len() > 100 { return "${f.name} can't have more than 100 folders" }
+        for m in 0..f.more.len() {
+            if !f.more[m].starts_with("/") && !f.more[m].starts_with("~/") { return "each folder of ${f.name} has to be a whole path that begins with / or ~/" }
+            if f.more[m] == f.path || f.more[m] == f.trailers { return "${f.name} has the folder ${f.more[m]} twice" }
+            for k in 0..m { if f.more[k] == f.more[m] { return "${f.name} has the folder ${f.more[m]} twice" } }
+        }
+        if f.logo != "" && !f.logo.starts_with("/") && !f.logo.starts_with("~/") { return "the logo of ${f.name} has to be a whole path that begins with / or ~/" }
+        if f.slots.len() > 100 { return "${f.name} can't have more than 100 times" }
+        for t in f.slots {
+            if t.days == 0 || t.days > 127 { return "a time for ${f.name} needs at least one day" }
+            if t.start > 1439 || t.length > 1440 { return "a time for ${f.name} isn't a time of the day" }
+            if t.show.len() > 500 { return "a name in the times for ${f.name} is too long" }
+        }
         for k in 0..i { if s.folders[k].path == f.path { return "the folder ${f.path} is there twice" } }
     }
     ""
@@ -109,7 +158,7 @@ pub fn settings_text(s: Settings) -> str {
         "\"streams\": ${s.streams}", "\"cushion\": ${s.cushion}", "\"rewind\": ${s.rewind}", "\"convert\": ${s.convert}", "\"mbit\": ${s.mbit}",
         "\"port\": ${s.port}", "\"network\": ${s.network}", "\"manage_from_network\": ${s.manage_from_network}", "\"refresh_hours\": ${s.refresh_hours}",
         "\"recordings\": ${std.json.encode(s.recordings)}", "\"before\": ${s.before}", "\"after\": ${s.after}", "\"keep_free\": ${s.keep_free}", "\"stay_awake\": ${s.stay_awake}",
-        "\"guide_channel\": ${s.guide_channel}", "\"guide_music\": ${std.json.encode(s.guide_music)}", "\"folders\": ${whole(s.folders)}",
+        "\"guide_channel\": ${s.guide_channel}", "\"guide_picture\": ${s.guide_picture}", "\"guide_music\": ${std.json.encode(s.guide_music)}", "\"folders\": ${whole(s.folders)}",
     ]
     "{\n  ${std.text.join(lines, ",\n  ")}\n}\n"
 }
@@ -132,6 +181,9 @@ pub fn write_settings(path: str, s: Settings) needs { std.sys.Fs, std.sys.Proces
     std.sys.Fs.rename(new, place)?
 }
 
+/// A path in the settings, where `~` is this user's own folder.
+pub fn at_home_in(home: str, path: str) -> str { if path.starts_with("~/") && home != "" { "$home${path[1..]}" } else { path.clone() } }
+
 /// The folder for what was read: next to the settings, with their name.
 pub fn folder(path: str) -> str {
     let name = if path.ends_with(".json") { path[..path.len() - 5].clone() } else { path.clone() }
@@ -148,6 +200,6 @@ test "settings come back as they were written" {
     let s = Settings { playlist: "http://a/b?c=\"d\"\\", guides: ["/x y.xml", "http://é"], port: 81, network: false, streams: 3, convert: true, mbit: 5, manage_from_network: true, refresh_hours: 9, cushion: 0, rewind: 7, recordings: "~/My \"TV\"", before: 0, after: 9, keep_free: 0, stay_awake: false, guide_channel: false, guide_music: "/M \"1\"", folders: [Folder { path: "/a \"b\"", name: "Films", shuffle: true, number: 901 }] }
     let text = settings_text(s)
     assert std.json.encode(std.json.decode<Settings>(text)?) == std.json.encode(s)
-    assert text.lines().len() == 27
+    assert text.lines().len() == 28
     assert wrong(s) == "" && wrong(Settings { port: 0 }) != "" && wrong(Settings { port: 70000 }) != "" && wrong(Settings { refresh_hours: 0 }) != "" && wrong(Settings { cushion: 61 }) != "" && wrong(Settings { rewind: 721 }) != "" && wrong(Settings { recordings: "films" }) != "" && wrong(Settings { after: 181 }) != "" && wrong(Settings { guide_music: "songs" }) != ""
 }

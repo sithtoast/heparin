@@ -22,6 +22,11 @@ const TALL: u64 = 116
 const DROP: u64 = EDGE + CLOCK - 2 - heparin.drop.WIDE
 /// How long something that's on now stays on top, in seconds, and how many channels it looks through at once for the next.
 const FEATURED: i64 = 10
+/// And with a live picture.
+const PICTURED: i64 = 20
+/// Where that picture is, and how large.
+const PHOTO: (u64, u64) = (WIDE - EDGE - 6 - PHOTO_WIDE, WINDOWS + heparin.canvas.BAR + 2)
+const PHOTO_WIDE: u64 = heparin.peek.WIDE / 2
 const LOOK: u64 = 25
 /// With more channels than this it goes twice as fast.
 const SHORT: u64 = 40
@@ -44,7 +49,7 @@ pub fn itself(now: i64, days: i64) -> Vec<Show> {
     out
 }
 
-pub struct Row { number: str, name: str, guide: str }
+pub struct Row { number: str, name: str, guide: str, id: str = "" }
 
 @derive(Eq)
 pub struct Show { from: i64, to: i64, title: str, about: str }
@@ -72,6 +77,37 @@ pub struct Board {
     featured: u64 = 0,
     featured_at: i64 = 0,
     card: Option<(u64, Show)> = .None,
+    /// Channels of the provider that are on anyway, as `running.json` has them.
+    running: Vec<str> = [],
+    folders: Vec<heparin.lineup.Channel> = [],
+    /// How many things were shown on top, and where it looked last for one with a picture.
+    turns: u64 = 0,
+    pictured: u64 = 0,
+    /// The channel that a live picture is wanted of, or nothing, and that picture.
+    wants: str = "",
+    photo: Vec<heparin.canvas.Shown> = [],
+}
+
+/// What the main program says in `running.json`.
+@derive(std.Json)
+pub struct Said { running: Vec<str> = [], folders: Vec<heparin.lineup.Channel> = [] }
+
+/// Whether there can be a picture of a channel without asking the provider for it.
+fn Board.is_seen(b: Board, id: str) -> bool { if id.starts_with("own-") { return true }; for r in b.running { if r == id { return true } }; false }
+
+/// Puts a live picture in the window with what's on now, or takes it away.
+pub fn Board.show(mut b: Board, p: Option<[u8]>) {
+    let had = b.photo.len() > 0
+    b.photo.clear()
+    if p is .Some(p) {
+        let dots = heparin.peek.WIDE * heparin.peek.HIGH
+        let s = heparin.canvas.Shown { light: std.bytes.Bytes.new(), color: std.bytes.Bytes.new() }
+        s.light.push_bytes(p[..dots])
+        s.color.push_bytes(p[dots..])
+        b.photo.push(move s)
+    }
+    // What's written there has less room then.
+    if had != (b.photo.len() > 0) { b.top_at = 0 }
 }
 
 pub fn Board.new(folder: str, twelve: bool) -> Board {
@@ -83,6 +119,9 @@ fn written(path: str) -> i64 needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?
 
 /// Reads the channels again if anything about them has changed.
 fn Board.look(mut b: Board) needs { std.sys.Fs } {
+    let said = try { std.json.decode<Said>(std.sys.Fs.read_text("${b.folder}/running.json")?)? } catch { _ => Said {} }
+    b.running = said.running.clone()
+    if std.json.encode(said.folders) != std.json.encode(b.folders) { b.folders = said.folders.clone(); b.written.clear() }
     let now: Vec<i64> = []
     for name in ["channels.json", "edits.json", "shows.json"] { now.push(written("${b.folder}/$name")) }
     if now == b.written { return }
@@ -95,10 +134,11 @@ fn Board.look(mut b: Board) needs { std.sys.Fs } {
     let known: Vec<Row> = []
     let all: Vec<Row> = []
     let lineup = heparin.refresh.load(b.folder)
+    for c in b.folders { lineup.channels.push(c.clone()) }
     join(mut lineup)
     for r in heparin.edits.view(lineup, heparin.refresh.changes(b.folder)) {
         if r.hidden || r.now.id == ID { continue }
-        let row = Row { number: r.now.number.clone(), name: b.letters.tidy(r.now.name), guide: r.now.guide.clone() }
+        let row = Row { number: r.now.number.clone(), name: b.letters.tidy(r.now.name), guide: r.now.guide.clone(), id: r.now.id.clone() }
         if b.places.contains(row.guide) { known.push(move row) } else { all.push(move row) }
     }
     // Channels that the guide knows nothing about would only be in the way, unless there are no others.
@@ -134,9 +174,11 @@ fn moment(seconds: i64) -> std.time.DateTime needs { std.sys.Clock } {
 }
 
 /// `8:05 PM`, or `20:05`.
-fn Board.time(b: Board, seconds: i64, half: bool = true) -> str needs { std.sys.Clock } {
+fn Board.time(b: Board, seconds: i64, half: bool = true) -> str needs { std.sys.Clock } { clock(seconds, b.twelve, half) }
+
+pub fn clock(seconds: i64, twelve: bool, half: bool = true) -> str needs { std.sys.Clock } {
     let t = moment(seconds)
-    if !b.twelve { return std.time.format_civil(t, "%H:%M") }
+    if !twelve { return std.time.format_civil(t, "%H:%M") }
     let hour = std.num.parse_u64(std.time.format_civil(t, "%H")) ?? 0
     "${(hour + 11) % 12 + 1}${std.time.format_civil(t, ":%M")}${if !half { "" } else if hour < 12 { " AM" } else { " PM" }}"
 }
@@ -164,7 +206,7 @@ fn Board.row(b: Board, n: u64, now: i64) -> heparin.canvas.Canvas needs { std.sy
     if n == b.rows.len() {
         // Between the last channel and the first.
         c.copper(0, ROW - 2)
-        let text = if b.rows.len() == 0 { "There are no channels yet" } else { "${b.rows.len()} channels on Heparin" }
+        let text = if b.rows.len() == 0 { "There are no channels yet" } else { "${count(b.rows.len())} on Heparin" }
         c.write(b.letters, (WIDE - b.letters.width(text)) / 2, 13, text, heparin.canvas.NIGHT)
         return c
     }
@@ -204,10 +246,29 @@ fn Board.row(b: Board, n: u64, now: i64) -> heparin.canvas.Canvas needs { std.sy
     c
 }
 
+fn count(n: u64) -> str { if n == 1 { "1 channel" } else { "$n channels" } }
+
 /// Looks for the next channel that shows something now which the guide says more about.
 fn Board.feature(mut b: Board, now: i64) needs { std.sys.Fs } {
     if b.card is .Some((_, s)) { if s.to <= now { b.featured_at = 0 } }
-    if now < b.featured_at + FEATURED || b.rows.len() == 0 { return }
+    if now < b.featured_at + (if b.wants != "" { PICTURED } else { FEATURED }) || b.rows.len() == 0 { return }
+    b.turns += 1
+    b.wants = ""
+    // Each second time it's one with a live picture, if there are any.
+    if b.turns % 2 == 1 {
+        for i in 0..b.rows.len() {
+            let n = (b.pictured + i) % b.rows.len()
+            if !b.is_seen(b.rows[n].id) { continue }
+            // Without a word from the guide, it's the channel's name and no times.
+            let on = Show { from: 0, to: std.i64.MAX, title: b.rows[n].name.clone(), about: "" }
+            for s in b.shows(b.rows[n].guide, now, now + 1) { if s.title != "" && s.from <= now { on = s.clone(); break } }
+            b.card = .Some((n, on))
+            b.wants = b.rows[n].id.clone()
+            b.pictured = n + 1
+            b.featured_at = now
+            return
+        }
+    }
     let next: Option<(u64, Show)> = .None
     for i in 0..std.num.min(LOOK, b.rows.len()) {
         let n = (b.featured + i) % b.rows.len()
@@ -228,7 +289,7 @@ fn Board.head(b: Board, now: i64) -> heparin.canvas.Canvas needs { std.sys.Clock
     // The sky, and the bar at the top of the screen.
     for y in 0..TOP { c.box(0, y, WIDE, 1, heparin.canvas.SKY + (y * heparin.canvas.STEPS / TOP).to_u8()) }
     c.box(0, 0, WIDE, heparin.canvas.BAR, heparin.canvas.WHITE)
-    c.write(l, 8, 2, "Heparin release ${heparin.VERSION}.  ${b.rows.len()} channels", heparin.canvas.BLUE)
+    c.write(l, 8, 2, "Heparin release ${heparin.VERSION}.  ${count(b.rows.len())}", heparin.canvas.BLUE)
     c.order(WIDE - 46, 0)
 
     let t = moment(now)
@@ -242,21 +303,22 @@ fn Board.head(b: Board, now: i64) -> heparin.canvas.Canvas needs { std.sys.Clock
 
     let left = EDGE * 2 + CLOCK
     let wide = WIDE - EDGE - left
-    let (x, room) = (left + 10, wide - 20)
+    let seen = b.photo.len() > 0
+    let (x, room) = (left + 10, if seen { wide - 26 - PHOTO_WIDE } else { wide - 20 })
     if b.card is .Some((n, s)) {
         c.window(l, left, WINDOWS, wide, TALL, "On now: ${b.rows[n].number} ${b.rows[n].name}")
         if l.width(s.title) * 2 <= room { c.write(l, x, 45, s.title, heparin.canvas.WHITE, 2) } else {
             let lines = l.wrap(s.title, room, 2)
             for i in 0..lines.len() { c.write(l, x, (if lines.len() == 1 { 54 } else { 46 }) + i * heparin.letters.LINE, lines[i], heparin.canvas.WHITE) }
         }
-        let when = "${b.time(s.from)} - ${b.time(s.to)}"
+        let when = if s.from == 0 { "Live" } else { "${b.time(s.from)} - ${b.time(s.to)}" }
         c.write(l, x, 82, when, heparin.canvas.ORANGE)
         // How far along it is.
-        let from = x + l.width(when) + 12
-        let long = left + wide - 10 - from
-        c.framed(from, 82, long, 14, heparin.canvas.BLUE, heparin.canvas.WHITE)
-        c.box(from + 2, 84, ((long - 4).to_i64() * std.num.clamp(now - s.from, 0, s.to - s.from) / std.num.max(s.to - s.from, 1)).to_u64(), 10, heparin.canvas.ORANGE)
-        let lines = l.wrap(s.about, room, 2)
+        let (from, y) = if seen { (x, 104u64) } else { (x + l.width(when) + 12, 82u64) }
+        let long = x + room - from
+        if s.from > 0 { c.framed(from, y, long, 14, heparin.canvas.BLUE, heparin.canvas.WHITE) }
+        if s.from > 0 { c.box(from + 2, y + 2, ((long - 4).to_i64() * std.num.clamp(now - s.from, 0, s.to - s.from) / std.num.max(s.to - s.from, 1)).to_u64(), 10, heparin.canvas.ORANGE) }
+        let lines = if seen { [] } else { l.wrap(s.about, room, 2) }
         for i in 0..lines.len() { c.write(l, x, 100 + i * heparin.letters.LINE, lines[i], heparin.canvas.WHITE) }
     } else {
         // Without a guide there's nothing to show but the channels, so it says what to do about that.
@@ -318,6 +380,7 @@ pub fn Board.picture(mut b: Board, ms: i64, mut out: std.bytes.Bytes) needs { st
         }
     }
     b.drop.picture(ms).shown().onto(mut out, start, WIDE, HIGH, DROP, WINDOWS + heparin.canvas.BAR, heparin.drop.WIDE)
+    if b.photo.len() > 0 { b.photo[0].onto(mut out, start, WIDE, HIGH, PHOTO.0, PHOTO.1, PHOTO_WIDE) }
     b.count += 1
     if rows > SHORT || b.count % 2 == 0 { b.at += 1 }
 }

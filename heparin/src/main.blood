@@ -1,7 +1,7 @@
 namespace heparin
 
 /// Also in `package.blood` and in the app's project. `test/settings_test.py` says when they differ.
-pub const VERSION: str = "0.6.0"
+pub const VERSION: str = "0.7.0"
 
 /// The version, and when this program was built, which tells apart builds of the same version.
 pub fn version(program: str) -> str needs { std.sys.Fs, std.sys.Clock } {
@@ -74,6 +74,9 @@ pub fn main() -> u8 needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.
     }
     if args.len() == 1 && args[0] == "_own" {
         provide { angiogram.Mac, relay.sound.Mac, std.tasks.PoolTasks } { return try { heparin.own.run(std.json.decode<heparin.own.Job>(told()?)?)?; 0 } catch { _ => 1 } }
+    }
+    if args.len() == 1 && args[0] == "_peek" {
+        provide { angiogram.Mac, std.tasks.PoolTasks } { return try { heparin.peek.run(std.json.decode<heparin.peek.Job>(told()?)?)?; 0 } catch { _ => 1 } }
     }
     if args.len() == 1 && args[0] == "_look" {
         provide { angiogram.Mac, std.tasks.PoolTasks } { return try { heparin.folders.look(std.json.decode<heparin.folders.Task>(told()?)?)?; 0 } catch { _ => 1 } }

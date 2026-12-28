@@ -8,7 +8,7 @@ const MS: u64 = 1000000
 pub const DAYS: i64 = 3
 const DAY: i64 = 86400
 /// Very short films would make a very long plan. It then only goes on for a day.
-const MOST_AIRINGS: u64 = 3000
+const MOST_AIRINGS: u64 = 8000
 /// When the files change, this much of the plan stays as it is.
 const KEEP: i64 = 10800
 const MOST_FILES: u64 = 20000
@@ -38,6 +38,9 @@ pub struct File {
     /// Why it can't be shown, or nothing.
     why: str = "",
     looked: i64 = 0,
+    /// Where it can be interrupted, in ms, and for breaks how many minutes apart that was looked for.
+    cuts: Vec<u64> = [],
+    cut_for: u64 = 0,
 }
 
 @derive(std.Json)
@@ -48,15 +51,37 @@ pub struct Airing {
     title: str,
     sub: str = "",
     episode: str = "",
-    /// All files are shown once before any comes again.
+    /// Nothing for a film, `part` for more of it after a break, `extra` for an ad or a trailer, and `gap` when there's only the time until the next film.
+    kind: str = "",
+    /// Whose turn it was, and in which round: all files are shown once before any comes again. `turn` is 1 if it came earlier than
+    /// that because it fits, and 2 if it was there before.
+    key: str = "",
     round: u64 = 0,
+    turn: u64 = 0,
+    /// When the time began that it was shown for, or 0.
+    slot: i64 = 0,
+    /// How long the file is, and which part of it this is, from `skip` to `stop`, in ms. With 0 it goes on to the end.
+    ms: u64 = 0,
+    skip: u64 = 0,
+    stop: u64 = 0,
 }
+
+/// One more folder for a channel. Its files are in the plan as `name//file`, which is never the path of one in the first folder.
+@derive(std.Json, Eq)
+pub struct Root { name: str, path: str }
 
 @derive(std.Json)
 pub struct Plan {
     folder: str = "",
-    shuffle: bool = false,
+    /// The settings that it was made with.
+    way: heparin.Folder = heparin.Folder {},
     files: Vec<File> = [],
+    more: Vec<Root> = [],
+    /// The trailers, and the folder they're in.
+    extras: Vec<File> = [],
+    trailers: str = "",
+    /// How far each show was before the airings that are still here.
+    marks: Vec<Mark> = [],
     airings: Vec<Airing> = [],
 }
 
@@ -74,12 +99,39 @@ pub struct State {
     out: Vec<str> = [],
     outs: u64 = 0,
     why: str = "",
+    /// What can have a time of its own, and how many trailers there are.
+    shows: Vec<str> = [],
+    inside: Vec<str> = [],
+    extras: u64 = 0,
+    notes: Vec<str> = [],
 }
 
 pub fn id(path: str) -> str { "own-${heparin.lineup.mark(path)}" }
 pub fn guide(path: str) -> str { "heparin.${id(path)}" }
 /// Whether this program makes a channel itself, so that the provider has nothing to do with it.
 pub fn is_made(id: str) -> bool { id == heparin.board.ID || id.starts_with("own-") }
+
+/// Where a channel's logo is kept. It's a copy, so that it can be shown when the folder's disk isn't there.
+pub fn logo(id: str) -> str { "logo-$id.png" }
+
+/// Takes over the logo of a folder. Says what's wrong with it, or nothing.
+fn take_logo(folder: str, id: str, chosen: str, path: str) -> str needs { std.sys.Fs } {
+    let to = "$folder/${logo(id)}"
+    let from = if chosen != "" { chosen.clone() } else { "$path/logo.png" }
+    let size = try { std.sys.Fs.stat(std.sys.Fs.resolve(from)?)?.len } catch { std.sys.IoError { .. } => 0 }
+    if size == 0 {
+        // Without its disk, or its folder, it stays.
+        if chosen == "" { try { let _ = std.sys.Fs.list(path)?; std.sys.Fs.remove(to)? } catch { std.sys.IoError { .. } => () } }
+        return if chosen == "" { "" } else { "The logo isn't there, or it can't be read." }
+    }
+    if size > 8388608 { return "The logo is larger than 8 MB." }
+    try {
+        let d = std.sys.Fs.read(from)?
+        let _ = heparin.png.read(d)?
+        if (std.sys.Fs.read(to) ?? []) != d { std.sys.Fs.write_atomic(to, d)? }
+        ""
+    } catch { heparin.png.Bad { why } => "The logo can't be shown: $why.", std.sys.IoError { .. } => "The logo can't be read." }
+}
 
 fn place(folder: str, id: str) -> str { "$folder/$id.json" }
 
@@ -196,7 +248,7 @@ fn is_half(w: str) -> bool { among(" web h dvd 4k nf amzn proper internal ", w)
 }
 
 /// The parts of a path.
-fn parts(path: str) -> Vec<str> { let out: Vec<str> = []; for p in path.split("/") { out.push(p.clone()) }; out }
+fn parts(path: str) -> Vec<str> { let out: Vec<str> = []; for p in path.split("/") { if p != "" { out.push(p.clone()) } }; out }
 pub fn last(path: str) -> str { let all = parts(path); if all.len() == 0 { "" } else { all[all.len() - 1].clone() } }
 
 /// A name as people write it: without dots and lines for spaces, and without what comes after the title.
@@ -255,64 +307,6 @@ fn titled(path: str) -> (str, str, str) {
 
 fn seconds(f: File) -> i64 { ((f.ms + 999) / 1000).to_i64() }
 
-/// The files that can be shown, in the order of a round, with what they're sorted by.
-fn order(p: Plan, round: u64) -> Vec<(str, u64)> {
-    let out: Vec<(str, u64)> = []
-    for i in 0..p.files.len() {
-        let f = p.files[i].clone()
-        if f.why == "" && f.ms > 0 { out.push((if p.shuffle { heparin.lineup.mark("$round/${f.path}") } else { sorting(f.path) }, i)) }
-    }
-    out.sort_by { a, b => a.0.cmp(b.0) }
-    out
-}
-
-/// Goes on with the plan until some days from `now`. With `changed`, most of what was to come is planned anew.
-pub fn Plan.extend(mut p: Plan, now: i64, changed: bool) {
-    let good = Map.new<str, i64>()
-    for f in p.files { if f.why == "" && f.ms > 0 { good.insert(f.path.clone(), seconds(f)) } }
-    let kept: Vec<Airing> = []
-    for a in p.airings {
-        // What was on today can still be looked up.
-        if a.to < now - DAY / 4 { continue }
-        if a.to > now && (good.lookup(a.file) != .Some(a.to - a.from) || (changed && a.from >= now + KEEP)) { break }
-        kept.push(a.clone())
-    }
-    p.airings = move kept
-    if good.len() == 0 { return }
-    let at = now
-    let round: u64 = 0
-    let last = ""
-    if p.airings.len() > 0 {
-        let a = p.airings[p.airings.len() - 1].clone()
-        at = std.num.max(at, a.to)
-        round = a.round
-        last = a.file.clone()
-    }
-    let row = order(p, round)
-    let next: u64 = 0
-    if last != "" {
-        let key = if p.shuffle { heparin.lineup.mark("$round/$last") } else { sorting(last) }
-        while next < row.len() && row[next].0.cmp(key) != .Greater { next += 1 }
-    }
-    let count: u64 = p.airings.len()
-    while at < now + DAYS * DAY && (count < MOST_AIRINGS || at < now + DAY) {
-        if next >= row.len() {
-            round += 1
-            row = order(p, round)
-            next = 0
-            if row.len() > 1 && p.files[row[0].1].path == last { next = 1 }
-        }
-        let f = p.files[row[next].1].clone()
-        next += 1
-        let (title, sub, episode) = titled(f.path)
-        let to = at + seconds(f)
-        p.airings.push(Airing { file: f.path.clone(), from: at, to, title, sub, episode, round })
-        last = f.path.clone()
-        at = to
-        count += 1
-    }
-}
-
 /// What's on at a moment.
 pub fn Plan.at(p: Plan, now: i64) -> Option<Airing> {
     for a in p.airings { if a.from <= now && now < a.to { return .Some(a.clone()) } }
@@ -320,12 +314,12 @@ pub fn Plan.at(p: Plan, now: i64) -> Option<Airing> {
 }
 
 @derive(std.Json)
-pub struct Task { files: Vec<str> }
+pub struct Task { files: Vec<str>, breaks: u64 = 0 }
 /// What a file turned out to be.
 @derive(std.Json)
-struct Seen { ms: u64 = 0, why: str = "" }
+struct Seen { ms: u64 = 0, why: str = "", cuts: Vec<u64> = [] }
 
-fn one(path: str) -> Seen needs { std.sys.Fs, std.tasks.Tasks, angiogram.Mac } {
+fn one(path: str, breaks: u64) -> Seen needs { std.sys.Fs, std.tasks.Tasks, std.sys.Clock, angiogram.Mac } {
     try {
         let r = films.reader.open(path)?
         let ms = std.num.max(r.length.to_i64(), 0).to_u64() / MS
@@ -338,13 +332,13 @@ fn one(path: str) -> Seen needs { std.sys.Fs, std.tasks.Tasks, angiogram.Mac } {
         p.seek((ms / 10 * MS).to_i64())
         let got = p.next().is_some()
         p.close()
-        if got { Seen { ms } } else { Seen { why: "its pictures can't be decoded" } }
+        if got { Seen { ms, cuts: heparin.breaks.find(path, ms, breaks)? } } else { Seen { why: "its pictures can't be decoded" } }
     } catch { films.pcm.Error { why } => Seen { why } }
 }
 
 /// Looks at files, one after the other, and says a line for each. It's a program of its own, as a damaged file can end it.
-pub fn look(task: Task) needs { std.sys.Fs, std.tasks.Tasks, angiogram.Mac, std.sys.Stdio } fails { std.sys.IoError } {
-    for f in task.files { std.sys.Stdio.write_out("${std.json.encode(one(f))}\n")? }
+pub fn look(task: Task) needs { std.sys.Fs, std.tasks.Tasks, std.sys.Clock, angiogram.Mac, std.sys.Stdio } fails { std.sys.IoError } {
+    for f in task.files { std.sys.Stdio.write_out("${std.json.encode(one(f, task.breaks))}\n")? }
 }
 
 /// One of the programs that look at files, and which it's at.
@@ -353,7 +347,7 @@ struct Eye { child: std.sys.IoChild, line: std.bytes.Bytes, files: Vec<u64>, nex
 fn take(mut v: Vec<Eye>, i: u64) -> Option<Eye> { try { .Some(v.swap_remove(i)?) } catch { std.NotFound {} => .None } }
 
 /// Looks at those `wanted` of the files, until it's `until`. Those that it didn't get to stay as they were, with nothing in `looked`.
-fn see(root: str, mut files: Vec<File>, wanted: Vec<u64>, until: u64) needs { std.sys.Process, std.sys.Clock } {
+fn see(root: str, mut files: Vec<File>, wanted: Vec<u64>, breaks: u64, until: u64) needs { std.sys.Process, std.sys.Clock } {
     let program = std.sys.Process.self_path() ?? ""
     let now = std.sys.Clock.wall().ns / 1000000000
     let eyes = Vec.new_linear<Eye>()
@@ -366,7 +360,7 @@ fn see(root: str, mut files: Vec<File>, wanted: Vec<u64>, until: u64) needs { st
             while some.len() < BATCH && rest.len() > 0 { some.push(rest.pop() ?? 0) }
             let names: Vec<str> = []
             for i in some { names.push("$root/${files[i].path}") }
-            let .Some(c) = heparin.front.start(program, ["_look"], std.json.encode(Task { files: names })) else { rest.clear(); break }
+            let .Some(c) = heparin.front.start(program, ["_look"], std.json.encode(Task { files: names, breaks })) else { rest.clear(); break }
             eyes.push_linear(Eye { child: move c, line: std.bytes.Bytes.new(), files: some, since: time })
         }
         if eyes.len() == 0 { break }
@@ -380,6 +374,8 @@ fn see(root: str, mut files: Vec<File>, wanted: Vec<u64>, until: u64) needs { st
                 files[k].ms = s.ms
                 files[k].why = s.why
                 files[k].looked = now
+                files[k].cuts = s.cuts.clone()
+                files[k].cut_for = breaks
                 eyes[i].next += 1
                 eyes[i].since = std.sys.Clock.now()
             }
@@ -390,8 +386,13 @@ fn see(root: str, mut files: Vec<File>, wanted: Vec<u64>, until: u64) needs { st
             std.sys.IoChild.abort(move child)
             // It was at this one when it ended.
             if next < all.len() {
-                files[all[next]].ms = 0
-                files[all[next]].why = if ended { BROKE } else { TOO_SLOW }
+                // If all was well before, only looking for breaks was too much. They're where they were asked for then.
+                files[all[next]].cuts.clear()
+                files[all[next]].cut_for = breaks
+                if files[all[next]].ms == 0 || files[all[next]].why != "" {
+                    files[all[next]].ms = 0
+                    files[all[next]].why = if ended { BROKE } else { TOO_SLOW }
+                }
                 files[all[next]].looked = now
                 for k in next + 1..all.len() { rest.push(all[k]) }
             }
@@ -401,53 +402,157 @@ fn see(root: str, mut files: Vec<File>, wanted: Vec<u64>, until: u64) needs { st
     Vec.drain_with(move eyes) { move e => { let Eye { child, .. } = move e; std.sys.IoChild.abort(move child) } }
 }
 
-/// Looks at a folder and goes on with its plan. What's new for the log goes into `news`.
-pub fn renew(folder: str, f: heparin.Folder, path: str, until: u64, mut news: Vec<str>) -> (Plan, State) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+fn is_among(all: Vec<Root>, r: Root) -> bool { for x in all { if x == r { return true } }; false }
+
+/// Where a file of the plan is.
+pub fn Plan.path_of(p: Plan, a: Airing) -> str {
+    if a.kind == "extra" { return "${p.trailers}/${a.file}" }
+    for r in p.more { if a.file.starts_with("${r.name}//") { return "${r.path}/${a.file[r.name.len() + 2..]}" } }
+    "${p.folder}/${a.file}"
+}
+
+/// What of the settings the plan depends on.
+fn way(f: heparin.Folder) -> str { "${f.shuffle} ${f.every} ${f.trailers} ${f.breaks} ${f.break_length} ${std.json.encode(f.more)} ${std.json.encode(f.slots)}" }
+
+/// Finds the films in `path`, and looks at those that are new. Returns whether any are new or gone, or nothing if the folder isn't
+/// there.
+fn scan(path: str, mut been: Set<str>, name: str, breaks: u64, mut files: Vec<File>, until: u64, mut state: State, mut news: Vec<str>) -> Option<bool> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let now = std.sys.Clock.wall().ns / 1000000000
+    let found: Vec<File> = []
+    let there = try { let s = std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?; let _ = been.insert("${s.dev}/${s.inode}"); collect(path, "", 8, mut been, mut found, mut state.others)?; true } catch { std.sys.IoError { .. } => false }
+    if !there { return .None }
+    found.sort_by { a, b => sorting(a.path).cmp(sorting(b.path)) }
+    let had = Map.new<str, u64>()
+    for i in 0..files.len() { had.insert(files[i].path.clone(), i) }
+    let wanted: Vec<u64> = []
+    let (before, recut): (u64, u64) = (0, 0)
+    for i in 0..found.len() {
+        if had.lookup(found[i].path) is .Some(k) {
+            let old = files[k].clone()
+            let again = (old.why == BROKE || old.why == TOO_SLOW) && now > old.looked + AGAIN
+            if old.size == found[i].size && old.changed == found[i].changed && old.looked > 0 && !again {
+                before += 1
+                // Its breaks may still have to be found.
+                let cut = breaks == 0 || old.cut_for == breaks || old.why != ""
+                found[i] = old
+                if cut { continue }
+                recut += 1
+            }
+        }
+        wanted.push(i)
+    }
+    let changed = before != files.len() || wanted.len() > 0
+    see(path, mut found, wanted, breaks, until)
+    let left: u64 = 0
+    for i in wanted {
+        if found[i].looked == 0 || (breaks > 0 && found[i].cut_for != breaks) { left += 1 } else if found[i].why != "" { news.push("$name: ${found[i].path} is left out: ${found[i].why}") }
+    }
+    let n = wanted.len() - left
+    if n > 0 { news.push("$name: looked at $n ${if recut > 0 { "" } else { "new " }}${if n == 1 { "file" } else { "files" }}${if breaks > 0 { " and where they can be interrupted" } else { "" }}${if left > 0 { ", and there are $left more" } else { "" }}") }
+    state.left += left
+    files = move found
+    .Some(changed)
+}
+
+/// Looks at a folder and goes on with its plan. What's new for the log goes into `news`. `home` stands for `~`.
+pub fn renew(folder: str, f: heparin.Folder, home: str, until: u64, mut news: Vec<str>) -> (Plan, State) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let id = id(f.path)
+    let path = heparin.at_home_in(home, f.path)
+    let trailers = heparin.at_home_in(home, f.trailers)
     let p = load(folder, id)
     let state = State { path: f.path.clone() }
     let now = std.sys.Clock.wall().ns / 1000000000
     // Another folder altogether.
     if p.folder != path { p = Plan { folder: path.clone() } }
-    let found: Vec<File> = []
-    let been = Set.new<str>()
-    let there = try { let s = std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?; been.insert("${s.dev}/${s.inode}"); collect(path, "", 8, mut been, mut found, mut state.others)?; true } catch { std.sys.IoError { .. } => false }
-    let changed = p.shuffle != f.shuffle
-    p.shuffle = f.shuffle
-    if there {
-        found.sort_by { a, b => sorting(a.path).cmp(sorting(b.path)) }
-        let had = Map.new<str, u64>()
-        for i in 0..p.files.len() { had.insert(p.files[i].path.clone(), i) }
-        let wanted: Vec<u64> = []
-        let before: u64 = 0
-        for i in 0..found.len() {
-            if had.lookup(found[i].path) is .Some(k) {
-                let old = p.files[k].clone()
-                let again = (old.why == BROKE || old.why == TOO_SLOW) && now > old.looked + AGAIN
-                if old.size == found[i].size && old.changed == found[i].changed && old.looked > 0 && !again { found[i] = old; before += 1; continue }
-            }
-            wanted.push(i)
+    if p.trailers != trailers { p.extras.clear(); p.trailers = trailers.clone() }
+    let keep: Option<i64> = .None
+    let roots: Vec<Root> = [Root { name: "", path: path.clone() }]
+    for m in f.more {
+        let at = heparin.at_home_in(home, m)
+        let (name, n) = (last(at), 1u64)
+        // Two shows may both have a folder that's called Season 1.
+        loop {
+            let free = true
+            for r in roots { if r.name == name { free = false } }
+            if free { break }
+            n += 1
+            name = "${last(at)} $n"
         }
-        if before != p.files.len() || wanted.len() > 0 { changed = true }
-        see(path, mut found, wanted, until)
-        for i in wanted {
-            if found[i].looked == 0 { state.left += 1 } else if found[i].why != "" { news.push("${f.name}: ${found[i].path} is left out: ${found[i].why}") }
-        }
-        if wanted.len() > state.left { news.push("${f.name}: looked at ${wanted.len() - state.left} new ${if wanted.len() - state.left == 1 { "file" } else { "files" }}${if state.left > 0 { ", and there are ${state.left} more" } else { "" }}") }
-        p.files = move found
-    } else {
-        state.why = "the folder isn't there, or it can't be read"
+        roots.push(Root { name, path: at })
     }
+    let been = Set.new<str>()
+    // The trailers can be in a folder inside that of the films, and aren't films then.
+    if trailers != "" { try { let s = std.sys.Fs.stat(std.sys.Fs.resolve(trailers)?)?; let _ = been.insert("${s.dev}/${s.inode}") } catch { std.sys.IoError { .. } => () } }
+    let breaks = if trailers == "" { 0 } else { f.breaks }
+    let all: Vec<File> = []
+    for r in roots {
+        let front = if r.name == "" { "" } else { "${r.name}//" }
+        let had: Vec<File> = []
+        // A folder that has another one's name now is a new one.
+        if r.name == "" || is_among(p.more, r) {
+            for x in p.files { if if front == "" { !x.path.contains("//") } else { x.path.starts_with(front) } { let y = x.clone(); y.path = x.path[front.len()..].clone(); had.push(y) } }
+        }
+        let label = if r.name == "" { f.name.clone() } else { "${f.name}, ${r.name}" }
+        if scan(r.path, mut been, label, breaks, mut had, until, mut state, mut news) is .Some(changed) { if changed { keep = .Some(KEEP) } } else if roots.len() == 1 { state.why = "the folder isn't there, or it can't be read" } else { state.notes.push("The folder ${r.path} isn't there, or it can't be read.") }
+        for x in had { let y = x.clone(); y.path = "$front${x.path}"; all.push(y) }
+    }
+    all.sort_by { a, b => sorting(a.path).cmp(sorting(b.path)) }
+    p.files = move all
+    let _ = roots.remove(0) ?? Root { name: "", path: "" }
+    p.more = move roots
+    if trailers != "" {
+        let there = State { path: trailers.clone() }
+        if scan(trailers, mut Set.new<str>(), "Ads and trailers for ${f.name}", 0, mut p.extras, until, mut there, mut news) is .Some(changed) { if changed { keep = .Some(KEEP) } } else { state.notes.push("The folder with ads or trailers isn't there, or it can't be read.") }
+        state.left += there.left
+        for x in p.extras { if x.why == "" && x.ms > 0 { state.extras += 1 } }
+    }
+    let logo = take_logo(folder, id, heparin.at_home_in(home, f.logo), path)
+    if logo != "" { state.notes.push(logo) }
+    // Whoever changes how it goes wants to see that soon.
+    // Up to version 0.6 a plan didn't say how it was made, and there was only the order.
+    if p.way.path == "" && p.airings.len() > 0 { p.way.shuffle = f.shuffle }
+    let new_way = way(p.way) != way(f)
+    if new_way { keep = .Some(0) }
+    p.way = f.clone()
+    let (shows, inside) = (Set.new<str>(), Set.new<str>())
     for x in p.files {
         if x.why != "" {
             state.outs += 1
-            if state.out.len() < 50 { state.out.push("${x.path}: ${x.why}") }
-        } else if x.ms > 0 { state.films += 1; state.seconds += x.ms / 1000 }
+            if state.out.len() < 50 { state.out.push("${x.path.replace("//", "/")}: ${x.why}") }
+        } else if x.ms > 0 {
+            state.films += 1
+            state.seconds += x.ms / 1000
+            let (title, _, episode) = titled(x.path)
+            if episode != "" && state.shows.len() < 500 && shows.insert(heparin.m3u.lower(title)) { state.shows.push(title) }
+            let all = parts(x.path)
+            if all.len() > 1 { let at = "${all[0]}/"; if state.inside.len() < 500 && inside.insert(at.clone()) { state.inside.push(at) } }
+        }
     }
     if state.why == "" && state.films == 0 && state.left == 0 { state.why = if p.files.len() == 0 && state.others == 0 { "there are no films in it" } else { "nothing in it can be shown" } }
-    p.extend(now, changed)
+    for s in f.slots {
+        let any = false
+        for x in p.files { if x.why == "" && x.ms > 0 && wanted(s.show, x.path, titled(x.path).0) { any = true; break } }
+        if !any && state.left == 0 { state.notes.push("There's nothing in it for the time of \u{201c}${s.show}\u{201d}, so that time is left out.") }
+    }
+    let end = if p.airings.len() > 0 { p.airings[p.airings.len() - 1].to } else { 0 }
+    let zone = (std.sys.Clock.zone_offset(std.time.Timestamp { ns: now * 1000000000 }) ?? 0) / 1000000000
+    p.extend(now, keep, blocks(f.slots, now), zone)
+    if p.airings.len() > 0 && p.airings[p.airings.len() - 1].to != end { news.push("${f.name}: ${p.said(now)}") }
     try { std.sys.Fs.write_atomic(place(folder, id), std.bytes.of_str(std.json.encode(p)))? } catch { std.sys.IoError { .. } => { state.why = "its plan can't be saved in $folder" } }
     (p, state)
+}
+
+/// The plan in short, for the log.
+fn Plan.said(p: Plan, now: i64) -> str needs { std.sys.Clock } {
+    let (films, timed, extras, pauses, gaps, until): (u64, u64, u64, u64, i64, i64) = (0, 0, 0, 0, 0, now)
+    for a in p.airings {
+        if a.to <= now { continue }
+        until = a.to
+        if a.kind == "part" { pauses += 1 } else if a.kind == "gap" { gaps += a.to - a.from } else if a.kind == "extra" { extras += 1 } else { films += 1; if a.slot != 0 { timed += 1 } }
+    }
+    let t = std.time.Timestamp { ns: until * 1000000000 }
+    let some = "planned until ${std.time.format_civil(std.time.local(t) ?? std.time.utc(t), "%A %H:%M")}: $films films and episodes"
+    "$some${if timed > 0 { ", $timed of them at times of their own" } else { "" }}${if extras > 0 { ", $extras ads and trailers" } else { "" }}${if pauses > 0 { ", $pauses breaks" } else { "" }}${if gaps > 0 { ", and ${(gaps + 59) / 60} min with nothing but what's next" } else { "" }}"
 }
 
 /// What the guide says about a show besides its title.
@@ -481,37 +586,37 @@ fn sample(names: Vec<str>) -> Plan {
 test "a plan goes on where it was" {
     let p = sample(["a.mkv", "b.mkv", "c.mkv"])
     p.files.push(File { path: "bad.mkv", why: "no" })
-    p.extend(1000, false)
+    p.extend(1000, .None, [], 0)
     assert p.airings[0].file == "a.mkv" && p.airings[0].from == 1000 && p.airings[0].to == 4601
     for i in 1..p.airings.len() { assert p.airings[i].from == p.airings[i - 1].to && p.airings[i].file == ["a.mkv", "b.mkv", "c.mkv"][i % 3] }
     let last = p.airings[p.airings.len() - 1].clone()
     assert last.to >= 1000 + DAYS * DAY && last.from < 1000 + DAYS * DAY
     // A day later all that was planned is still the same, and there's more of it.
     let old = p.airings.clone()
-    p.extend(1000 + DAY, false)
+    p.extend(1000 + DAY, .None, [], 0)
     let k: u64 = 0
     while old[k].from != p.airings[0].from { k += 1 }
     for i in k..old.len() { assert old[i].file == p.airings[i - k].file && old[i].from == p.airings[i - k].from }
     assert p.airings.len() > old.len() - k && (p.at(1000 + DAY) ?? old[0].clone()).to > 1000 + DAY
     // After a long time without this program it goes on with the next one, right now.
-    p.extend(1000 + DAY * 40, false)
+    p.extend(1000 + DAY * 40, .None, [], 0)
     assert p.airings[0].from == 1000 + DAY * 40
 }
 
 test "new files and files that are gone" {
     let p = sample(["a.mkv", "c.mkv"])
-    p.extend(0, false)
+    p.extend(0, .None, [], 0)
     p.files.push(File { path: "b.mkv", ms: 600000 })
-    p.extend(0, true)
+    p.extend(0, .Some(KEEP), [], 0)
     // What comes soon stays, and then they're all in turn.
     assert p.airings[0].file == "a.mkv" && p.airings[1].file == "c.mkv" && p.airings[2].file == "a.mkv" && p.airings[3].file == "b.mkv" && p.airings[4].file == "c.mkv"
     // The one that's on now is deleted.
     let _ = p.files.remove(0) ?? File { path: "" }
-    p.extend(200, true)
+    p.extend(200, .Some(KEEP), [], 0)
     assert p.airings[0].from == 200 && p.airings[0].file != "a.mkv"
     for a in p.airings { assert a.file != "a.mkv" }
     p.files.clear()
-    p.extend(300, true)
+    p.extend(300, .Some(KEEP), [], 0)
     assert p.airings.len() == 0
 }
 
@@ -519,8 +624,8 @@ test "in no order, but each once" {
     let names: Vec<str> = []
     for i in 0..20 { names.push("$i.mkv") }
     let p = sample(names)
-    p.shuffle = true
-    p.extend(0, false)
+    p.way.shuffle = true
+    p.extend(0, .None, [], 0)
     let first = Set.new<str>()
     for i in 0..20 { first.insert(p.airings[i].file.clone()) }
     assert first.len() == 20 && p.airings[20].round == 1 && p.airings[20].file != p.airings[19].file
@@ -530,6 +635,6 @@ test "in no order, but each once" {
     // Very short ones don't make it endless.
     let p = sample(["a.mkv"])
     p.files[0].ms = 5000
-    p.extend(0, false)
+    p.extend(0, .None, [], 0)
     assert p.airings.len() < 18000 && p.airings[p.airings.len() - 1].to >= DAY
 }

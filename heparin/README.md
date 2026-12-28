@@ -58,7 +58,8 @@ They're in [`tv.json`](tv.json). The Settings page changes them, or you can do i
 | `keep_free` | Recording stops when fewer gigabytes than this are free, and less is kept to go back. Normally 10 |
 | `guide_channel` | `false` leaves out the guide channel |
 | `guide_music` | A folder with MP3 files to play on it. Without one it's silent |
-| `folders` | Folders with films that are [channels](#channels-from-folders), each with `path`, `name`, `number`, and `shuffle` for no particular order |
+| `guide_picture` | `false` leaves out the live picture on it |
+| `folders` | Folders with films that are [channels](#channels-from-folders), each with `path`, `name`, `number`, and `shuffle` for no particular order. Also `more` folders, `slots` with times (`show`, `days`, `start` and `length` in minutes, `only`), `every` for round starting times, `trailers` for the folder with ads, `breaks` and `break_length` in minutes, `logo`, and `corner` to show that in the picture |
 | `stay_awake` | `true` keeps the Mac from falling asleep while it records, and when something is planned within 24 hours |
 
 What it read is kept in a folder next to the settings, so it starts without the provider too. That folder and the settings can hold your password, so only you can open the folder, and the settings once the page has saved them. Players never get to see the provider's addresses.
@@ -70,6 +71,7 @@ There's no password for players: with `network`, everyone at home can watch.
 Channel 0, "Guide", shows what's on: the time, something that's on now, and all channels going by with the next hour and a half, as on old cable TV, whose guides often came from an Amiga. So it looks like one from 1987, with a chequered drop that spins and bounces next to the clock. It's a channel like the others, so it's in every player, and can be paused and recorded.
 
 - This computer makes it, and only while someone watches. It doesn't count towards `streams`.
+- Every other thing on top has a live picture, if there can be one without another stream from the provider: of channels made of folders, and of those that someone is watching anyway. `src/peek.blood` makes it. It can be turned off (`guide_picture`).
 - Channels without listings are left out, unless none has any. Those that are hidden on the Channels page are, too.
 - Its name and number can be changed on the Channels page, and it can be turned off on the Settings page.
 - Its clock can be some seconds off, as players hold back every channel a little.
@@ -89,7 +91,17 @@ A folder with films or episodes becomes a channel that shows them one after the 
 - This computer makes it, and only while someone watches. It doesn't count towards `streams`.
 - When a film can't be opened, as when its disk is away, the channel says so and tries again each minute.
 
-`src/folders.blood` finds the files and plans, and `src/own.blood` plays them, with [`films`](../films/README.md).
+Under **More folders** a channel gets others besides its first, so with a folder for each show you choose what's on it. The parts of a schedule:
+
+- **Times for shows**: a show, or a folder that ends with `/`, on certain days at a certain time. Without an end it's one film or episode, and the next one the next time. With an end it's a marathon, with as many as fit. "Only at its times" keeps it out of the rest of the day. When what's on before takes longer, the show begins right after it, up to three hours late; films that are too long for the time that's left are put off.
+- **Round starting times**: films begin on the hour, the half hour, or every 5, 10 or 15 minutes.
+- **Ads and trailers** come from a folder of their own and fill the time until the next film. What's left over has a card that says what's next. The guide doesn't list ads.
+- **Breaks inside films**, about every so many minutes and up to so long. Near each one, up to 45 seconds away, it looks for the quietest moment, and for one that's dark, too, as films made for TV have them where their ads were. With round starting times, breaks are made a little shorter when a film is over in time that way.
+- **A logo**: `logo.png` in the first folder, or another PNG file. Players show it with the channel, and it can also be in the corner of the picture, though not on ads.
+
+A changed schedule begins after what's on now. The log says what came of it, such as how many breaks and how much time without anything.
+
+`src/folders.blood` finds the files, `src/schedule.blood` plans, `src/breaks.blood` looks for places for breaks, and `src/own.blood` plays them, with [`films`](../films/README.md).
 
 ## Recording
 
@@ -139,7 +151,6 @@ Some channels send several seconds at once, and then nothing for as long. The pr
 ## What it can't do yet
 
 - Take channels that come as HLS (`.m3u8`). Such channels are in the playlist, but answer with an error.
-- Show things from folders at a certain time, or something between two films.
 - Be watched away from home.
 - Skip ads.
 - Wake a Mac that's asleep.
@@ -153,6 +164,7 @@ Some channels send several seconds at once, and then nothing for as long. The pr
 | `many_test.py [--convert]` | Six channels with two viewers each, an outage, and a channel whose program is killed |
 | `guide_test.py` | The guide channel: start, picture, sound, settings, recording it, and a crash |
 | `own_test.py [play or change]` | Channels from folders: films of all kinds one after the other, sound and picture together, new and missing files, and a crash |
+| `schedule_test.py [plan, play or guide]` | Times for shows, marathons, ads between and inside films, logos, and the live picture in the guide |
 | `trouble_test.py` | Limits, channels that don't work, a provider that's gone, and a crash |
 | `live_test.py [keep, room, tight or taped]` | Going back in live TV, streams for phones, a full disk, making room for other channels, and recordings for phones |
 | `log_test.py` | What the log says about breaks, and what must not be in it |

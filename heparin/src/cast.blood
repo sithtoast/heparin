@@ -23,6 +23,8 @@ pub struct Job {
     music: str = "",
     /// How far ahead of the time it is, so that viewers have all of the delay at once and see the right time.
     ahead_ms: u64 = 6000,
+    /// Where to ask for pictures of channels, or 0 to have none.
+    port: u64 = 0,
 }
 
 /// The stream as it goes out.
@@ -70,8 +72,10 @@ fn Stream.hear(mut s: Stream, p: relay.sound.Packet) {
     relay.convert.packets(b, SOUND, false, mut s.sound, mut s.out)
 }
 
+fn take(mut v: Vec<std.sys.IoChild>) -> Option<std.sys.IoChild> { try { .Some(v.pop_linear()?) } catch { std.NotFound {} => .None } }
+
 /// Whether clocks go to 12 here, by the region that's set for this user.
-fn twelve() -> bool needs { std.sys.Process } {
+pub fn twelve() -> bool needs { std.sys.Process } {
     if preference("AppleICUForce24HourTime") == "1" { return false }
     if preference("AppleICUForce12HourTime") == "1" { return true }
     let place = preference("AppleLocale")
@@ -108,6 +112,11 @@ pub fn run(job: Job) needs { angiogram.Mac, relay.sound.Mac, std.sys.Process, st
     let begun = std.sys.Clock.now()
     let wall = std.sys.Clock.wall().ns / 1000000
     let s = Stream { base: wall * 90, out: std.bytes.Bytes.new() }
+    let program = std.sys.Process.self_path() ?? ""
+    let peeks = Vec.new_linear<std.sys.IoChild>()
+    defer Vec.drain_with(move peeks) { move c => std.sys.IoChild.abort(move c) }
+    let frames = std.bytes.Bytes.new()
+    let shows = ""
     let pixels = std.bytes.Bytes.with_capacity(encoder.picture_size())
     let sound: Vec<f32> = []
     let heard: Vec<relay.sound.Packet> = []
@@ -121,7 +130,25 @@ pub fn run(job: Job) needs { angiogram.Mac, relay.sound.Mac, std.sys.Process, st
         if now > due + (job.ahead_ms + LATE) * MS || jump > 2000 || jump < -2000 { return }
 
         pixels.clear()
-        board.picture(wall + (n * 1000 / RATE).to_i64(), mut pixels)
+        let time = wall + (n * 1000 / RATE).to_i64()
+        if job.port > 0 && board.wants != shows {
+            shows = board.wants.clone()
+            if take(mut peeks) is .Some(c) { std.sys.IoChild.abort(move c) }
+            frames.clear()
+            board.show(.None)
+            if shows != "" { if heparin.front.start(program, ["_peek"], std.json.encode(heparin.peek.Job { folder: job.folder.clone(), id: shows.clone(), port: job.port, ahead_ms: job.ahead_ms })) is .Some(c) { peeks.push_linear(move c) } }
+        }
+        if peeks.len() > 0 {
+            let ended = heparin.front.hear(mut peeks[0], mut frames)
+            // The last one whose time has come.
+            while frames.len() >= heparin.peek.SIZE * 2 && heparin.peek.time_of_next(frames) <= time { frames.consume(heparin.peek.SIZE) }
+            if frames.len() >= heparin.peek.SIZE { if heparin.peek.time_of(frames) <= time { board.show(.Some(frames.view_range(8, heparin.peek.SIZE))); frames.consume(heparin.peek.SIZE) } }
+            if ended && frames.len() < heparin.peek.SIZE {
+                board.show(.None)
+                if take(mut peeks) is .Some(c) { std.sys.IoChild.abort(move c) }
+            }
+        }
+        board.picture(time, mut pixels)
         encoder.push(pixels, n.to_i64() * TICKS)?
         while encoder.take()? is .Some(p) { s.picture(p) }
         sound.clear()
