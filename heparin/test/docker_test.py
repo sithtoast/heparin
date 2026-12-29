@@ -76,8 +76,8 @@ try:
     check(seen["mp4"][0] > 5e5 and seen["mp4"][1] == ["aac", "h264,336"], "and in a browser", seen["mp4"])
     check("mpeg2video,352" in seen["mpeg2"][1] and "h264,368" in seen["ac3"][1] and "ac3" in seen["ac3"][1], "players get other kinds as they are", (seen["mpeg2"], seen["ac3"]))
     log = ask("/api/log", key=key)[1]
-    print("     in a browser, MPEG-2:", seen["wmpeg2"], "\n     and H.264 with AC-3:", seen["wac3"]); check(seen["wac3"][0] > 1e5 and seen["wac3"][1] == ["h264,368"], "H.264 with AC-3 plays in a browser without sound")
-    check(states[0]["stuck"] and not states[1]["stuck"] and states[1]["mute"] and not states[2]["stuck"] and not states[2]["mute"], "and the page is told what can't be converted", states)
+    print("     in a browser, MPEG-2:", seen["wmpeg2"], "\n     and H.264 with AC-3:", seen["wac3"]); check(seen["wac3"][0] > 1e5 and seen["wac3"][1] == ["aac", "h264,368"], "H.264 with AC-3 plays in a browser, with its sound as AAC")
+    check(states[0]["stuck"] and not states[1]["stuck"] and not states[1]["mute"] and not states[2]["stuck"] and not states[2]["mute"], "and the page is told what can't be converted", states)
     print("     the log:", *[l for l in log.splitlines() if "convert" in l or "sound" in l or "macOS" in l][:6], sep="\n       ")
 
     now = int(time.time()); got = ask("/api/record", {"channel": one, "from": now, "to": now + 600, "title": "A test", "exact": True}, key)

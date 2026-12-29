@@ -2,6 +2,10 @@
 
 What's new in each version of Heparin and its app, newest first. Both have the same number.
 
+## 0.25.0 (2026-12-29)
+
+- New: in a container on Linux, channels with Dolby (AC-3 and E-AC-3), MP2 or MP3 sound have sound in browsers and in the app, too. Until now they were silent there. The AAC that this takes comes from an encoder of its own, all in Blood. On a Mac, macOS goes on doing that.
+
 ## 0.24.0 (2026-12-29)
 
 - New: Heparin runs in a container on Linux with an Intel or AMD processor, such as on Unraid. The README says how to build it and set it up. It has everything that needs no converting: playlists, guides, watching, going back, recording, and the pages. It can't convert yet, so there's no guide channel and there are no channels of your own films there, browsers can't show channels in MPEG-2 or HEVC, and they play channels with Dolby or MP2 sound without sound. The page says so when that happens. Other players get all channels as they are. The Mac version still has all of it.

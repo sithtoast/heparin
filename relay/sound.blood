@@ -1,5 +1,5 @@
 /// Sound for browsers. They all play AAC, but most don't play what TV often has: AC-3, E-AC-3 and MP2. Those are decoded here,
-/// by the decoders from Bloodamp, and macOS makes AAC with two channels of them.
+/// by the decoders from Bloodamp, and macOS makes AAC with two channels of them, or Korotkoff where there's no macOS.
 namespace relay.sound
 
 /// Core Audio's `AudioStreamBasicDescription`.
@@ -161,8 +161,10 @@ struct Reader { ac3: Vec<relay.ac3.Decoder>, mp2: Vec<relay.mp3.Layer2>, mp3: Ve
 pub linear struct Maker {
     reader: Reader,
     samples: u64,
+    /// macOS's encoder and the memory it uses, or 0 and Korotkoff's encoder.
     to: u64,
     memory: u64,
+    own: Vec<korotkoff.aac.Encoder>,
     pcm: Vec<f32>,
     /// Packets of AAC so far, and samples that went in.
     made: u64 = 0,
@@ -223,30 +225,35 @@ pub fn listen(kind: Kind, d: [u8], mut out: Vec<f32>) {
     }
 }
 
-/// Opens a converter for frames like `f`, with the first of them. Nothing if it can't be read, or macOS makes no AAC of it.
+/// Opens a converter for frames like `f`, with the first of them. Nothing if it can't be read, or no AAC can be made of it.
 pub fn open(kind: Kind, f: Frame, first: [u8]) -> Option<Maker> needs { Mac } {
-    if !(std.os.target() is .MacOs) { return .None }
     let .Some(read) = reader(kind, f, first) else { return .None }
     open_for(move read, f.rate, f.samples)
 }
 
 fn open_for(move read: Reader, rate: u64, samples: u64) -> Option<Maker> needs { Mac } {
-    if !(std.os.target() is .MacOs) { return .None }
+    let bits: u32 = if rate >= 44100 { 160000 } else if rate >= 32000 { 128000 } else { 64000 }
+    if !(std.os.target() is .MacOs) { return own_for(move read, rate, samples, bits) }
     let plain = Format { rate: rate.to_f64(), id: 1819304813, flags: 9, packet_bytes: 8, packet_frames: 1, frame_bytes: 8, channels: 2, bits: 32, zero: 0 }
     let aac = Format { rate: rate.to_f64(), id: 1633772320, flags: 0, packet_bytes: 0, packet_frames: 1024, frame_bytes: 0, channels: 2, bits: 0, zero: 0 }
     let to: u64 = 0
-    if Mac.new(plain, aac, mut to) != 0 { return .None }
-    let bits: u32 = if rate >= 44100 { 160000 } else if rate >= 32000 { 128000 } else { 64000 }
+    if Mac.new(plain, aac, mut to) != 0 { return own_for(move read, rate, samples, bits) }
     // 'brat'
     let _ = Mac.set(to, 1651663220, 4, mut bits)
     let memory = Mac.reserve(OUT + OUT_SIZE)
     if memory == 0 { let _ = Mac.end(to); return .None }
-    .Some(Maker { reader: move read, samples, to, memory, pcm: [] })
+    .Some(Maker { reader: move read, samples, to, memory, own: [], pcm: [] })
+}
+
+/// The same with the encoder that's all Blood.
+fn own_for(move read: Reader, rate: u64, samples: u64, bits: u32) -> Option<Maker> {
+    let own: Vec<korotkoff.aac.Encoder> = try { [korotkoff.aac.encoder(rate.to_u32(), 2, bits)?] } catch { korotkoff.pcm.Error { .. } => return .None }
+    .Some(Maker { reader: move read, samples, to: 0, memory: 0, own: move own, pcm: [] })
 }
 
 pub fn Maker.close(move m: Maker) needs { Mac } {
     let Maker { to, memory, .. } = move m
-    if !(std.os.target() is .MacOs) { return }
+    if !(std.os.target() is .MacOs) || to == 0 { return }
     let _ = Mac.end(to)
     Mac.give_back(memory)
 }
@@ -278,7 +285,6 @@ pub fn open_plain(rate: u64) -> Option<Maker> needs { Mac } { open_for(Reader { 
 
 /// Converts one frame.
 pub fn Maker.feed(mut m: Maker, data: [u8], mut out: Vec<Packet>) needs { Mac } {
-    if !(std.os.target() is .MacOs) { return }
     m.pcm.clear()
     m.reader.read(data, mut m.pcm)
     // What comes after a damaged frame still has to be on time.
@@ -290,7 +296,6 @@ pub fn Maker.feed(mut m: Maker, data: [u8], mut out: Vec<Packet>) needs { Mac } 
 
 /// Converts sound that's there as numbers, first left and then right, and at most 16384 of both.
 pub fn Maker.feed_plain(mut m: Maker, sound: [f32], mut out: Vec<Packet>) needs { Mac } {
-    if !(std.os.target() is .MacOs) { return }
     m.pcm.clear()
     m.pcm.append_copy(sound[..std.num.min(sound.len(), IN_SIZE / 4)].to_vec())
     m.taken += (m.pcm.len() / 2).to_i64()
@@ -298,6 +303,16 @@ pub fn Maker.feed_plain(mut m: Maker, sound: [f32], mut out: Vec<Packet>) needs 
 }
 
 fn Maker.convert(mut m: Maker, mut out: Vec<Packet>) needs { Mac } {
+    if m.own.len() > 0 {
+        let made: Vec<std.bytes.Bytes> = []
+        m.own[0].feed(m.pcm, mut made)
+        for data in move made {
+            out.push(Packet { data: move data, at: (m.made * 1024).to_i64() - korotkoff.aac.LEAD.to_i64() })
+            m.made += 1
+        }
+        return
+    }
+    if !(std.os.target() is .MacOs) { return }
     let sound = std.bytes.Bytes.with_capacity(m.pcm.len() * 4)
     for v in m.pcm { sound.push_u32_le(v.to_bits()) }
     let b = std.bytes.Bytes.new()
@@ -341,4 +356,24 @@ test "AAC that's called Main" {
         assert is_plain(Frame { profile: 1, ..main }, d)
         assert !is_plain(Frame { profile: 2, ..main }, d)
     }
+}
+
+test "AAC without macOS" {
+    let .Some(m) = own_for(Reader { ac3: [], mp2: [], mp3: [] }, 48000, 0, 160000) else { assert false; return }
+    let sound: Vec<f32> = []
+    for i in 0..6000u64 { let x = (std.f64.sin(i.to_f64() * 0.07) * 0.5).to_f32(); sound.push(x); sound.push(0.0 - x) }
+    let out: Vec<Packet> = []
+    provide { Mac } {
+        m.feed_plain(sound[..5000], mut out)
+        m.feed_plain(sound[5000..], mut out)
+        Maker.close(move m)
+    }
+    // Each says which sample it begins with, and that's where a player finds it.
+    try {
+        let d = korotkoff.aac.decoder(describe(48000, 2))?
+        let back: Vec<f32> = []
+        assert out.len() == 5
+        for i in 0..out.len() { assert out[i].at == i.to_i64() * 1024 - 1024; let _ = d.feed(out[i].data, mut back) }
+        for i in 0..6000u64 { if i % 7 == 0 { assert std.f32.abs(back[2048 + i] - sound[i]) < 0.01 } }
+    } catch { korotkoff.pcm.Error { .. } => assert false }
 }

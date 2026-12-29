@@ -33,7 +33,7 @@ It can't do HDR properly: that comes out with 8 bits and the wrong colours.
 ./relay-bin --web 8090 http://tv.example/channel.ts
 ```
 
-This gives `/stream.mp4`, for a page that uses MediaSource. Only what browsers can't play is converted: video that isn't H.264 or is interlaced, and sound that isn't AAC. MP2, MP3, AC-3 and E-AC-3 are decoded in Blood; macOS makes the AAC. AAC whose headers call it Main or LTP is passed on as plain AAC, which it nearly always is. If it does use prediction, the channel plays without sound and says so.
+This gives `/stream.mp4`, for a page that uses MediaSource. Only what browsers can't play is converted: video that isn't H.264 or is interlaced, and sound that isn't AAC. MP2, MP3, AC-3 and E-AC-3 are decoded in Blood; macOS makes the AAC, or [Korotkoff](../korotkoff) where there's no macOS. AAC whose headers call it Main or LTP is passed on as plain AAC, which it nearly always is. If it does use prediction, the channel plays without sound and says so.
 
 The AC-3, E-AC-3 and MP3 decoders were copied from Bloodamp, which is under the GPL, version 3. MP2 was added here.
 

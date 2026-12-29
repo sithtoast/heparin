@@ -117,10 +117,10 @@ What the one who starts it says goes in variables, and not in that file:
 
 ## In a container on Linux
 
-This is for Linux on x86-64, such as Unraid. It relays, records, keeps the last hour and has all the pages, but **it can't convert yet**, which on a Mac is done with macOS:
+This is for Linux on x86-64, such as Unraid. It relays, records, keeps the last hour and has all the pages, but **it can't convert video yet**, which on a Mac is done with macOS:
 
 - Players such as VLC or an app for M3U lists get every channel as it is.
-- In a browser and in Heparin's own app, channels in H.264 play. With AAC they have sound. With Dolby (AC-3) or MP2 they don't, and the page says so. Channels in MPEG-2 or HEVC don't play there.
+- In a browser and in Heparin's own app, channels in H.264 play, with any sound that TV has: what isn't AAC is converted to it. Channels in MPEG-2 or HEVC don't play there yet, and the page says so.
 - There's no guide channel, and there are no channels from folders. What the settings say about them is kept.
 - The app doesn't find it by itself, and needs its address, such as `192.168.1.20:8090`.
 
@@ -292,7 +292,7 @@ Some channels send several seconds at once, and then nothing for as long. The pr
 
 ## What it can't do yet
 
-- Convert video or sound without macOS, as [in a container](#in-a-container-on-linux).
+- Convert video without macOS, as [in a container](#in-a-container-on-linux).
 - Take channels that come as HLS (`.m3u8`). Such channels are in the playlist, but answer with an error.
 - Be watched away from home.
 - Skip ads.
