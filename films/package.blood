@@ -1,7 +1,7 @@
 /// `films`: opens film files and gives their pictures and sound, whatever they hold, in one size and one kind.
 Package {
     name: "films"
-    version: "0.2.0"
+    version: "0.3.0"
     entry: "films.main"
     deps: [Dep { name: "angiogram", allow_ffi: true }, Dep { name: "korotkoff" }, Dep { name: "korotkoff_lgpl" }]
 }

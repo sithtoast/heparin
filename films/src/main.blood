@@ -79,12 +79,36 @@ priv fn sum(path: str) needs { std.sys.Fs, std.sys.Stdio } fails { korotkoff.pcm
     std.sys.Stdio.write_out("${d.info.note} | $n frames, $bad damaged | $all$after\n")?
 }
 
-/// `films FILE [SECOND]`, `films FILE MS OUT`, or `films --sum FILE`
+/// Says what a film's pictures are, with a checksum of all of them, and of some after two jumps.
+priv fn sum_pictures(path: str) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, angiogram.Chip } fails { korotkoff.pcm.Error, std.sys.IoError } {
+    let p = films.pictures.open(path)?
+    let (n, last, said): (u64, i64, str) = (0, 0, "")
+    let all: u64 = 0xcbf2_9ce4_8422_2325
+    while p.next() is .Some(s) { add_picture(mut all, s); n += 1; last = s.at }
+    said.push("$n pictures, the last at $last, failed ${p.failed} | $all")
+    for part in [2i64, 5] {
+        p.seek(last * part / 7 * 100 / 9 * 1000)
+        let sum: u64 = 0xcbf2_9ce4_8422_2325
+        for _ in 0..10u64 { let .Some(s) = p.next() else { break }; add_picture(mut sum, s) }
+        said.push(" $sum")
+    }
+    p.close()
+    std.sys.Stdio.write_out("$said\n")?
+}
+
+@overflow(wrap)
+priv fn add_picture(mut sum: u64, s: films.pictures.Shot) {
+    for x in [s.w, s.h, (s.at + (1i64 << 60)).to_u64()] { sum = (sum ^ x) * 0x100_0000_01b3 }
+    let d: [u8] = s.pixels
+    for x in d { sum = (sum ^ x.to_u64()) * 0x100_0000_01b3 }
+}
+
+/// `films FILE [SECOND]`, `films FILE MS OUT`, `films --sum FILE`, or `films --pictures FILE`
 pub fn main() -> u8 needs { std.sys.Host } {
     let args = std.os.args()
-    if args.len() == 0 || args.len() > 3 { std.sys.Stdio.eprintln("usage: films FILE [SECOND], films FILE MS OUT, or films --sum FILE"); return 2 }
+    if args.len() == 0 || args.len() > 3 { std.sys.Stdio.eprintln("usage: films FILE [SECOND], films FILE MS OUT, films --sum FILE, or films --pictures FILE"); return 2 }
     provide { std.tasks.PoolTasks, angiogram.Chip } {
-        try { if args.len() == 2 && args[0] == "--sum" { sum(args[1])?; return 0 }; if args.len() == 3 { save(args[0], (std.num.parse_u64(args[1]) ?? 0).to_i64(), args[2])?; return 0 }; look(args[0], if args.len() == 2 { (std.num.parse_u64(args[1]) ?? 0).to_i64() } else { 0 })?; 0 } catch {
+        try { if args.len() == 2 && args[0] == "--sum" { sum(args[1])?; return 0 }; if args.len() == 2 && args[0] == "--pictures" { sum_pictures(args[1])?; return 0 }; if args.len() == 3 { save(args[0], (std.num.parse_u64(args[1]) ?? 0).to_i64(), args[2])?; return 0 }; look(args[0], if args.len() == 2 { (std.num.parse_u64(args[1]) ?? 0).to_i64() } else { 0 })?; 0 } catch {
             korotkoff.pcm.Error { why } => { std.sys.Stdio.eprintln("it can't be played: $why"); 1 },
             std.sys.IoError { .. } => 1,
         }

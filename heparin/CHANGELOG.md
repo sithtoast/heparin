@@ -2,6 +2,10 @@
 
 What's new in each version of Heparin and its app, newest first. Both have the same number.
 
+## 0.29.0 (2026-12-29)
+
+- Changed: the decoders for AV1, VP9, VP8 and H.265 without a video chip are part of Angiogram now, which is 0.5.0, and no longer of films. Your films look the same, to the last bit.
+
 ## 0.28.0 (2026-12-29)
 
 - Changed: films with AAC+ sound (HE-AAC) have their high tones now, and those with version 2 of it are in stereo. Until now they sounded dull.
