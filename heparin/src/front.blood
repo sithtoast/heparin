@@ -13,6 +13,10 @@ const TURN: u64 = 1048576
 const MOST_CLIENTS: u64 = 500
 /// The most that a change may say.
 const MOST_BODY: u64 = 4194304
+/// And for a PDF file.
+const MOST_FILE: u64 = 20971520
+/// How long reading one may take, in milliseconds.
+const READING: u64 = 40000
 /// Marks the listener that only this computer reaches.
 const LOG_PIECE: u64 = 400000
 const MOST_NOTES: u64 = 120
@@ -147,6 +151,11 @@ pub linear struct Front {
     /// The ideas with the user's own tags, and what they were made of.
     ideas_of: str = "",
     ideas_text: str = "",
+    /// Reads a list of channel numbers: the program, what it said, since when, and which one it is.
+    counter: Vec<std.sys.IoChild>,
+    counted: std.bytes.Bytes,
+    counted_since: u64 = 0,
+    counts: u64 = 0,
     painters: Vec<Painter>,
     /// Pictures that couldn't be had, and when that was.
     artless: Map<str, u64>,
@@ -369,11 +378,15 @@ struct Move { id: str, number: str }
 struct Count { ids: Vec<str>, from: u64 }
 @derive(std.Json)
 struct Groups { groups: Vec<str>, hidden: bool }
+@derive(std.Json)
+struct Numbers { numbers: Vec<heparin.lineup.Kept> }
+@derive(std.Json)
+struct Look { text: str, way: str = "", pick: u64 = 0, from: str = "all" }
 
 fn Front.may_change(f: Front, c: Client) -> bool { f.settings.manage_from_network || c.own }
 
 /// The channels for the page. Without `all`, those that are hidden are left out, and what was changed.
-fn Front.list(f: Front, c: Client, all: bool, here: str) -> str {
+fn Front.list(f: Front, c: Client, all: bool, here: str) -> str needs { std.sys.Fs } {
     let out = std.bytes.Bytes.with_capacity(f.rows.len() * 200 + 200)
     let may = f.may_change(c)
     out.push_str("{\"version\":${f.version},\"may_change\":$may,\"may_set\":${c.own},\"rewind\":${f.settings.rewind},\"set_up\":${f.settings.playlists().len() > 0 || f.settings.folders.len() > 0},\"reading\":${f.job.len() > 0 && !f.quick},\"channels\":[")
@@ -403,7 +416,7 @@ fn Front.list(f: Front, c: Client, all: bool, here: str) -> str {
         // Their names, but not their addresses, as others may see this.
         let lists: Vec<str> = []
         for p in f.settings.playlists() { lists.push("[${std.json.encode(p.tag)},${std.json.encode(if p.tag == "" { "First playlist" } else { p.name.clone() })}]") }
-        out.push_str(",\"playlists\":[${std.text.join(lists, ",")}]")
+        out.push_str(",\"playlists\":[${std.text.join(lists, ",")}],\"numbers_before\":${std.sys.Fs.exists("${f.folder}/numbers-before.json") ?? false}")
         out.push_str(",\"hidden_groups\":${std.json.encode(f.edits.hidden_groups)},\"report\":${std.json.encode(f.report)}")
     }
     out.push_str("}\n")
@@ -423,11 +436,75 @@ fn Front.take(mut f: Front, path: str, body: str, now: u64) -> str needs { std.s
             "/api/move" => { let m = std.json.decode<Move>(body)?; f.edits.move_to(f.base, m.id, m.number) },
             "/api/count" => { let m = std.json.decode<Count>(body)?; f.edits.count_from(f.base, m.ids, m.from) },
             "/api/groups" => { let m = std.json.decode<Groups>(body)?; f.edits.groups(f.base, m.groups, m.hidden); "" },
+            "/api/numbers" => {
+                let m = std.json.decode<Numbers>(body)?
+                let was = f.edits.numbers()
+                let why = f.edits.number_these(f.base, m.numbers)
+                if why == "" {
+                    std.sys.Fs.write_atomic("${f.folder}/numbers-before.json", std.bytes.of_str(std.json.encode(was)))?
+                    f.log.add(false, "", "${m.numbers.len()} channels got their numbers from a list")
+                }
+                why
+            },
+            "/api/numbers/back" => {
+                let was = std.json.decode<Vec<heparin.lineup.Kept>>(std.sys.Fs.read_text("${f.folder}/numbers-before.json")?)?
+                f.edits.go_back(f.base, was)
+                std.sys.Fs.remove("${f.folder}/numbers-before.json")?
+                f.log.add(false, "", "channels have the numbers again that they had before the list")
+                ""
+            },
             _ => "there's no such change",
         }
     } catch { _ => "that isn't a change" }
     if why != "" { f.edits = heparin.refresh.changes(f.folder); return why }
     f.changed(now)
+}
+
+/// Starts reading a list of channel numbers in a program of its own, as it can take a while, and the file comes from anywhere.
+/// Says which one it is, or 0 if it can't be started.
+fn Front.start_count(mut f: Front, move job: heparin.numbers.Job, now: u64) -> u64 needs { std.sys.Process } {
+    if f.take_counter() is .Some(c) { std.sys.IoChild.abort(move c) }
+    f.counted.clear()
+    f.counted_since = now
+    f.counts += 1
+    let .Some(c) = start(f.program, ["_numbers"], std.json.encode(job)) else { return 0 }
+    f.counter.push(move c)
+    f.counts
+}
+
+fn Front.take_counter(mut f: Front) -> Option<std.sys.IoChild> { try { .Some(f.counter.pop_linear()?) } catch { std.NotFound {} => .None } }
+
+/// Sees whether that's done, and ends it when it takes too long.
+fn Front.see_count(mut f: Front, now: u64) needs { std.sys.Process } {
+    if f.counter.len() == 0 { return }
+    let ended = hear(mut f.counter[0], mut f.counted)
+    if !ended && now < f.counted_since + READING * MS { return }
+    if f.take_counter() is .Some(c) { std.sys.IoChild.abort(move c) }
+    if !ended || f.counted.len() == 0 {
+        f.counted.clear()
+        f.counted.push_str("{\"why\":\"${if ended { "it's damaged, or of a kind that can't be read" } else { "it takes too long to read" }}\"}")
+    }
+}
+
+/// What came of it, for the page that asked.
+fn Front.count_said(f: Front, which: str) -> str {
+    if which != "${f.counts}" { return "{\"why\":\"someone else is reading a list now. Try it again\"}\n" }
+    if f.counter.len() > 0 { "{\"busy\":true}\n" } else { f.counted.to_str() ?? "{}" }
+}
+
+/// Finds the channels in a list. Only those that are shown and come from a provider are looked for.
+fn Front.look_in(mut f: Front, body: str, now: u64) -> u64 needs { std.sys.Process } {
+    let .Some(l) = try { .Some(std.json.decode<Look>(body)?) } catch { _ => .None } else { return 0 }
+    let wanted: Vec<heparin.numbers.Wanted> = []
+    for i in 0..f.rows.len() {
+        let c = f.rows[i].now.clone()
+        if f.rows[i].hidden || heparin.folders.is_made(c.id) || (l.from != "all" && l.from != c.from) { continue }
+        let names: Vec<str> = [c.name.clone()]
+        let was = f.base.channels[f.rows[i].from].name.clone()
+        if was != c.name { names.push(was) }
+        wanted.push(heparin.numbers.Wanted { id: c.id.clone(), names, guide: c.guide.clone() })
+    }
+    f.start_count(heparin.numbers.Job { text: l.text.clone(), way: l.way.clone(), pick: l.pick, wanted, stations: "${f.folder}/stations.json" }, now)
 }
 
 /// The settings for their page: what's in the file, and a mark that tells whether it's still the same when they're saved.
@@ -862,9 +939,22 @@ fn Front.reply(mut f: Front, mut c: Client, now: u64) needs { std.sys.Fs, std.sy
     }
     let text = c.request.to_str_range(0, end) ?? ""
     let size = std.num.parse_u64((relay.header(text, "content-length") ?? "0").trim()) ?? MOST_BODY + 1
-    if size > MOST_BODY { answer(mut c, "413 Content Too Large", "text/plain", "", true); return }
+    let file = text.starts_with("POST /api/numbers/pdf HTTP/") && f.may_change(c)
+    if size > (if file { MOST_FILE } else { MOST_BODY }) { answer(mut c, "413 Content Too Large", "text/plain", "", true); return }
     // The rest is still on its way.
     if c.request.len() < end + size { return }
+    if file {
+        // Other sites can't send this kind of thing here without asking first.
+        let host = relay.header(text, "host") ?? ""
+        let fine = heparin.m3u.lower(relay.header(text, "content-type") ?? "") == "application/pdf" && (relay.header(text, "origin") ?? "http://$host") == "http://$host" && at_home(host)
+        let place = "${f.folder}/numbers.pdf"
+        let saved = fine && (try { std.sys.Fs.write_atomic(place, c.request.view_range(end, end + size))?; true } catch { std.sys.IoError { .. } => false })
+        c.request.clear()
+        if !fine { answer(mut c, "403 Forbidden", "text/plain", "that has to come from this program's own page\n", false); return }
+        let n = if saved { f.start_count(heparin.numbers.Job { file: place }, now) } else { 0 }
+        if n > 0 { answer(mut c, "200 OK", "application/json", "{\"job\":$n}\n", false) } else { answer(mut c, "400 Bad Request", "text/plain; charset=utf-8", "it can't be kept in ${if c.own { f.folder.clone() } else { "the folder for that" }}", false) }
+        return
+    }
     let body = c.request.to_str_range(end, end + size) ?? ""
     c.request.clear()
     let words = (if text.lines().len() > 0 { text.lines()[0].clone() } else { "" }).split(" ")
@@ -895,6 +985,11 @@ fn Front.reply(mut f: Front, mut c: Client, now: u64) needs { std.sys.Fs, std.sy
             return
         }
         if !f.may_change(c) { answer(mut c, "403 Forbidden", "text/plain", "only the computer that this runs on may change channels and recordings\n", false); return }
+        if words[1] == "/api/numbers/find" {
+            let n = f.look_in(body, now)
+            if n > 0 { answer(mut c, "200 OK", "application/json", "{\"job\":$n}\n", false) } else { answer(mut c, "400 Bad Request", "text/plain", "the list can't be read", false) }
+            return
+        }
         let why = if sets { f.set(body, now) } else if about_recordings(words[1]) { f.shelve(words[1], body, now) } else { f.take(words[1], body, now) }
         if why == "" { answer(mut c, "200 OK", "application/json", "{\"version\":${f.version}}\n", false) } else { answer(mut c, "400 Bad Request", "text/plain; charset=utf-8", why, false) }
         return
@@ -963,6 +1058,8 @@ fn Front.reply(mut f: Front, mut c: Client, now: u64) needs { std.sys.Fs, std.sy
     } else if path == "/api/channels" {
         // Changing needs all of them, and who can't change anything has no use for the hidden ones.
         answer(mut c, "200 OK", "application/json", f.list(c, query == "all" && f.may_change(c), here), head_only)
+    } else if path == "/api/numbers" {
+        if f.may_change(c) { answer(mut c, "200 OK", "application/json", f.count_said(query), head_only) } else { answer(mut c, "403 Forbidden", "text/plain", "only the computer that this runs on may change channels\n", head_only) }
     } else if path == "/api/settings" {
         if c.own { answer(mut c, "200 OK", "application/json", f.setup(), head_only) } else { answer(mut c, "403 Forbidden", "text/plain", "only the computer that this runs on may see the settings\n", head_only) }
     } else if path == "/api/ideas" {
@@ -1493,6 +1590,7 @@ fn Front.turn(mut f: Front, mut poll: std.sys.Poller, mut ready: Vec<std.sys.Pol
     f.clients.for_each() { _, c => if c.live && c.stage == .Waiting { most = std.num.min(most, 50) } }
     for i in 0..f.shelf.films.len() { if f.shelf.films[i].port == 0 { most = 10 } }
     if f.painters.len() > 0 { most = std.num.min(most, 20) }
+    if f.counter.len() > 0 { most = std.num.min(most, 50) }
     if f.shelf.df.len() > 0 { most = std.num.min(most, 50) }
     let _ = std.sys.Poll.wait(mut poll, mut ready, .Some(most * MS))?
     let now = std.sys.Clock.now()
@@ -1517,6 +1615,7 @@ fn Front.turn(mut f: Front, mut poll: std.sys.Poller, mut ready: Vec<std.sys.Pol
     f.paint(mut poll, now)
     f.refresh(now)
     f.sought()
+    f.see_count(now)
     f.signs(now)
     f.tell()
     for fd in f.clients.keys_view().to_vec() {
@@ -1528,9 +1627,10 @@ fn Front.turn(mut f: Front, mut poll: std.sys.Poller, mut ready: Vec<std.sys.Pol
 
 /// Stops the channels, too.
 pub fn Front.close(move f: Front) needs { std.sys.Process } {
-    let Front { runs, job, painters, seeker, signer, shelf, keepers, bell, .. } = move f
+    let Front { runs, job, painters, seeker, counter, signer, shelf, keepers, bell, .. } = move f
     Vec.drain_with(move painters) { move p => { let Painter { child, .. } = move p; std.sys.IoChild.abort(move child) } }
     Vec.drain_with(move seeker) { move c => std.sys.IoChild.abort(move c) }
+    Vec.drain_with(move counter) { move c => std.sys.IoChild.abort(move c) }
     Vec.drain_with(move signer) { move c => std.sys.IoChild.abort(move c) }
     Vec.drain_with(move keepers) { move k => close_keeper(move k) }
     Vec.drain_with(move bell) { move c => std.sys.IoChild.abort(move c) }
@@ -1596,7 +1696,7 @@ pub fn run(path: str, settings: heparin.Settings, home: str) needs { std.sys.Pro
     let f = Front {
         path: path.clone(), folder: heparin.folder(path), settings: settings.clone(), program: program.clone(), version_text: heparin.version(program),
         base: heparin.lineup.Lineup {}, edits: heparin.edits.Edits {}, rows: [], places: Map.new<str, u64>(), clients: Map.new<i32, Client>(), ups: Map.new<i32, i32>(),
-        runs: [], job: [], said: std.bytes.Bytes.new(), seeker: [], sought: std.bytes.Bytes.new(), painters: [], artless: Map.new<str, u64>(), step: (0, ""), lent: Map.new<str, Vec<(i64, i64)>>(), signer: [], signed: std.bytes.Bytes.new(), plex: heparin.plex.News {}, plex_marks: ("", ""), report: heparin.refresh.Report {},
+        runs: [], job: [], said: std.bytes.Bytes.new(), seeker: [], sought: std.bytes.Bytes.new(), counter: [], counted: std.bytes.Bytes.new(), painters: [], artless: Map.new<str, u64>(), step: (0, ""), lent: Map.new<str, Vec<(i64, i64)>>(), signer: [], signed: std.bytes.Bytes.new(), plex: heparin.plex.News {}, plex_marks: ("", ""), report: heparin.refresh.Report {},
         shelf: Shelf.new(home), keepers: [], bell: [],
         log: heparin.log.Log { folder: heparin.folder(path) },
         paces: try { std.json.decode<Paces>(std.sys.Fs.read_text("${heparin.folder(path)}/pace.json")?)? } catch { _ => Paces {} },

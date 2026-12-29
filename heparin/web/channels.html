@@ -40,7 +40,7 @@
     </div>
     <section class="win all">
     <div class="wbar"><h1>Channels</h1></div>
-    <div class="head"><p class="counts" id="counts"></p><button id="refresh">Read again</button></div>
+    <div class="head"><p class="counts" id="counts"></p><span class="row"><button id="fromlist">Numbers from a list</button><button id="refresh">Read again</button></span></div>
     <div class="bar">
       <input id="search" type="search" placeholder="Search channels" aria-label="Search channels" autocomplete="off">
       <select id="group" aria-label="Group"></select>
@@ -90,6 +90,28 @@
     <div class="row end"><button value="cancel" formnovalidate>Cancel</button><button type="button" class="main" id="esave">Save</button></div>
   </form>
 </dialog>
+<dialog id="numbers" class="numbers" aria-labelledby="numberstitle">
+  <div class="wbar"><h2 id="numberstitle">Numbers from a list</h2></div>
+  <form id="nform">
+    <p>Gives your channels the numbers of a provider's list. Nothing changes until you press the button at the end.</p>
+    <label>A PDF or text file <input id="nfile" type="file" accept=".pdf,.txt,.csv,.tsv,application/pdf,text/plain,text/csv"></label>
+    <label>Or paste it here, a number and a name on each line <textarea id="ntext" rows="6" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="2  News&#10;3  Sport"></textarea></label>
+    <div class="row ways2">
+      <label id="nfromlabel" hidden>For <select id="nfrom"></select></label>
+      <label>The number is <select id="nway"><option value="">found by itself</option><option value="before">before the name</option><option value="after">after the name</option><option value="inside">before the name, several in a row</option></select></label>
+      <label id="npicklabel" hidden>Take the <select id="npick"></select></label>
+    </div>
+    <p id="nsays" role="status"></p>
+    <div id="nresult" hidden>
+      <details id="nrest"><summary></summary><p></p></details>
+      <details id="nleft"><summary></summary><p></p></details>
+      <ul class="numberlist" id="nlist"></ul>
+    </div>
+    <div class="stay"><p id="nmoved" hidden></p><p class="wrong" id="nwrong" role="alert"></p>
+    <div class="row end"><button type="button" id="nback" hidden>Go back to the numbers before</button><button type="button" id="ncancel">Cancel</button><button type="submit" class="main" id="nsave" disabled>Set the numbers</button></div></div>
+  </form>
+</dialog>
+<dialog id="sure" aria-labelledby="surewhat"><div class="wbar"><p>Are you sure?</p></div><form method="dialog"><h2 id="surewhat"></h2><p id="suretext"></p><div class="row end"><button value="no" autofocus>Cancel</button><button value="yes" class="main" id="sureyes"></button></div></form></dialog>
 <p class="toast" id="toast" role="status"></p>
 <script src="/common.js"></script>
 <script src="/channels.js"></script>

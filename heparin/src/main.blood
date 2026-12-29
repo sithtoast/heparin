@@ -1,7 +1,7 @@
 namespace heparin
 
 /// Also in `package.blood` and in the app's project. `test/settings_test.py` says when they differ.
-pub const VERSION: str = "0.19.0"
+pub const VERSION: str = "0.20.0"
 
 /// The version, and when this program was built, which tells apart builds of the same version.
 pub fn version(program: str) -> str needs { std.sys.Fs, std.sys.Clock } {
@@ -140,6 +140,9 @@ pub fn main() -> u8 needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.
         two.release_mutex()
         far.release_mutex()
         return code
+    }
+    if args.len() == 1 && args[0] == "_numbers" {
+        return try { std.sys.Stdio.write_out(heparin.numbers.run(std.json.decode<heparin.numbers.Job>(told()?)?))?; 0 } catch { _ => 1 }
     }
     if args.len() == 1 && args[0] == "_sign" {
         // Only tests have a Plex of their own.

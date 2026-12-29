@@ -2,6 +2,11 @@
 
 What's new in each version of Heparin and its app, newest first. Both have the same number.
 
+## 0.20.0 (2026-12-29)
+
+- New: **Channels > Numbers from a list** gives your channels the numbers of a provider's list. Choose the provider's PDF or a text file, or paste the list. The program finds your channels in it by name, and shows each one with its old and new number before anything changes. Matches that it isn't sure of are marked and not ticked.
+- New: **Go back to the numbers before** in the same place undoes that.
+
 ## 0.19.0 (2026-12-29)
 
 - New: several playlists at once, also from different providers. **Settings > Channels > Add another playlist** gives each one a name, its own guide, its own groups, and how many channels its provider allows at the same time. Channels and numbers of the first one stay as they are.

@@ -33,6 +33,7 @@ The buttons are below the picture, or over it in full screen and on a phone. Bel
 
 - show and hide channels, or whole groups
 - change names, groups, pictures and numbers, drag channels to another place, or number many at once
+- give channels the numbers of a provider's list, from a PDF or pasted text, see [below](#numbers-from-a-list)
 - choose what a channel gets from the guide
 - give a channel up to 5 backups, which take over when it fails
 
@@ -41,6 +42,19 @@ The buttons are below the picture, or over it in full screen and on a phone. Bel
 **Log** says what happened and when: each break with its reason, long pauses of the provider, who starts and stops watching, and when the Watch page stood still or skipped something. Once a minute it says how it's going, too. Other players can't report that themselves, so for those it notes when they must have run out of video. The lines are in `log.txt` in the folder next to the settings, and with 4 MB it begins anew and keeps one older file, `log-old.txt`. The provider's addresses and passwords never go in. Only this computer can see the page.
 
 Players get changes of channels when they next load the playlist. These are kept in `edits.json` in the folder next to the settings, and stay when the provider's list changes.
+
+### Numbers from a list
+
+**Channels > Numbers from a list** takes a provider's list of channels, such as the PDF from its site, a text or CSV file, or anything that you paste. It finds your channels in it by their names, also when they aren't quite the same: `US: ESPN HD` is `ESPN` in the list, `A&E` is `A and E`, and what the guide calls a channel counts, too.
+
+- Nothing changes until you press the button at the end. Until then you see each channel with its old number, its new one, and what the list calls it. You can change a number, or leave a channel out.
+- When a name is only like the one in the list, it's marked with **Check**, and isn't ticked.
+- When the list has several numbers for a channel, such as one for SD and one for HD, you choose which one counts.
+- With several playlists, you can choose the one that the list is for.
+- Hidden channels are left out. When another channel has one of the new numbers, it gets one that's free.
+- **Go back to the numbers before** brings back the numbers from before the last list. They're kept in `numbers-before.json` in the folder next to the settings.
+
+The program reads PDFs itself, and nothing is sent anywhere. The file is deleted once it's read. It can't read scans, which are only pictures, or protected files: open those in a viewer, copy the text, and paste it. In some old PDFs, letters that are joined into one, like the "fi" in "Sci-Fi", come out wrong. Correct them in the box, and it looks again.
 
 ## Settings
 
@@ -261,6 +275,7 @@ Without a story of its own, an episode gets that of its show. Other players get 
 |---|---|
 | `many_test.py [--convert]` | Six channels with two viewers each, an outage, and a channel whose program is killed |
 | `guide_test.py` | The guide channel: start, picture, sound, settings, recording it, and a crash |
+| `numbers_test.py` | Numbers from a list: PDFs of different makes and damaged ones, tables with several numbers, setting the numbers, and going back |
 | `own_test.py [play or change]` | Channels from folders: films of all kinds one after the other, sound and picture together, new and missing files, and a crash |
 | `schedule_test.py [plan, play or guide]` | Times for shows, blocks, marathons, ads between and inside films, logos, and the live picture in the guide |
 | `library_test.py` | Suggestions from folders, `.nfo` files and a made-up Plex server, pictures, tags of your own, shows that take turns, and channels of single films |

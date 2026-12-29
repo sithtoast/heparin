@@ -1,0 +1,407 @@
+/// Finds the channels in a provider's list of numbers and names, such as the text of a PDF, or what someone pasted.
+namespace heparin.numbers
+
+/// A line of the list: the numbers, and what could be the name, the likeliest first.
+/// `joined` says that the first name has the first number in it: `ESPN 2 36` can be 36 for `ESPN 2`, or 2 for `ESPN`.
+pub struct Entry { numbers: Vec<str>, names: Vec<str>, line: u64, joined: bool = false }
+
+/// The number that goes with the name `k`, when the one at `pick` counts.
+fn Entry.number(e: Entry, k: u64, pick: u64) -> str {
+    let from: u64 = if e.joined && k == 0 { 1 } else { 0 }
+    e.numbers[std.num.min(from + pick, e.numbers.len() - 1)].clone()
+}
+
+/// A channel to find: its id, what it's called here and there, and what the guide calls it.
+@derive(std.Json)
+pub struct Wanted { id: str, names: Vec<str>, guide: str = "" }
+
+/// What `heparin _numbers` is told: a PDF file to read, or a list and the channels to find in it.
+@derive(std.Json)
+pub struct Job { file: str = "", text: str = "", way: str = "", pick: u64 = 0, wanted: Vec<Wanted> = [], stations: str = "" }
+
+/// Does what the job says, and says what came of it as JSON.
+pub fn run(move job: Job) -> str needs { std.sys.Fs } {
+    if job.file != "" {
+        let data = try { std.sys.Fs.read(job.file)? } catch { std.sys.IoError { .. } => return std.json.encode(heparin.pdf.Said { why: "it can't be read" }) }
+        // It isn't needed any more, whatever becomes of it.
+        std.sys.Fs.remove(job.file) ?? ()
+        return std.json.encode(heparin.pdf.text_of(move data))
+    }
+    let known = Map.new<str, str>()
+    for s in try { std.json.decode<Vec<Vec<str>>>(std.sys.Fs.read_text(job.stations)?)? } catch { _ => [] } { if s.len() > 1 { known.insert(s[0].clone(), s[1].clone()) } }
+    for w in mut job.wanted { if known.lookup(w.guide) is .Some(n) { w.names.push(n) } }
+    std.json.encode(find(job.text, job.wanted, job.way, job.pick))
+}
+
+/// A channel that was found, with its number, and what the list calls it. Without `sure`, someone should look at it.
+@derive(std.Json, Eq)
+pub struct Match { id: str, number: str, name: str, sure: bool }
+
+@derive(std.Json, Eq)
+pub struct Left { number: str, name: str }
+
+@derive(std.Json)
+pub struct Found {
+    /// Where the numbers stand: `before` the names, `after` them, or before them with several names in a row (`inside`).
+    way: str = "",
+    /// How many numbers a channel has at most.
+    several: u64 = 0,
+    entries: u64 = 0,
+    matches: Vec<Match> = [],
+    /// What's in the list and not among the channels.
+    left: Vec<Left> = [],
+}
+
+const MOST_LINES: u64 = 20000
+const MOST_LEFT: u64 = 1000
+
+/// A number of a channel, tidied up, or nothing: `2`, `002`, `5.1` and `5-1`, which is the same.
+fn number(word: str) -> str {
+    let w = word.clone()
+    while w.starts_with("#") || w.starts_with("(") { w = w[1..].clone() }
+    while w.len() > 0 && (w.ends_with("*") || w.ends_with(")") || w.ends_with(",") || w.ends_with(":") || w.ends_with(".")) { w = w[..w.len() - 1].clone() }
+    let dash = w.find("-") ?? w.len()
+    // `100-150` is a range, and nothing that a channel could have.
+    if dash < w.len() && w.len() - dash == 2 { w = "${w[..dash]}.${w[dash + 1..]}" }
+    if !heparin.lineup.is_number(w) { return "" }
+    let dot = w.find(".") ?? w.len()
+    if dot > 4 || w.len() - dot > 3 { return "" }
+    while w.len() > 1 && w.starts_with("0") && !w.starts_with("0.") { w = w[1..].clone() }
+    if w == "0" { "" } else { w }
+}
+
+/// `45/1045` as two of them. Nothing if anything in it isn't one.
+fn several(word: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in word.replace("&", "/").replace(",", "/").split("/") {
+        if part.trim() == "" { continue }
+        let n = number(part.trim())
+        if n == "" { return [] }
+        out.push(n)
+    }
+    out
+}
+
+/// A piece of a line.
+enum Piece {
+    Numbers(Vec<str>),
+    /// Those at the end of a name, which could belong to it.
+    Tail(Vec<str>),
+    Name(str),
+}
+
+/// What stands apart on a line.
+fn cells(line: str) -> Vec<str> {
+    let text = line.replace("\u{2026}", "\t").replace("|", "\t").replace(";", "\t").replace("\u{2022}", "\t").replace("\r", "")
+    // Dots that lead from one to the other, and wide gaps.
+    for wide in ["....", "...", ". . .", " .. ", "   ", "  "] { text = text.replace(wide, "\t") }
+    let out: Vec<str> = []
+    for c in text.split("\t") {
+        let t = c.trim()
+        while t.starts_with(".") { t = t[1..].trim() }
+        while t.starts_with("\"") && t.ends_with("\"") && t.len() > 1 { t = t[1..t.len() - 1].trim() }
+        if t == "" { continue }
+        // Commas are part of some names, unless a number stands alone between them.
+        let parts = t.split(",")
+        let split = false
+        if parts.len() > 1 { for p in parts { if number(p.replace("\"", "").trim()) != "" { split = true } } }
+        if split && several(t).len() == 0 { for p in parts { let x = p.replace("\"", "").trim(); if x != "" { out.push(x) } } } else { out.push(t) }
+    }
+    out
+}
+
+fn pieces(line: str, way: str) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    for c in cells(line) {
+        let words: Vec<str> = []
+        for w in c.split(" ") { if w != "" { words.push(w.clone()) } }
+        let all: Vec<str> = []
+        let only = true
+        for w in words { let n = several(w); if n.len() == 0 { if w != "-" && w != "\u{2013}" && w != "/" && w != "&" { only = false; break } }; for x in n { all.push(x.clone()) } }
+        if only { if all.len() > 0 { out.push(Piece.Numbers(move all)) }; continue }
+        let (from, to): (u64, u64) = (0, words.len())
+        let (front, back): (Vec<str>, Vec<str>) = ([], [])
+        if way != "after" {
+            if words.len() > 2 { let w = heparin.m3u.lower(words[0]); if (w == "ch" || w == "ch.") && several(words[1]).len() > 0 { from = 1 } }
+            while from < to { let n = several(words[from]); if n.len() == 0 { break }; for x in n { front.push(x.clone()) }; from += 1 }
+        } else {
+            while to > from + 1 { let n = several(words[to - 1]); if n.len() == 0 { break }; let k: Vec<str> = []; for x in n { k.push(x.clone()) }; for x in back { k.push(x.clone()) }; back = move k; to -= 1 }
+        }
+        if front.len() > 0 { out.push(Piece.Numbers(move front)) }
+        let name: Vec<str> = []
+        for i in from..to {
+            if name.len() == 0 && (words[i] == "-" || words[i] == "\u{2013}" || words[i] == "\u{2014}" || words[i] == ":" || words[i] == "=") { continue }
+            if way == "inside" && name.len() > 0 {
+                let n = several(words[i])
+                if n.len() > 0 && i + 1 < to { out.push(Piece.Name(std.text.join(name, " "))); name.clear(); out.push(Piece.Numbers(move n)); continue }
+            }
+            name.push(words[i].clone())
+        }
+        while name.len() > 0 && (name[name.len() - 1] == "-" || name[name.len() - 1] == "\u{2013}") { let _ = name.pop() ?? "" }
+        if name.len() > 0 { out.push(Piece.Name(std.text.join(name, " "))) }
+        if back.len() > 0 { out.push(Piece.Tail(move back)) }
+    }
+    out
+}
+
+/// A name for several pieces: all of them, then each by itself.
+fn names_of(parts: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    if parts.len() > 1 { out.push(std.text.join(parts.to_vec(), " ")) }
+    for p in parts { if !out.contains(p) { out.push(p.clone()) } }
+    out
+}
+
+/// The entries of a list when it's read in one way. Whole ones on a line count twice, as they're likelier to be right than those
+/// that go on in the next line.
+pub fn entries(text: str, way: str) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    let (numbers, names): (Vec<str>, Vec<str>) = ([], [])
+    // The line that what's held began on.
+    let since: u64 = 0
+    let at: u64 = 0
+    for line in text.lines() {
+        at += 1
+        if at > MOST_LINES { break }
+        let all = pieces(line, way)
+        if way == "after" {
+            let fresh = true
+            for p in all {
+                match p {
+                    .Name(n) => { if fresh || numbers.len() > 0 { names.clear(); numbers.clear(); since = at }; fresh = false; names.push(n.clone()) },
+                    .Numbers(l) | .Tail(l) => {
+                        if names.len() == 0 { continue }
+                        if numbers.len() > 0 && out.len() > 0 { let k = out.len() - 1; if out[k].line != at { out[k].line = 0 }; for x in l { out[k].numbers.push(x.clone()); numbers.push(x.clone()) } } else {
+                            out.push(Entry { numbers: l.clone(), names: names_of(names), line: if since == at { at } else { 0 }, joined: p is .Tail(_) && l[0].len() == 1 })
+                            for x in l { numbers.push(x.clone()) }
+                        }
+                        fresh = false
+                    },
+                }
+            }
+        } else {
+            let done = false
+            for p in all {
+                match p {
+                    .Numbers(l) | .Tail(l) => {
+                        if names.len() > 0 { if numbers.len() > 0 { out.push(Entry { numbers: std.mem.take(mut numbers), names: names_of(names), line: since }) }; names.clear() }
+                        if numbers.len() == 0 { since = at }
+                        // Of two lines with only a number each, the first has no name.
+                        if since != at { numbers.clear(); since = at }
+                        for x in l { numbers.push(x.clone()) }
+                        done = false
+                    },
+                    .Name(n) => { if numbers.len() > 0 { if since != at { since = 0 }; names.push(n.clone()); done = true } },
+                }
+            }
+            if done && numbers.len() > 0 { out.push(Entry { numbers: std.mem.take(mut numbers), names: names_of(names), line: since }); names.clear() }
+        }
+    }
+    for i in 0..out.len() {
+        out[i].joined = out[i].joined && out[i].numbers.len() > 1
+        if !out[i].joined { continue }
+        let all: Vec<str> = ["${out[i].names[out[i].names.len() - 1]} ${out[i].numbers[0]}"]
+        for n in out[i].names { all.push(n.clone()) }
+        out[i].names = move all
+    }
+    out
+}
+
+/// Words that say nothing about which channel it is.
+const FILLERS: [str; 14] = ["channel", "network", "tv", "the", "east", "eastern", "feed", "us", "usa", "television", "ch", "hdtv", "raw", "backup"]
+const SHARP: [str; 12] = ["hd", "fhd", "uhd", "sd", "4k", "hevc", "h265", "h264", "1080p", "720p", "50fps", "60fps"]
+
+fn has(all: [str], word: str) -> bool { for w in all { if w == word { return true } }; false }
+
+/// The words of a name, without signs between them. `loose` leaves out what stands in brackets.
+fn words(name: str, loose: bool) -> Vec<str> {
+    let text = heparin.m3u.lower(name).replace("&amp;", "&").replace("&", " and ").replace("+", " plus ")
+    // `US: News` and `UK | News`.
+    for mark in [":", "|"] { let at = text.find(mark) ?? 99; if at <= 4 && at + 1 < text.len() { text = text[at + 1..].clone() } }
+    let out: Vec<str> = []
+    let word = std.bytes.Bytes.new()
+    let deep: u64 = 0
+    for c in std.bytes.of_str(text) {
+        if c == 40 || c == 91 { deep += 1 }
+        let good = (c >= 48 && c <= 57) || (c >= 97 && c <= 122) || c > 127
+        if good && !(loose && deep > 0) { word.push_byte(c) } else if c != 39 && c != 46 && word.len() > 0 { out.push(word.to_str() ?? ""); word.clear() }
+        if (c == 41 || c == 93) && deep > 0 { deep -= 1 }
+    }
+    if word.len() > 0 { out.push(word.to_str() ?? "") }
+    out
+}
+
+/// What two names have to share to be the same, from strict to loose. Nothing if there'd be nothing left.
+fn key(name: str, step: u64) -> str {
+    if step == 0 { return heparin.guide.bare(name) }
+    let all = words(name, step > 1)
+    let out: Vec<str> = []
+    for w in all {
+        if has(SHARP, w) || (step > 1 && has(FILLERS, w)) { continue }
+        out.push(w.clone())
+    }
+    // `USA Network` is one that has nothing else.
+    if out.len() == 0 && step > 1 { for w in all { if !has(SHARP, w) && w != "network" && w != "channel" && w != "the" { out.push(w.clone()) } } }
+    std.text.join(out, "")
+}
+const STEPS: u64 = 3
+
+fn is_sharp(name: str) -> bool { for w in words(name, false) { if w == "hd" || w == "fhd" || w == "uhd" || w == "4k" { return true } }; false }
+
+/// Whether all words of one name are in the other, and what's left over isn't something as short as in `ESPN` and `ESPN 2`. The
+/// channel's own number is fine, as in `2 KTVU` and `FOX 2 KTVU`.
+fn within(a: [str], b: [str], number: str) -> bool {
+    let size: u64 = 0
+    for w in a { if !has(b, w) { return false }; size += w.len() }
+    if size < 3 { return false }
+    for w in b { if !has(a, w) && w.len() < 3 && w != number { return false } }
+    true
+}
+
+/// Finds the channels in the entries. `pick` says which one counts of several numbers. Each channel and each number is used once.
+pub fn pair(list: [Entry], wanted: [Wanted], pick: u64) -> (Vec<Match>, Vec<Left>) {
+    let out: Vec<Match> = []
+    let used = Set.new<str>()
+    let taken = Set.new<u64>()
+    let found = Set.new<u64>()
+    // What was found by its name isn't missing when it comes again.
+    let known = Set.new<str>()
+    let most: u64 = 0
+    for e in list { most = std.num.max(most, std.num.min(e.names.len(), 6)) }
+    for step in 0..STEPS {
+        let by = Map.new<str, Vec<u64>>()
+        for i in 0..wanted.len() {
+            if found.contains(i) { continue }
+            let mine = Set.new<str>()
+            for n in wanted[i].names {
+                let k = key(n, step)
+                if k == "" || !mine.insert(k.clone()) { continue }
+                let l = by.remove(k) ?? []
+                l.push(i)
+                by.insert(k, move l)
+            }
+        }
+        for k in 0..most {
+            for i in 0..list.len() {
+                if taken.contains(i) || k >= list[i].names.len() { continue }
+                let number = list[i].number(k, pick)
+                if used.contains(number) { continue }
+                let best: Option<u64> = .None
+                if by.get_view(key(list[i].names[k], step)) is .Some(l) {
+                    for x in 0..l.len() {
+                        if found.contains(l[x]) { continue }
+                        // The one that's as sharp as the list says, or else the sharpest.
+                        if best is .Some(b) { if !is_sharp(wanted[b].names[0]) && is_sharp(wanted[l[x]].names[0]) { best = .Some(l[x]) } } else { best = .Some(l[x]) }
+                    }
+                }
+                let .Some(c) = best else { continue }
+                found.insert(c)
+                taken.insert(i)
+                used.insert(number.clone())
+                for n in list[i].names { known.insert(key(n, 1)) }
+                out.push(Match { id: wanted[c].id.clone(), number, name: list[i].names[k].clone(), sure: step < 2 || (k == 0 && !bracketed(list[i].names[k]) && !bracketed(wanted[c].names[0])) })
+            }
+        }
+    }
+    // At last those of which one name is in the other, if there's only one such pair.
+    let far: Vec<Vec<Vec<str>>> = []
+    for i in 0..wanted.len() { let all: Vec<Vec<str>> = []; if !found.contains(i) { for n in wanted[i].names { all.push(strip(n)) } }; far.push(move all) }
+    for i in 0..list.len() {
+        if taken.contains(i) { continue }
+        let number = list[i].number(0, pick)
+        if used.contains(number) { continue }
+        let mine = strip(list[i].names[0])
+        let (one, many): (Option<u64>, u64) = (.None, 0)
+        for c in 0..wanted.len() {
+            if found.contains(c) { continue }
+            let fits = false
+            for w in far[c] { if within(mine, w, number) || within(w, mine, number) { fits = true } }
+            if fits { many += 1; one = .Some(c) }
+        }
+        if many != 1 { continue }
+        let .Some(c) = one else { continue }
+        found.insert(c)
+        taken.insert(i)
+        used.insert(number.clone())
+        known.insert(key(list[i].names[0], 1))
+        out.push(Match { id: wanted[c].id.clone(), number, name: list[i].names[0].clone(), sure: false })
+    }
+    let left: Vec<Left> = []
+    for i in 0..list.len() {
+        if taken.contains(i) || left.len() >= MOST_LEFT { continue }
+        let name = list[i].names[0].clone()
+        if name.len() > 80 || !known.insert(key(name, 1)) { continue }
+        left.push(Left { number: list[i].number(0, pick), name })
+    }
+    (out, left)
+}
+
+fn bracketed(name: str) -> bool { name.contains("(") || name.contains("[") }
+
+fn strip(name: str) -> Vec<str> { let out: Vec<str> = []; for w in words(name, false) { if !has(SHARP, w) && !has(FILLERS, w) && w != "and" { out.push(w.clone()) } }; out }
+
+/// Reads a list and finds the channels in it. Without a `way`, it's the one that finds the most of them.
+pub fn find(text: str, wanted: [Wanted], way: str, pick: u64) -> Found {
+    let best = Found {}
+    let most: u64 = 0
+    for w in ["before", "after", "inside"] {
+        if way != "" && way != w { continue }
+        let list = entries(text, w)
+        let (matches, left) = pair(list, wanted, pick)
+        let lines = Map.new<str, u64>()
+        for e in list { for n in e.names { lines.insert(n.clone(), if e.line == 0 { 2 } else { 3 }) } }
+        let score: u64 = 1
+        for m in matches { score += (lines.lookup(m.name) ?? 2) * (if m.sure { 2 } else { 1 }) }
+        if score <= most { continue }
+        most = score
+        best = Found { way: w.clone(), entries: list.len(), matches, left }
+        for e in list { best.several = std.num.max(best.several, std.num.min(e.numbers.len() - (if e.joined { 1 } else { 0 }), 6)) }
+    }
+    best
+}
+
+fn wanted(names: [str]) -> Vec<Wanted> { let out: Vec<Wanted> = []; for n in names { out.push(Wanted { id: n.clone(), names: [n.clone()] }) }; out }
+fn said(f: Found) -> str {
+    let out: Vec<str> = []
+    for m in f.matches { out.push("${m.id}=${m.number}${if m.sure { "" } else { "?" }}") }
+    out.sort()
+    "${f.way}: ${std.text.join(out, ", ")}"
+}
+
+fn is_same(a: str, b: str) -> bool { if a != b { let _ = dbg(a.clone()) }; a == b }
+
+test "numbers in a list" {
+    assert number("002") == "2" && number("5-1") == "5.1" && number("5.1") == "5.1" && number("702*") == "702" && number("#7") == "7"
+    assert number("100-150") == "" && number("2026-01-05") == "" && number("12345") == "" && number("ESPN2") == "" && number("0") == "" && number("$5") == ""
+    assert several("45/1045").len() == 2 && several("A/1").len() == 0
+}
+
+test "lists in different ways" {
+    let all = wanted(["ESPN HD", "ESPN 2", "A&E", "US: Boats (KBTS)", "BBC America FHD", "Channel 4"])
+    // The number first, in two columns, with a head.
+    let one = "Channel list, January 2026\n2 KBTS Boats\t36 ESPN2\n4 Channel 4\t35 ESPN\n\n48 A & E\t114 BBC America HD\n200-250 Music"
+    assert is_same(said(find(one, all, "", 0)), "before: A&E=48, BBC America FHD=114, Channel 4=4, ESPN 2=36, ESPN HD=35, US: Boats (KBTS)=2?")
+    // The name first, with a number for SD and one for HD.
+    let two = "Name\tSD\tHD\nA&E\t48\t1048\nBBC America ........ 114 1114\nESPN\t35\t1035\nESPN 2\t36\t1036\nQuilts\t9\t1009"
+    assert is_same(said(find(two, all, "", 0)), "after: A&E=48, BBC America FHD=114, ESPN 2=36, ESPN HD=35")
+    let high = find(two, all, "", 1)
+    assert is_same(said(high), "after: A&E=1048, BBC America FHD=1114, ESPN 2=1036, ESPN HD=1035") && high.several == 2 && high.left == [Left { number: "1009", name: "Quilts" }]
+    // Pasted, with everything on a line of its own, or all in one.
+    assert is_same(said(find("35\nESPN\n36\nESPN 2\n48\nA&E\n", all, "", 0)), "before: A&E=48, ESPN 2=36, ESPN HD=35")
+    assert is_same(said(find("ESPN\n35\nESPN 2\n36\nA&E\n48\n", all, "", 0)), "after: A&E=48, ESPN 2=36, ESPN HD=35")
+    assert is_same(said(find("35 ESPN 48 A&E 114 BBC America", all, "", 0)), "inside: A&E=48, BBC America FHD=114, ESPN HD=35")
+    assert is_same(said(find("number,name\n35,ESPN\n48,\"A&E\"\n", all, "", 0)), "before: A&E=48, ESPN HD=35")
+    assert is_same(said(find("ESPN 35 1035\nESPN 2 36 1036\nChannel 4 4 704\nBBC America 114 1114\n", all, "", 0)), "after: BBC America FHD=114, Channel 4=4, ESPN 2=36, ESPN HD=35")
+    assert is_same(said(find("35/1035 ESPN\n48/1048 A&E", all, "before", 1)), "before: A&E=1048, ESPN HD=1035")
+    assert find("", all, "", 0).matches.len() == 0 && find("nothing here\n", all, "", 0).entries == 0
+}
+
+test "names that aren't quite the same" {
+    let all = wanted(["ESPN", "ESPN HD", "ESPN News", "USA Network", "HBO East", "HBO 2", "Discovery Channel", "The Weather Channel", "FOX 2 KTVU", "CNN International"])
+    // Both the plain and the sharp one have their own number, and nothing gets the number of something else.
+    let f = find("35 ESPN\n1035 ESPN HD\n40 USA\n50 HBO\n60 Discovery\n61 Weather Channel, The\n2 KTVU\n70 ESPNU\n71 HBO Family\n", all, "", 0)
+    assert is_same(said(f), "before: Discovery Channel=60, ESPN HD=1035, ESPN=35, FOX 2 KTVU=2?, HBO East=50, The Weather Channel=61, USA Network=40")
+    assert f.left.len() == 2
+    // A number is only used once.
+    assert find("5 ESPN\n5 USA Network\n", all, "", 0).matches.len() == 1
+}

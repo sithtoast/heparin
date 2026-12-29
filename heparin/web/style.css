@@ -450,6 +450,20 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
 dialog form { padding: 16px; display: grid; gap: 14px; }
 dialog label { display: grid; gap: 4px; font-size: var(--small); color: var(--soft); }
 dialog input { width: 100%; font-size: 1rem; }
+.numbers { width: min(760px, calc(100vw - 24px)); }
+.numbers textarea { width: 100%; padding: 8px 12px; resize: vertical; white-space: pre; overflow: auto; tab-size: 8; }
+.numbers .ways2 { flex-wrap: wrap; gap: 8px 16px; align-items: end; }
+.numbers .ways2 select { max-width: 100%; }
+.numbers p { overflow-wrap: anywhere; }
+.numbers .stay { position: sticky; bottom: 0; background: var(--page); padding: 8px 0; }
+.numbers .stay p { margin: 0 0 8px; }
+.numberlist { list-style: none; margin: 0 0 12px; padding: 0; border: var(--thin) solid var(--line); }
+.numberlist li { display: flex; align-items: center; gap: 12px; padding: 6px 10px; border-bottom: var(--thin) solid var(--line); }
+.numberlist li:last-child { border-bottom: 0; }
+.numberlist input[type=checkbox] { width: 18px; height: 18px; min-height: 0; flex: none; margin: 0; }
+.numberlist .number { width: 84px; flex: none; text-align: right; }
+.numberlist .words { flex: 1; min-width: 0; }
+.numberlist .on { white-space: normal; overflow-wrap: anywhere; }
 fieldset { border: 0; border-top: var(--thin) solid var(--line); padding: 12px 0 0; margin: 0; display: grid; gap: 8px; min-width: 0; }
 legend { font-weight: 600; padding: 0 8px 0 0; }
 fieldset p { color: var(--soft); font-size: var(--note); overflow-wrap: anywhere; }

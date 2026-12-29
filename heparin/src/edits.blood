@@ -262,6 +262,42 @@ pub fn Edits.count_from(mut e: Edits, base: heparin.lineup.Lineup, ids: [str], f
     ""
 }
 
+/// Gives channels the numbers of a list. Others that had one of these get another one that's free. Says what's wrong with it, or
+/// nothing.
+pub fn Edits.number_these(mut e: Edits, base: heparin.lineup.Lineup, list: [heparin.lineup.Kept]) -> str {
+    if list.len() == 0 { return "no channel is chosen" }
+    let hidden = Map.new<str, bool>()
+    for r in view(base, e) { hidden.insert(r.now.id.clone(), r.hidden) }
+    let (these, new) = (Set.new<str>(), Set.new<str>())
+    for k in list {
+        let .Some(h) = hidden.lookup(k.id) else { return "a channel is gone: load the page again" }
+        if h { return "a channel is hidden: show it first" }
+        if !heparin.lineup.is_number(k.number) { return "a number is like 5 or 5.1, with 8 signs at most" }
+        if !these.insert(k.id.clone()) { return "a channel is there twice" }
+        if !new.insert(k.number.clone()) { return "two channels can't both have the number ${k.number}" }
+    }
+    for c in mut e.channels { if !these.contains(c.id) && new.contains(c.number) { c.number = "" } }
+    let at = e.index()
+    for k in list { let i = e.of(mut at, k.id); e.channels[i].number = k.number.clone() }
+    e.settle(base)
+    ""
+}
+
+/// The numbers that were given here, to go back to them later.
+pub fn Edits.numbers(e: Edits) -> Vec<heparin.lineup.Kept> {
+    let out: Vec<heparin.lineup.Kept> = []
+    for c in e.channels { if c.number != "" { out.push(heparin.lineup.Kept { id: c.id.clone(), number: c.number.clone() }) } }
+    out
+}
+
+/// Goes back to these numbers. Everything else that was changed stays.
+pub fn Edits.go_back(mut e: Edits, base: heparin.lineup.Lineup, old: [heparin.lineup.Kept]) {
+    for c in mut e.channels { c.number = "" }
+    let at = e.index()
+    for k in old { let i = e.of(mut at, k.id); e.channels[i].number = k.number.clone() }
+    e.settle(base)
+}
+
 fn some() -> heparin.lineup.Lineup {
     let l = heparin.lineup.Lineup {}
     for (id, number, group) in [("a", "1", "News"), ("b", "2", "News"), ("c", "3", "Sport"), ("d", "4", "Sport"), ("e", "7", "Sport")] {
@@ -287,6 +323,22 @@ test "moving channels" {
     assert e.move_to(l, "e", "5.1") == "" && order(l, e) == "d1 b2 c4 a5 e5.1"
     assert e.move_to(l, "d", "5.1") == "" && order(l, e) == "e1 b2 c4 a5 d5.1"
     assert e.move_to(l, "d", "x") != "" && e.move_to(l, "zz", "9") != ""
+}
+
+fn kept(id: str, number: str) -> heparin.lineup.Kept { heparin.lineup.Kept { id: id.clone(), number: number.clone() } }
+
+test "numbers from a list, and back" {
+    let l = some()
+    let e = Edits {}
+    assert e.move_to(l, "a", "5") == "" && order(l, e) == "b2 c3 d4 a5 e7"
+    let was = e.numbers()
+    assert e.number_these(l, [kept("c", "5"), kept("d", "702"), kept("e", "2")]) == ""
+    // Of those whose numbers were taken, one has its first number again, and the other comes after all others.
+    assert order(l, e) == "a1 e2 c5 d702 b703"
+    assert e.change(l, Change { ids: ["d"], name: .Some("Dee") }) == ""
+    assert e.number_these(l, [kept("c", "5"), kept("d", "5")]) != "" && e.number_these(l, [kept("x", "5")]) != "" && e.number_these(l, [kept("c", "x")]) != "" && e.number_these(l, []) != ""
+    e.go_back(l, was)
+    assert order(l, e) == "b2 c3 d4 a5 e7" && view(l, e)[2].now.name == "Dee"
 }
 
 test "hiding, and numbers of hidden channels" {

@@ -97,6 +97,7 @@ async function load() {
   const on = channels.filter(c => !c.hidden), without = on.filter(c => !c.guide).length;
   $("counts").textContent = `${many(on.length)} shown, ${(channels.length - on.length).toLocaleString()} hidden` + (without ? `, ${without.toLocaleString()} without a guide` : "");
   $("refresh").disabled = got.reading; $("refresh").textContent = got.reading ? "Reading\u2026" : "Read again";
+  $("nback").hidden = !got.numbers_before;
   const notes = got.report.notes || [];
   $("notes").hidden = !notes.length; $("notes").replaceChildren(...notes.map(n => make("li", { text: n })));
   showGroups(); sift();
@@ -166,6 +167,120 @@ async function save() {
   try { await send("/api/edit", what); $("edit").close(); await load(); toast("Saved"); } catch (e) { $("ewrong").textContent = `It wasn't saved: ${e.message}`; }
   $("esave").disabled = false;
 }
+
+// Numbers from a list, such as a provider's PDF. The program reads it and finds the channels, and here they're checked.
+let found = null, asked = 0;
+const wait = ms => new Promise(r => setTimeout(r, ms));
+
+/** Starts reading, and waits for what comes of it. Nothing if something newer was asked for in the meantime. */
+async function reading(path, body, type) {
+  const mine = ++asked;
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": type }, body });
+  if (r.status === 413) throw new Error("the file is too big. 20 MB is the most");
+  if (!r.ok) throw new Error((await r.text()).trim() || `the server said ${r.status}`);
+  const { job } = await r.json();
+  for (;;) {
+    if (mine !== asked) return null;
+    const got = await get(`/api/numbers?${job}`);
+    if (mine !== asked) return null;
+    if (!got.busy) { if (got.why) throw new Error(got.why); return got; }
+    await wait(150);
+  }
+}
+
+const listSays = (text, wrong) => { $("nsays").textContent = wrong ? "" : text; $("nwrong").textContent = wrong ? text : ""; };
+function forget() { found = null; $("nresult").hidden = true; $("nsave").disabled = true; $("nsave").textContent = "Set the numbers"; }
+
+async function takeFile() {
+  const file = $("nfile").files[0]; if (!file) return;
+  forget(); $("ntext").value = "";
+  try {
+    if (/\.pdf$/i.test(file.name) || file.type === "application/pdf") {
+      if (file.size > 20971520) throw new Error("the file is too big. 20 MB is the most");
+      listSays("Reading the file\u2026");
+      const got = await reading("/api/numbers/pdf", file, "application/pdf"); if (!got) return;
+      $("ntext").value = got.text;
+    } else { if (file.size > 2097152) throw new Error("the file is too big for a list"); $("ntext").value = await file.text(); }
+  } catch (e) { listSays(`${file.name} can't be read: ${e.message}`, true); return; }
+  finally { $("nfile").value = ""; }
+  $("nway").value = ""; $("npick").value = "0"; await match();
+}
+
+async function match() {
+  forget();
+  if (!$("ntext").value.trim()) { asked++; listSays(""); return; }
+  listSays("Looking for your channels\u2026");
+  let got;
+  try { got = await reading("/api/numbers/find", JSON.stringify({ text: $("ntext").value, way: $("nway").value, pick: +$("npick").value || 0, from: $("nfrom").value }), "application/json"); }
+  catch (e) { listSays(`That didn't work: ${e.message}`, true); return; }
+  if (!got) return;
+  const at = $("npick").value;
+  $("npicklabel").hidden = got.several < 2;
+  $("npick").replaceChildren(...["first", "second", "third", "fourth", "fifth", "sixth"].slice(0, Math.max(1, got.several)).map((w, i) => make("option", { value: i, text: `${w} number` })));
+  $("npick").value = +at < got.several ? at : "0";
+  if (!got.matches.length) { listSays(got.entries ? `None of its ${got.entries.toLocaleString()} names is like one of your channels. Another choice for where the number is may help.` : "There are no numbers with names in it.", true); return; }
+  found = got; draw();
+}
+
+function draw() {
+  const rows = found.matches.filter(m => byId.has(m.id)).map(m => ({ ...m, c: byId.get(m.id) })).sort((a, b) => a.sure - b.sure || parseFloat(a.number) - parseFloat(b.number));
+  const unsure = rows.filter(m => !m.sure).length;
+  listSays(`Found ${many(rows.length)}.` + (unsure === 1 ? " The first one's name is only like the one in the list: tick it if it's right." : unsure ? ` The names of the first ${unsure} are only like those in the list: tick the ones that are right.` : ""));
+  $("nlist").replaceChildren(...rows.map(m => {
+    const box = make("input", { type: "checkbox", "aria-label": `Set the number of ${m.c.name}`, onchange: count });
+    const to = make("input", { class: "number", inputmode: "decimal", value: m.number, "aria-label": `New number of ${m.c.name}`, oninput: count });
+    box.checked = m.sure;
+    const li = make("li", { class: m.sure ? null : "unsure" }, box, to,
+      make("span", { class: "words" }, make("span", { class: "name", text: m.c.name }), make("span", { class: "on", text: [`${m.c.number} until now`, `\u201c${m.name}\u201d in the list`, m.c.from && sources.get(m.c.from)].filter(Boolean).join(" \u00b7 ") })),
+      !m.sure && make("span", { class: "tag", text: "Check" }));
+    li.what = () => box.checked ? { id: m.id, number: to.value.trim() } : null;
+    return li;
+  }));
+  const there = new Set(rows.map(m => m.id)), from = $("nfrom").value;
+  const rest = channels.filter(c => !c.hidden && !there.has(c.id) && !c.id.startsWith("own-") && c.id !== "heparin-guide" && (from === "all" || (c.from || "") === from));
+  const fold = (id, title, all) => { $(id).hidden = !all.length; $(id).open = false; $(id).firstElementChild.textContent = title; $(id).lastElementChild.textContent = all.join(", "); };
+  fold("nrest", `${many(rest.length)} of yours ${rest.length === 1 ? "isn't" : "aren't"} in the list`, rest.map(c => `${c.number} ${c.name}`));
+  fold("nleft", `${found.left.length.toLocaleString()} in the list ${found.left.length === 1 ? "isn't" : "aren't"} among your channels`, found.left.map(l => `${l.number} ${l.name}`));
+  $("nresult").hidden = false; count();
+}
+
+/** What would be set now, and what that does to the others. */
+function count() {
+  const set = [...$("nlist").children].map(li => li.what()).filter(Boolean), these = new Set(set.map(x => x.id)), numbers = new Set(set.map(x => x.number));
+  const moved = channels.filter(c => !c.hidden && !these.has(c.id) && numbers.has(c.number));
+  $("nmoved").hidden = !moved.length;
+  $("nmoved").textContent = `${moved.length === 1 ? "One other channel has" : `${many(moved.length)} have`} one of these numbers now, and will get another that's free: ${moved.slice(0, 12).map(c => `${c.number} ${c.name}`).join(", ")}${moved.length > 12 ? " and more" : ""}.`;
+  const twice = set.length !== numbers.size, bad = set.some(x => !/^\d+(\.\d+)?$/.test(x.number) || x.number.length > 8);
+  $("nwrong").textContent = bad ? "A number is like 5 or 5.1, with 8 signs at most." : twice ? "Two channels can't have the same number." : "";
+  $("nsave").disabled = !set.length || twice || bad;
+  $("nsave").textContent = set.length ? `Set ${set.length === 1 ? "one number" : `${set.length.toLocaleString()} numbers`}` : "Set the numbers";
+  return set;
+}
+
+$("fromlist").addEventListener("click", () => {
+  const at = $("nfrom").options.length ? $("nfrom").value : "all";
+  $("nfrom").replaceChildren(make("option", { value: "all", text: "all playlists" }), ...[...sources].map(([tag, name]) => make("option", { value: tag, text: name })));
+  $("nfrom").value = sources.has(at) ? at : "all"; $("nfromlabel").hidden = sources.size < 2;
+  $("numbers").showModal();
+  if (found) match();
+});
+$("nfile").addEventListener("change", takeFile);
+$("ntext").addEventListener("input", () => { clearTimeout(match.timer); forget(); match.timer = setTimeout(match, 600); });
+for (const id of ["nway", "npick", "nfrom"]) $(id).addEventListener("change", match);
+$("ncancel").addEventListener("click", () => $("numbers").close());
+$("nform").addEventListener("submit", async e => {
+  e.preventDefault(); if ($("nsave").disabled) return;
+  const set = count(); $("nsave").disabled = true;
+  try { await send("/api/numbers", { numbers: set }); } catch (e) { count(); $("nwrong").textContent = `It wasn't saved: ${e.message}`; return; }
+  $("numbers").close(); $("ntext").value = ""; forget(); listSays(""); await load();
+  toast(`${many(set.length)} got ${set.length === 1 ? "its number" : "their numbers"}`);
+});
+function sure(what, text, yes) {
+  $("surewhat").textContent = what; $("suretext").textContent = text; $("sureyes").textContent = yes;
+  const d = $("sure"); d.returnValue = ""; d.showModal();
+  return new Promise(r => d.addEventListener("close", () => r(d.returnValue === "yes"), { once: true }));
+}
+$("nback").addEventListener("click", async () => { if (!await sure("Go back to the numbers from before the last list?", "Numbers that you changed since then go back, too. Everything else stays.", "Go back")) return; if (await change("/api/numbers/back", {}, "The numbers are as they were before the list")) $("numbers").close(); });
 
 const ids = () => shown.filter(c => chosen.has(c.id)).map(c => c.id);
 async function together(path, what, done) { if (await change(path, what, done)) { chosen.clear(); list.again(); tell(); } }
