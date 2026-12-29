@@ -462,15 +462,44 @@ function seen() {
 /** What's on the screen now, or nothing if the guide doesn't say. */
 function airs() { const t = seen() / 1000; return told.shows.find(s => s[0] <= t && s[1] > t); }
 const which = s => [/^S\d/.test(s[5]) && s[5], s[3]].filter(Boolean).join(" ");
-const days = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
-function facts(s) {
+const days = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" }), weekday = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "numeric", day: "numeric" });
+function facts(s, times = true) {
   const day = s[7] || "";
-  return [`${time(s[0])} to ${time(s[1])}`, day.length === 10 && !isNaN(Date.parse(day)) ? `First shown ${days.format(new Date(day))}` : day.slice(0, 4), s[8], s[10]].filter(Boolean).join(" \u00b7 ");
+  return [times && `${time(s[0])} to ${time(s[1])}`, day.length === 10 && !isNaN(Date.parse(day)) ? `First shown ${days.format(new Date(day))}` : day.slice(0, 4), s[8], s[10]].filter(Boolean).join(" \u00b7 ");
 }
+const poster = s => /^(https?:\/\/|\/art\/)/.test(s[9] || "") && make("img", { src: s[9], alt: "", referrerpolicy: "no-referrer", onerror: e => e.target.remove() });
 function details(s) {
-  const picture = /^(https?:\/\/|\/art\/)/.test(s[9] || "") && make("img", { src: s[9], alt: "", referrerpolicy: "no-referrer", onerror: e => e.target.remove() });
-  return [picture, make("div", {}, make("h2", { text: s[2] }), which(s) && make("p", { class: "which", text: which(s) }), make("p", { class: "info", text: facts(s) }), s[4] && make("p", { class: "plot", text: s[4] }))].filter(Boolean);
+  return [poster(s), make("div", {}, make("h2", { text: s[2] }), which(s) && make("p", { class: "which", text: which(s) }), make("p", { class: "info", text: facts(s) }), s[4] && make("p", { class: "plot", text: s[4] }))].filter(Boolean);
 }
+/** How what's on looks over the picture, as it's chosen in the settings: `amiga`, `satellite` or `clean`. */
+let look = "amiga";
+/** The clock on it says when it was on, like the time bar. */
+const hours = () => make("span", { class: "clock" });
+const looks = {
+  clean(c, s, next) {
+    const all = s ? details(s) : [make("div", {}, make("h2", { text: c.name }))], words = all[all.length - 1];
+    words.prepend(make("p", { class: "channel-name", text: `${c.number}  ${c.name}` }));
+    if (s) words.append(make("span", { class: "gone" }, make("i")));
+    if (next) words.append(make("p", { class: "info", text: `Next, at ${time(next[0])}: ${next[2]}` }));
+    return all;
+  },
+  // A window as on the guide channel.
+  amiga(c, s, next) {
+    const all = s ? details(s) : [make("div", {}, make("h2", { text: c.name }))];
+    if (s) all[all.length - 1].append(make("span", { class: "gone" }, make("i")));
+    const bar = make("div", { class: "title-bar" }, make("i", { class: "close" }), make("span", { class: "station", text: `${c.number} ${c.name}` }), make("i", { class: "stripes" }), hours(), make("i", { class: "order" }), make("i", { class: "order" }));
+    return [make("div", { class: "window" }, ...[bar, make("div", { class: "inside" }, ...all), next && make("p", { class: "next", text: `${time(next[0])}  ${next[2]}` })].filter(Boolean))];
+  },
+  satellite(c, s, next) {
+    const words = s ? [make("h2", { text: s[2] }), which(s) && make("p", { class: "which", text: which(s) }), facts(s, false) && make("p", { class: "info", text: facts(s, false) }), s[4] && make("p", { class: "plot", text: s[4] })] : [make("h2", { text: c.name })];
+    const cell = (x, name) => make("div", { class: name }, make("span", { class: "when", text: `${time(x[0])} - ${time(x[1])}` }), make("span", { class: "what", text: x[2] }));
+    return [make("div", { class: "banner" }, ...[
+      make("div", { class: "title-bar" }, make("span", { class: "number", text: c.number }), make("span", { class: "station", text: c.name }), hours()),
+      make("div", { class: "inside" }, ...[make("div", {}, ...words.filter(Boolean)), s && poster(s)].filter(Boolean)),
+      s && make("div", { class: "cells" }, ...[cell(s, "airing"), next && cell(next, "then")].filter(Boolean)),
+    ].filter(Boolean))];
+  },
+};
 /** Shows for some seconds what's on, over the picture. That's only seen in full screen, as it's below the picture otherwise. */
 function announce(seconds) { $("card").classList.add("up"); clearTimeout(card); card = setTimeout(() => $("card").classList.remove("up"), seconds * 1000); }
 
@@ -482,27 +511,30 @@ async function follow() {
   if (told.id !== c.id || old > 180000 || (!on && old > 20000)) {
     if (told.id !== c.id) told = { id: c.id, shows: [], at: 0, known: false };
     told.at = Date.now();
+    try { const l = (await get("/api/look")).look; if (looks[l]) look = l; } catch {}
     try { const shows = await get(`/api/shows/${c.id}`); if (c === playing || (playing && playing.id === c.id)) told = { id: c.id, shows: shows.sort((a, b) => a[0] - b[0]), at: Date.now(), known: true }; } catch {}
     if (told.id === c.id) told.known = true;
     if (!playing || playing.id !== c.id) return;
   }
   if (!told.known) return;
-  const s = airs(), key = `${c.id} ${JSON.stringify(s || null)}`;
+  const s = airs(), key = `${c.id} ${JSON.stringify(s || null)}${look}`;
   if (key === aired) { past(s); return; }
   const begins = !aired || !aired.startsWith(`${c.id} `) || aired.split(",")[0] !== key.split(",")[0];
   aired = key;
   about();
   const next = s && told.shows.find(x => x[0] >= s[1]);
-  $("card").replaceChildren(...(s ? details(s) : [make("div", {}, make("h2", { text: c.name }))]));
-  $("card").lastChild.prepend(make("p", { class: "channel-name", text: `${c.number}  ${c.name}` }));
-  if (s) $("card").lastChild.append(make("span", { class: "gone" }, make("i")));
-  if (next) $("card").lastChild.append(make("p", { class: "info", text: `Next, at ${time(next[0])}: ${next[2]}` }));
+  $("card").dataset.look = look;
+  $("card").replaceChildren(...looks[look](c, s, next));
   past(s);
   if (begins) announce(9);
   if (navigator.mediaSession && window.MediaMetadata) navigator.mediaSession.metadata = new MediaMetadata(s ? { title: s[2], artist: which(s) || c.name, album: c.name, artwork: s[9] ? [{ src: s[9] }] : [] } : { title: c.name, artist: "Heparin" });
 }
-/** How far along it is. */
-function past(s) { const i = $("card").querySelector(".gone i"); if (i && s) i.style.width = Math.max(0, Math.min(100, (seen() / 1000 - s[0]) / (s[1] - s[0]) * 100)) + "%"; }
+/** How far along it is, and what time that is. */
+function past(s) {
+  const t = $("card").querySelector(".clock"), now = seen();
+  if (t) t.textContent = (look === "satellite" ? `${weekday.format(now)}  ` : "") + time(now / 1000);
+  const i = $("card").querySelector(".gone i"); if (i && s) i.style.width = Math.max(0, Math.min(100, (seen() / 1000 - s[0]) / (s[1] - s[0]) * 100)) + "%";
+}
 
 function watch(c) {
   playing = c;

@@ -41,6 +41,13 @@
       <label for="rewind">Minutes to go back in live TV</label>
       <input id="rewind" type="number" min="0" max="720" step="1" required aria-describedby="rewindhelp">
       <p id="rewindhelp">So much is kept of a channel while someone watches it on the Watch page, a phone or a TV, and it's deleted afterwards. An hour of HD takes around 3 GB of this computer's disk, and it's less when the disk is nearly full. 0 turns it off.</p>
+      <label for="look">Look of what's on, over the picture</label>
+      <select id="look" aria-describedby="lookhelp">
+        <option value="amiga">Amiga</option>
+        <option value="satellite">Satellite box</option>
+        <option value="clean">Clean</option>
+      </select>
+      <p id="lookhelp">For full screen in the browser and the app on Apple TV. Amiga matches the guide channel, Satellite box is like those of around 2000, and Clean is plain text. Players that are open take a few minutes to change.</p>
       <label class="check"><input type="checkbox" id="convert" aria-describedby="converthelp"> Convert video for players</label>
       <p id="converthelp">For players that show stripes or can't play some channels. This doesn't matter for the Watch page, which converts what it needs.</p>
       <label for="mbit">Megabits a second when converting</label>

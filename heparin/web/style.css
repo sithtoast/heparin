@@ -69,21 +69,78 @@ code { font: .875rem/1.4 ui-monospace, Menlo, Consolas, monospace; overflow-wrap
 .about { padding: 16px 20px 24px; }
 .onair { display: flex; gap: 16px; align-items: flex-start; }
 .onair:not(:empty) { margin-top: 12px; }
-.onair > div, .card > div { min-width: 0; flex: 1; }
+.onair > div, .card[data-look=clean] > div { min-width: 0; flex: 1; }
 .onair img { width: 84px; border-radius: 6px; flex: none; }
 .onair h2 { font-size: 1.125rem; font-weight: 600; margin: 0; }
 .onair p { margin: 4px 0 0; max-width: 75ch; overflow-wrap: anywhere; }
 .onair .info { color: var(--soft); font-size: .875rem; }
-.card { display: none; position: absolute; inset: auto 0 0 0; gap: clamp(16px, 2vw, 40px); align-items: flex-end; padding: clamp(80px, 14vh, 200px) max(4vw, 24px) max(6vh, 116px); background: linear-gradient(transparent, rgb(0 0 0 / .8) 55%); opacity: 0; pointer-events: none; transition: opacity .3s; font-size: clamp(1rem, 1.35vw, 2.25rem); line-height: 1.4; }
+.card { display: none; position: absolute; inset: auto 0 0 0; color: #fff; opacity: 0; pointer-events: none; transition: opacity .3s, bottom .2s; font-size: clamp(1rem, 1.35vw, 2.25rem); line-height: 1.4; --low: 108px; }
 .screen:fullscreen .card { display: flex; }
 .card.up, .screen.stirred .card { opacity: 1; }
-.card img { width: clamp(90px, 11vw, 320px); border-radius: 8px; flex: none; }
+.card img { width: clamp(90px, 11vw, 320px); flex: none; }
 .card h2 { font-size: 1.75em; line-height: 1.2; font-weight: 700; margin: 0; }
-.card p { margin: .25em 0 0; max-width: 70ch; overflow-wrap: anywhere; }
-.card .which { font-size: 1.15em; font-weight: 600; }
-.card .info, .card .channel-name { color: rgb(255 255 255 / .78); }
+.card p { margin: .25em 0 0; overflow-wrap: anywhere; }
 .card .plot { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
-.card .gone { display: block; max-width: 70ch; margin-top: .6em; background: rgb(255 255 255 / .3); }
+.card .title-bar { display: flex; align-items: center; white-space: pre; }
+.card .title-bar .station { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.card .inside { display: flex; }
+.card .inside > div { min-width: 0; flex: 1; }
+.card:is([data-look=amiga], [data-look=satellite]) > div { min-width: 0; flex: 1; }
+/* These two make room for the controls when they're there. */
+.screen.stirred .card:is([data-look=amiga], [data-look=satellite]) { bottom: var(--low); }
+
+.card[data-look=clean] { gap: clamp(16px, 2vw, 40px); align-items: flex-end; padding: clamp(80px, 14vh, 200px) max(4vw, 24px) max(6vh, 116px); background: linear-gradient(transparent, rgb(0 0 0 / .8) 55%); }
+.card[data-look=clean] img { border-radius: 8px; }
+.card[data-look=clean] p { max-width: 70ch; }
+.card[data-look=clean] .which { font-size: 1.15em; font-weight: 600; }
+.card[data-look=clean] :is(.info, .channel-name) { color: rgb(255 255 255 / .78); }
+.card[data-look=clean] .gone { display: block; max-width: 70ch; margin-top: .6em; background: rgb(255 255 255 / .3); }
+
+/* The guide channel's window. Its letters are 16 dots high, so a dot is a sixteenth of an em, and sizes are whole dots. */
+@font-face { font-family: "Heparin Letters"; src: url("/letters.ttf") format("truetype"); }
+.card[data-look=amiga] { --dot: .0625em; padding: 0 max(4vw, 12px) max(4vh, 12px); font: 400 16px/1.25 "Heparin Letters", ui-monospace, Menlo, Consolas, monospace; font-synthesis: none; }
+@media (min-width: 900px) and (min-height: 500px) { .card[data-look=amiga] { font-size: 24px; } }
+@media (min-width: 1700px) and (min-height: 900px) { .card[data-look=amiga] { font-size: 32px; } }
+@media (min-width: 3000px) and (min-height: 1600px) { .card[data-look=amiga] { font-size: 64px; } }
+.card .window { background: #0055aa; border: calc(2 * var(--dot)) solid #fff; }
+.window .title-bar { background: #fff; color: #0055aa; height: calc(16 * var(--dot)); line-height: 1; }
+.window .title-bar .station { padding: 0 calc(6 * var(--dot)); }
+.window .title-bar .clock { padding: 0 calc(6 * var(--dot)); }
+.window .title-bar i { flex: none; align-self: stretch; position: relative; }
+.window .close { width: calc(20 * var(--dot)); border-right: calc(2 * var(--dot)) solid #0055aa; }
+.window .close::before { content: ""; position: absolute; left: calc(3 * var(--dot)); top: calc(2 * var(--dot)); width: calc(11 * var(--dot)); height: calc(10 * var(--dot)); border: calc(2 * var(--dot)) solid #0055aa; background: linear-gradient(#000022, #000022) center / calc(3 * var(--dot)) calc(2 * var(--dot)) no-repeat; }
+.window .title-bar .stripes { flex: 1 1 0; margin: calc(2 * var(--dot)) 0; border: solid #0055aa; border-width: calc(3 * var(--dot)) 0; height: calc(10 * var(--dot)); align-self: center; }
+.window .order { width: calc(23 * var(--dot)); border-left: calc(2 * var(--dot)) solid #0055aa; }
+.window .order::before, .window .order::after { content: ""; position: absolute; width: calc(11 * var(--dot)); height: calc(8 * var(--dot)); border: var(--dot) solid #0055aa; background: #fff; }
+.window .order::before { left: calc(3 * var(--dot)); top: var(--dot); }
+.window .order::after { left: calc(7 * var(--dot)); top: calc(5 * var(--dot)); }
+.window .order:not(:last-child)::before, .window .order:last-child::after { background: #000022; }
+.window .inside { gap: 1em; padding: .625em; }
+.window img { width: 6em; align-self: flex-start; border: calc(2 * var(--dot)) solid #fff; }
+.window h2 { font-size: 2em; line-height: 1.125; font-weight: 400; color: #ff8800; }
+.window p { margin: calc(3 * var(--dot)) 0 0; }
+.window .info { color: #b0d0f0; }
+.window .gone { display: block; height: calc(14 * var(--dot)); margin-top: .5em; border: calc(2 * var(--dot)) solid #fff; border-radius: 0; background: none; }
+.window .gone i { border-radius: 0; background: #ff8800; }
+.window .next { margin: 0; padding: .375em .625em .25em; background: #000022; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+
+/* Like the boxes for satellite TV of around 2000. */
+.card[data-look=satellite] { font-family: Arial, Helvetica, sans-serif; line-height: 1.35; }
+.card .banner { background: #0d3f80; border-top: 4px solid #86b6ea; }
+.banner .title-bar { gap: 1em; padding: .3em max(4vw, 16px); background: #06264f; font-weight: 700; }
+.banner .number { font-size: 1.5em; line-height: 1.2; color: #ffd447; }
+.banner .clock { margin-left: auto; font-weight: 400; }
+.banner .inside { gap: 1.5em; padding: .6em max(4vw, 16px); align-items: flex-start; }
+.banner h2 { font-size: 1.5em; color: #ffd447; }
+.banner .which { font-weight: 700; }
+.banner .info { color: #c3dcf7; }
+.banner .plot { -webkit-line-clamp: 3; }
+.banner img { width: clamp(64px, 7vw, 220px); border: 2px solid #86b6ea; }
+.banner .cells { display: flex; gap: 3px; padding: 0 max(4vw, 16px) max(3vh, 12px); }
+.banner .cells > div { flex: 2 1 0; min-width: 0; padding: .4em .7em; background: #1b5ba6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.banner .cells > .airing { flex-grow: 3; background: #86b6ea; color: #031a38; font-weight: 700; }
+.banner .when { margin-right: 1em; font-variant-numeric: tabular-nums; }
+@media (max-width: 600px) { .banner .cells { flex-direction: column; } .banner .cells > div { flex: none; } }
 @media (prefers-reduced-motion: reduce) { .card { transition: none; } }
 .shows { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
 .shows li { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr); gap: 12px; color: var(--soft); }
@@ -111,7 +168,10 @@ code { font: .875rem/1.4 ui-monospace, Menlo, Consolas, monospace; overflow-wrap
   .side { border-left: 0; border-top: 1px solid var(--line); }
   .find { grid-template-columns: minmax(0, 1fr) minmax(0, .7fr); padding: 8px 12px; }
   .controls #volume { display: none; }
-  .card { padding-bottom: 156px; }
+  .card { --low: 164px; }
+  .card[data-look=clean] { padding-bottom: 156px; }
+  .window .inside { gap: .625em; }
+  .window img { width: 4.5em; }
   .controls { padding: 24px 8px 8px; gap: 6px; }
   .controls button { padding: 0 10px; }
 }
@@ -120,9 +180,11 @@ code { font: .875rem/1.4 ui-monospace, Menlo, Consolas, monospace; overflow-wrap
   .watch main { grid-template-columns: minmax(0, 1fr) 260px; grid-template-rows: none; }
   .screen { max-height: calc(100dvh - 48px); height: calc(100dvh - 48px); aspect-ratio: auto; }
   .about { display: none; }
-  .card { display: flex; padding: 32px 16px 108px; }
+  .card { display: flex; --low: 100px; }
+  .card[data-look=clean] { padding: 32px 16px 108px; }
   .card img { width: 72px; }
   .card .plot { -webkit-line-clamp: 2; }
+  .card:is([data-look=amiga], [data-look=satellite]) img { width: 56px; }
   .find { grid-template-columns: 1fr; }
 }
 

@@ -62,10 +62,22 @@ enum Playing: Identifiable {
     }
 }
 
+/// How what's on looks over the picture, as it's chosen on the Settings page.
+enum Look: String, Decodable { case amiga, satellite, clean }
+
 /// What's on, over the picture of a TV for some seconds, when it begins.
 struct Card: View {
-    let on: Told, channel: Channel, next: Told?, picture: UIImage?
+    let look: Look, on: Told, channel: Channel, next: Told?, picture: UIImage?, now: Double
     var body: some View {
+        switch look {
+        case .amiga: AmigaCard(card: self)
+        case .satellite: SatelliteCard(card: self)
+        case .clean: clean
+        }
+    }
+    var gone: Double { min(max((now - on.from) / max(on.to - on.from, 1), 0), 1) }
+
+    private var clean: some View {
         HStack(alignment: .bottom, spacing: 40) {
             if let picture { Image(uiImage: picture).resizable().scaledToFit().frame(width: 220).frame(maxHeight: 330, alignment: .bottom).clipShape(RoundedRectangle(cornerRadius: 12)) }
             VStack(alignment: .leading, spacing: 8) {
@@ -80,6 +92,103 @@ struct Card: View {
         }
         .foregroundStyle(.white).padding(.horizontal, 90).padding(.bottom, 70).padding(.top, 160)
         .background(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.85), location: 0.5)], startPoint: .top, endPoint: .bottom))
+    }
+}
+
+private func shade(_ rgb: UInt32) -> Color { Color(.sRGB, red: Double(rgb >> 16) / 255, green: Double(rgb >> 8 & 255) / 255, blue: Double(rgb & 255) / 255) }
+
+/// A window as on the guide channel, with the same letters. `web/letters.py` makes the font of them. All of it is made of dots that
+/// are two points wide, as large as there; a letter is 16 of them high.
+struct AmigaCard: View {
+    let card: Card
+    private static let dot: CGFloat = 2, white = Color.white, blue = shade(0x0055aa), orange = shade(0xff8800), pale = shade(0xb0d0f0), night = shade(0x000022)
+    private static let letters: Bool = {
+        guard let url = Bundle.main.url(forResource: "letters", withExtension: "ttf") else { return false }
+        return CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+    }()
+    private func font(_ size: CGFloat = 1) -> Font { Self.letters ? .custom("HeparinLetters", fixedSize: 16 * Self.dot * size) : .system(size: 14 * Self.dot * size, design: .monospaced) }
+    private func d(_ n: CGFloat) -> CGFloat { n * Self.dot }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            bar
+            HStack(alignment: .top, spacing: d(16)) {
+                if let picture = card.picture { Image(uiImage: picture).resizable().scaledToFit().frame(maxWidth: 200, maxHeight: 300).border(Self.white, width: d(2)) }
+                VStack(alignment: .leading, spacing: d(3)) {
+                    Text(card.on.title).font(font(2)).foregroundStyle(Self.orange).lineLimit(2)
+                    if !card.on.which.isEmpty { Text(card.on.which).lineLimit(2) }
+                    Text(card.on.facts).foregroundStyle(Self.pale).lineLimit(1)
+                    if !card.on.about.isEmpty { Text(card.on.about).lineLimit(4) }
+                    GeometryReader { g in Self.orange.frame(width: (g.size.width - d(4)) * card.gone).padding(d(2)) }.frame(height: d(14)).border(Self.white, width: d(2)).padding(.top, d(5))
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }.padding(d(10))
+            if let next = card.next {
+                Text("\(time(next.from))  \(next.title)").lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, d(10)).padding(.top, d(6)).padding(.bottom, d(4)).background(Self.night)
+            }
+        }
+        .font(font()).foregroundStyle(Self.white).padding(d(2)).background(Self.blue).border(Self.white, width: d(2)).padding(.horizontal, 90).padding(.bottom, 60)
+    }
+
+    /// The window's bar: the button that closes it, the channel, the time, and the two that change which window is in front.
+    private var bar: some View {
+        HStack(spacing: 0) {
+            ZStack { Rectangle().strokeBorder(Self.blue, lineWidth: d(2)).frame(width: d(11), height: d(10)); Self.night.frame(width: d(3), height: d(2)) }.frame(width: d(18))
+            Self.blue.frame(width: d(2))
+            Text("\(card.channel.number) \(card.channel.name)").lineLimit(1).padding(.horizontal, d(6))
+            VStack(spacing: d(4)) { Self.blue.frame(height: d(3)); Self.blue.frame(height: d(3)) }.frame(minWidth: 0, maxWidth: .infinity)
+            Text(time(card.now)).lineLimit(1).fixedSize().padding(.horizontal, d(6))
+            order(dark: 0); order(dark: 1)
+        }.foregroundStyle(Self.blue).frame(height: d(18)).background(Self.white)
+    }
+    private func order(dark: Int) -> some View {
+        HStack(spacing: 0) {
+            Self.blue.frame(width: d(2))
+            ZStack(alignment: .topLeading) {
+                ForEach(0..<2, id: \.self) { n in
+                    ZStack { n == dark ? Self.night : Self.white; Rectangle().strokeBorder(Self.blue, lineWidth: d(1)) }.frame(width: d(11), height: d(8)).offset(x: d(n == 0 ? 3 : 7), y: d(n == 0 ? 3 : 7))
+                }
+            }.frame(width: d(21), height: d(18), alignment: .topLeading)
+        }
+    }
+}
+
+/// Like the boxes for satellite TV of around 2000.
+struct SatelliteCard: View {
+    let card: Card
+    private static let blue = shade(0x0d3f80), dark = shade(0x06264f), light = shade(0x86b6ea), mid = shade(0x1b5ba6), yellow = shade(0xffd447), pale = shade(0xc3dcf7)
+    private static let day: DateFormatter = { let f = DateFormatter(); f.setLocalizedDateFormatFromTemplate("EEEMd"); return f }()
+    private func font(_ size: CGFloat, bold: Bool = false) -> Font { .custom(bold ? "Arial-BoldMT" : "ArialMT", fixedSize: size) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Self.light.frame(height: 5)
+            HStack(spacing: 28) {
+                Text(card.channel.number).font(font(44, bold: true)).foregroundStyle(Self.yellow)
+                Text(card.channel.name).font(font(30, bold: true)).lineLimit(1)
+                Spacer(minLength: 20)
+                Text("\(Self.day.string(from: Date(timeIntervalSince1970: card.now)))  \(time(card.now))").lineLimit(1).fixedSize()
+            }.padding(.horizontal, 90).padding(.vertical, 10).background(Self.dark)
+            HStack(alignment: .top, spacing: 40) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(card.on.title).font(font(44, bold: true)).foregroundStyle(Self.yellow).lineLimit(2)
+                    if !card.on.which.isEmpty { Text(card.on.which).font(font(29, bold: true)).lineLimit(2) }
+                    if !card.on.more.isEmpty { Text(card.on.more).foregroundStyle(Self.pale).lineLimit(1) }
+                    if !card.on.about.isEmpty { Text(card.on.about).lineLimit(3) }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                if let picture = card.picture { Image(uiImage: picture).resizable().scaledToFit().frame(maxWidth: 150, maxHeight: 225).border(Self.light, width: 3) }
+            }.padding(.horizontal, 90).padding(.vertical, 18)
+            GeometryReader { g in
+                HStack(spacing: 4) {
+                    cell(card.on, on: true).frame(width: card.next == nil ? g.size.width : (g.size.width - 4) * 0.6)
+                    if let next = card.next { cell(next, on: false) }
+                }
+            }.frame(height: 56).padding(.horizontal, 90).padding(.bottom, 50)
+        }
+        .font(font(29)).foregroundStyle(.white).background(Self.blue)
+    }
+    private func cell(_ s: Told, on: Bool) -> some View {
+        HStack(spacing: 24) { Text("\(time(s.from)) - \(time(s.to))").fixedSize(); Text(s.title); Spacer(minLength: 0) }
+            .font(font(27, bold: on)).lineLimit(1).padding(.horizontal, 18).frame(maxHeight: .infinity).background(on ? Self.light : Self.mid).foregroundStyle(on ? shade(0x031a38) : .white)
     }
 }
 
@@ -107,7 +216,7 @@ struct Words: View {
     private var what: Playing?, base: URL?, about = ("", ""), tries = 0, place: Double?
     /// What's on, while it's shown over the picture.
     @Published var card: Card?
-    private var shows: [Told] = [], asked = Date.distantPast, aired: Told?, art: (String, UIImage)?, hide: Task<Void, Never>?, follows: Task<Void, Never>?
+    private var look = Look.amiga, shows: [Told] = [], asked = Date.distantPast, aired: Told?, art: (String, UIImage)?, hide: Task<Void, Never>?, follows: Task<Void, Never>?
     private var steady: NSKeyValueObservation?, watch: [NSKeyValueObservation] = [], notes: [NSObjectProtocol] = [], loop: Task<Void, Never>?, retry: Task<Void, Never>?
     /// With this the computer knows that this one still needs the channel, also while it's paused.
     private let mark = String((0..<12).map { _ in "abcdefghijklmnopqrstuvwxyz0123456789".randomElement()! })
@@ -175,6 +284,8 @@ struct Words: View {
         let old = Date().timeIntervalSince(asked)
         if old > 180 || (old > 20 && find(moment) == nil) {
             asked = Date()
+            struct Chosen: Decodable { let look: Look }
+            if let d = try? await Server.read(base.appending(path: "api/look"), patience: 4), let l = try? JSONDecoder().decode(Chosen.self, from: d) { look = l.look }
             if let d = try? await Server.read(base.appending(path: "api/shows/\(c.id)")), let s = try? JSONDecoder().decode([Told].self, from: d) { shows = s.sorted { $0.from < $1.from } }
         }
         // It's said once there's a picture to say it over.
@@ -188,7 +299,7 @@ struct Words: View {
         player.currentItem?.externalMetadata = words()
         guard begins else { return }
         hide?.cancel()
-        card = on.map { o in Card(on: o, channel: c, next: shows.first { $0.from >= o.to }, picture: art?.0 == o.picture ? art?.1 : nil) }
+        card = on.map { o in Card(look: look, on: o, channel: c, next: shows.first { $0.from >= o.to }, picture: art?.0 == o.picture ? art?.1 : nil, now: moment) }
         hide = Task { try? await Task.sleep(for: .seconds(9)); if !Task.isCancelled { card = nil } }
     }
 

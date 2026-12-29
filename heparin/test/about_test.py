@@ -103,6 +103,15 @@ try:
     if not STAY:
         here = at_home(s.port)
         if here: check(s.get("/art/01234567/100/17.jpg", here)[1] == FACE and s.get("/art/01234567/999/17.jpg", here)[0] == 404, "others at home get the pictures of what's on, and no more")
+    chosen = lambda: json.loads(s.get("/api/look")[1])["look"]; font = s.get("/letters.ttf")[1]
+    check(chosen() == "amiga" and font[:4] == b"\0\1\0\0" and font == open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web", "letters.ttf"), "rb").read(), "how it looks over the picture, and the letters for it", (chosen(), font[:4]))
+    if not STAY:
+        g = json.loads(s.get("/api/settings")[1]); post("/api/settings", {"mark": g["mark"], "settings": {**g["settings"], "look": "satellite"}})
+        check(wait(lambda: chosen() == "satellite", 10) and json.load(open(f"{D}/tv.json"))["look"] == "satellite", "another look", chosen())
+        g = json.loads(s.get("/api/settings")[1])
+        try: post("/api/settings", {"mark": g["mark"], "settings": {**g["settings"], "look": "pink"}}); no = False
+        except urllib.error.HTTPError as e: no = e.code == 400
+        check(no and chosen() == "satellite", "one that there isn't")
     check(TOKEN.encode() not in b"".join(s.get(u)[1] for u in ("/status", "/api/soon", "/guide.xml", "/api/shows/" + ch["Toons"]["id"], "/api/log")), "the token is in none of it")
     if STAY: print(f"http://127.0.0.1:{s.port}/#{ch['Toons']['id']}", {k: v["id"] for k, v in ch.items()}, flush=True); time.sleep(3600)
 finally:

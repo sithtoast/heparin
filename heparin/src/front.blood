@@ -279,7 +279,7 @@ pub fn Front.status(f: Front) -> str {
 fn page(mut c: Client, kind: str, body: str, head_only: bool) {
     c.stage = .Answer
     c.out.push_str("HTTP/1.1 200 OK\r\nContent-Type: $kind; charset=utf-8\r\nContent-Length: ${body.len()}\r\nCache-Control: no-cache\r\nConnection: close\r\n")
-    c.out.push_str("Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; manifest-src 'self'; media-src 'self' blob:; img-src http: https: data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n")
+    c.out.push_str("Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; manifest-src 'self'; media-src 'self' blob:; img-src http: https: data:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n")
     c.out.push_str("X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n\r\n")
     if !head_only { c.out.push_str(body) }
 }
@@ -923,6 +923,11 @@ fn Front.reply(mut f: Front, mut c: Client, now: u64) needs { std.sys.Fs, std.sy
         c.stage = .Answer
         c.out.push_str("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: ${d.len()}\r\nCache-Control: max-age=86400\r\nConnection: close\r\n\r\n")
         if !head_only { c.out.push_bytes(d) }
+    } else if path == "/letters.ttf" {
+        let d = std.enc.base64_decode_vec(std.bytes.of_str(heparin.web.LETTERS), .Standard) ?? []
+        c.stage = .Answer
+        c.out.push_str("HTTP/1.1 200 OK\r\nContent-Type: font/ttf\r\nContent-Length: ${d.len()}\r\nCache-Control: max-age=86400\r\nConnection: close\r\n\r\n")
+        if !head_only { c.out.push_bytes(d) }
     } else if path == "/style.css" {
         page(mut c, "text/css", heparin.web.STYLE, head_only)
     } else if path.starts_with("/api/") && !at_home(host) {
@@ -968,6 +973,8 @@ fn Front.reply(mut f: Front, mut c: Client, now: u64) needs { std.sys.Fs, std.sy
         if heparin.folders.art_file(c.art) == "" { answer(mut c, "404 Not Found", "text/plain", "there's no picture\n", false); return }
         c.stage = .Waiting
         c.since = now
+    } else if path == "/api/look" {
+        answer(mut c, "200 OK", "application/json", "{\"look\":${std.json.encode(f.settings.look)}}\n", head_only)
     } else if path == "/api/soon" {
         if !f.give_file(mut c, "soon.json", "application/json", head_only) { answer(mut c, "200 OK", "application/json", "{}\n", head_only) }
     } else if path == "/api/guide" {

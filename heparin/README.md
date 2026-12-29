@@ -61,6 +61,7 @@ They're in [`tv.json`](tv.json). The Settings page changes them, or you can do i
 | `guide_channel` | `false` leaves out the guide channel |
 | `guide_music` | A folder with MP3 files to play on it. Without one it's silent |
 | `guide_picture` | `false` leaves out the live picture on it |
+| `look` | How [what's on](#what-it-says-about-shows) is shown over the picture: `amiga`, `satellite` or `clean` |
 | `folders` | Folders with films that are [channels](#channels-from-folders), each with `path`, `name`, `number`, `shuffle` for no particular order, and `turns` for shows that take turns, with `run` episodes of each in a row. With both, the turns come in another order each round. Also `more` folders, `slots` with [blocks](#channels-from-folders) (`show`, or `name` and `shows` with their own `order` and `run`; `days`, `start` and `length` in minutes, `only`), `every` for round starting times, `trailers` for the folder with ads, `breaks` and `break_length` in minutes, `logo`, and `corner` to show that in the picture |
 | `library` | Folders with your films and shows, to look for [suggestions](#suggestions) |
 | `plex`, `plex_token` | The address of your Plex server, and what it lets Heparin in with. [Signing in](#plex) fills them in |
@@ -219,6 +220,14 @@ The name of the episode, its number, what it's about, when it was first shown, f
 - **Films and shows on Plex**: from Plex, also for those that others share. An episode has the picture of its show, as its own could give something away.
 - **Files in folders**: from the `.nfo` file with the same name next to each, or `movie.nfo`, as Kodi and others write them. What's missing comes from what Plex knows about the show, if it's there too.
 
+Over the picture it has one of three looks, chosen on the Settings page (`look`), for full screen in the browser and for Apple TV:
+
+- **Amiga**: a window like those on the guide channel, with the same letters
+- **Satellite box**: a blue bar across the bottom, as on boxes of around 2000, with what's on now and next in a row
+- **Clean**: plain text over a darker picture
+
+Apple's own time bar and Info stay as they are, and other players don't show it.
+
 Without a story of its own, an episode gets that of its show. Other players get all but the pictures in `/guide.xml`. `src/told.blood` finds it for channels from folders, and keeps what Plex said in `told-….json`, apart from the plan, so that a new story never changes what's on when.
 
 ## Tests
@@ -233,7 +242,7 @@ Without a story of its own, an episode gets that of its show. Other players get 
 | `schedule_test.py [plan, play or guide]` | Times for shows, blocks, marathons, ads between and inside films, logos, and the live picture in the guide |
 | `library_test.py` | Suggestions from folders, `.nfo` files and a made-up Plex server, pictures, tags of your own, shows that take turns, and channels of single films |
 | `plex_test.py [play, drop, share, away, slow or refused]` | Signing in with a made-up plex.tv, films from a made-up server, where the token must not be, and a server that drops out. Then what someone else shares: only what's chosen, one at a time, never recorded, and what happens when it's slow, away, somewhere else, or can't send a file. Also that a slow server is never blamed on a film |
-| `about_test.py` | What's told about shows, by a guide, `.nfo` files and a made-up Plex server, and that it gets to the pages, other players and nobody else |
+| `about_test.py` | What's told about shows, by a guide, `.nfo` files and a made-up Plex server, that it gets to the pages, other players and nobody else, and the setting for its look |
 | `trouble_test.py` | Limits, channels that don't work, a provider that's gone, and a crash |
 | `live_test.py [keep, room, tight or taped]` | Going back in live TV, streams for phones, a full disk, making room for other channels, and recordings for phones |
 | `log_test.py` | What the log says about breaks, and what must not be in it |
@@ -251,4 +260,4 @@ Some tests reach the program at this computer's address at home. When a firewall
 
 ## Changing the pages
 
-They're in `web`. `python3 heparin/web/pack.py` puts them into `src/web.blood`, and then it needs building again. `apple/icon.swift` draws the icon.
+They're in `web`. `python3 heparin/web/pack.py` puts them into `src/web.blood`, and then it needs building again. It also makes `letters.ttf` for the pages and the app from the guide channel's letters in `src/letters.blood`, by way of `web/letters.py`. `apple/icon.swift` draws the icon.

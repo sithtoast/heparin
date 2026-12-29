@@ -9,14 +9,14 @@ const lines = text => text.split("\n").map(s => s.trim()).filter(Boolean);
 /** What's in the fields. */
 function read() {
   // What has a page of its own stays as it is.
-  const s = { ...kept, playlist: $("playlist").value.trim(), recordings: $("recordings").value.trim(), guide_music: $("guide_music").value.trim() };
+  const s = { ...kept, playlist: $("playlist").value.trim(), recordings: $("recordings").value.trim(), guide_music: $("guide_music").value.trim(), look: $("look").value };
   for (const [k, id] of Object.entries(lists)) s[k] = lines($(id).value);
   for (const [k, id] of Object.entries(numbers)) s[k] = $(id).valueAsNumber;
   for (const [k, id] of Object.entries(checks)) s[k] = $(id).checked;
   return s;
 }
 function fill(s) {
-  $("playlist").value = s.playlist; $("recordings").value = s.recordings; $("guide_music").value = s.guide_music;
+  $("playlist").value = s.playlist; $("recordings").value = s.recordings; $("guide_music").value = s.guide_music; $("look").value = s.look;
   for (const [k, id] of Object.entries(lists)) { $(id).value = s[k].join("\n"); $(id).rows = Math.min(8, Math.max(2, s[k].length + 1)); }
   for (const [k, id] of Object.entries(numbers)) $(id).value = s[k];
   for (const [k, id] of Object.entries(checks)) $(id).checked = s[k];

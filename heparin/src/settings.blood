@@ -97,6 +97,8 @@ pub struct Settings {
     guide_picture: bool = true,
     /// A folder with MP3 files to play on it, or nothing.
     guide_music: str = "",
+    /// How what's on is shown over the picture, in the browser and on Apple TV: `amiga`, `satellite` or `clean`.
+    look: str = "amiga",
     /// Folders with films and episodes, each of which is a channel.
     folders: Vec<Folder> = [],
     /// Where the films and shows are, to look for some that would go together on a channel.
@@ -134,6 +136,7 @@ pub fn wrong(s: Settings) -> str {
     if s.keep_free > 100000 { return "`keep_free` can't be more than 100000" }
     if s.recordings != "" && !s.recordings.starts_with("/") && !s.recordings.starts_with("~/") { return "`recordings` has to be a whole path that begins with / or ~/" }
     if s.guide_music != "" && !s.guide_music.starts_with("/") && !s.guide_music.starts_with("~/") { return "`guide_music` has to be a whole path that begins with / or ~/" }
+    if s.look != "amiga" && s.look != "satellite" && s.look != "clean" { return "`look` is `amiga`, `satellite` or `clean`" }
     if s.library.len() > 100 { return "there can't be more than 100 folders in `library`" }
     for p in s.library { if !p.starts_with("/") && !p.starts_with("~/") { return "each folder with films and shows has to be a whole path that begins with / or ~/" } }
     if s.plex != "" && !s.plex.starts_with("http://") && !s.plex.starts_with("https://") { return "the address of Plex has to start with http:// or https://" }
@@ -204,7 +207,7 @@ pub fn settings_text(s: Settings) -> str {
         "\"streams\": ${s.streams}", "\"cushion\": ${s.cushion}", "\"rewind\": ${s.rewind}", "\"convert\": ${s.convert}", "\"mbit\": ${s.mbit}",
         "\"port\": ${s.port}", "\"network\": ${s.network}", "\"manage_from_network\": ${s.manage_from_network}", "\"refresh_hours\": ${s.refresh_hours}",
         "\"recordings\": ${std.json.encode(s.recordings)}", "\"before\": ${s.before}", "\"after\": ${s.after}", "\"keep_free\": ${s.keep_free}", "\"stay_awake\": ${s.stay_awake}",
-        "\"guide_channel\": ${s.guide_channel}", "\"guide_picture\": ${s.guide_picture}", "\"guide_music\": ${std.json.encode(s.guide_music)}", "\"folders\": ${listed(folders)}",
+        "\"guide_channel\": ${s.guide_channel}", "\"guide_picture\": ${s.guide_picture}", "\"guide_music\": ${std.json.encode(s.guide_music)}", "\"look\": ${std.json.encode(s.look)}", "\"folders\": ${listed(folders)}",
         "\"library\": ${rows(s.library)}", "\"plex\": ${std.json.encode(s.plex)}", "\"plex_token\": ${std.json.encode(s.plex_token)}", "\"shared\": ${listed(shared)}", "\"tags\": ${listed(tags)}",
     ]
     "{\n  ${std.text.join(lines, ",\n  ")}\n}\n"
@@ -239,14 +242,14 @@ pub fn folder(path: str) -> str {
 
 test "settings" {
     let s = std.json.decode<Settings>("{\"playlist\": \"http://a/b\", \"streams\": 2}")?
-    assert s.port == 8090 && s.network && s.streams == 2 && s.cushion == 4 && s.guides.len() == 0
+    assert s.port == 8090 && s.network && s.streams == 2 && s.cushion == 4 && s.look == "amiga" && s.guides.len() == 0
     assert folder("/a/tv.json") == "/a/tv-data"
 }
 
 test "settings come back as they were written" {
-    let s = Settings { playlist: "http://a/b?c=\"d\"\\", guides: ["/x y.xml", "http://é"], port: 81, network: false, streams: 3, convert: true, mbit: 5, manage_from_network: true, refresh_hours: 9, cushion: 0, rewind: 7, recordings: "~/My \"TV\"", before: 0, after: 9, keep_free: 0, stay_awake: false, guide_channel: false, guide_music: "/M \"1\"", folders: [Folder { path: "/a \"b\"", name: "Films", shuffle: true, number: 901 }], library: ["~/TV"], plex: "http://a:32400", plex_token: "a-B_9", shared: [heparin.plex.Friend { id: "ff11", name: "Attic \"2\"", by: "é", base: "https://b:1", token: "t", libraries: [heparin.plex.Shelf { key: "1", title: "TV", show: true }] }], tags: [Tagged { path: "/a/b", add: ["x \"y\""], not: ["Kids"] }] }
+    let s = Settings { playlist: "http://a/b?c=\"d\"\\", guides: ["/x y.xml", "http://é"], port: 81, network: false, streams: 3, convert: true, mbit: 5, manage_from_network: true, refresh_hours: 9, cushion: 0, rewind: 7, recordings: "~/My \"TV\"", before: 0, after: 9, keep_free: 0, stay_awake: false, guide_channel: false, guide_music: "/M \"1\"", look: "satellite", folders: [Folder { path: "/a \"b\"", name: "Films", shuffle: true, number: 901 }], library: ["~/TV"], plex: "http://a:32400", plex_token: "a-B_9", shared: [heparin.plex.Friend { id: "ff11", name: "Attic \"2\"", by: "é", base: "https://b:1", token: "t", libraries: [heparin.plex.Shelf { key: "1", title: "TV", show: true }] }], tags: [Tagged { path: "/a/b", add: ["x \"y\""], not: ["Kids"] }] }
     let text = settings_text(s)
     assert std.json.encode(std.json.decode<Settings>(text)?) == std.json.encode(s)
-    assert text.lines().len() == 39
-    assert wrong(s) == "" && wrong(Settings { port: 0 }) != "" && wrong(Settings { port: 70000 }) != "" && wrong(Settings { refresh_hours: 0 }) != "" && wrong(Settings { cushion: 61 }) != "" && wrong(Settings { rewind: 721 }) != "" && wrong(Settings { recordings: "films" }) != "" && wrong(Settings { after: 181 }) != "" && wrong(Settings { guide_music: "songs" }) != "" && wrong(Settings { library: ["TV"] }) != "" && wrong(Settings { plex: "a:1" }) != "" && wrong(Settings { plex_token: "a\"\nurl" }) != ""
+    assert text.lines().len() == 40
+    assert wrong(s) == "" && wrong(Settings { port: 0 }) != "" && wrong(Settings { port: 70000 }) != "" && wrong(Settings { refresh_hours: 0 }) != "" && wrong(Settings { cushion: 61 }) != "" && wrong(Settings { rewind: 721 }) != "" && wrong(Settings { recordings: "films" }) != "" && wrong(Settings { after: 181 }) != "" && wrong(Settings { guide_music: "songs" }) != "" && wrong(Settings { look: "Amiga" }) != "" && wrong(Settings { library: ["TV"] }) != "" && wrong(Settings { plex: "a:1" }) != "" && wrong(Settings { plex_token: "a\"\nurl" }) != ""
 }
