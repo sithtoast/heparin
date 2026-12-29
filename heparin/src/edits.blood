@@ -325,6 +325,61 @@ test "moving channels" {
     assert e.move_to(l, "d", "x") != "" && e.move_to(l, "zz", "9") != ""
 }
 
+/// A channel's own name here.
+@derive(std.Json)
+pub struct Named { id: str, name: str }
+
+/// Gives each of these channels a name of its own. Says what's wrong with it, or nothing.
+pub fn Edits.rename(mut e: Edits, base: heparin.lineup.Lineup, list: [Named]) -> str {
+    if list.len() == 0 { return "no channel is chosen" }
+    let was = Map.new<str, str>()
+    for c in base.channels { was.insert(c.id.clone(), c.name.clone()) }
+    for n in list {
+        if !was.contains(n.id) { return "a channel is gone: load the page again" }
+        if tidy(n.name, 200) == "" { return "a channel would have no name" }
+    }
+    let at = e.index()
+    for n in list {
+        let name = tidy(n.name, 200)
+        let i = e.of(mut at, n.id)
+        e.channels[i].name = if was.lookup(n.id) == .Some(name.clone()) { "" } else { name }
+    }
+    e.clean()
+    ""
+}
+
+/// The names that were given here, to go back to them later.
+pub fn Edits.names(e: Edits) -> Vec<Named> {
+    let out: Vec<Named> = []
+    for c in e.channels { if c.name != "" { out.push(Named { id: c.id.clone(), name: c.name.clone() }) } }
+    out
+}
+
+/// Goes back to these names. Everything else that was changed stays.
+pub fn Edits.old_names(mut e: Edits, old: [Named]) {
+    for c in mut e.channels { c.name = "" }
+    let at = e.index()
+    for n in old { let i = e.of(mut at, n.id); e.channels[i].name = n.name.clone() }
+    e.clean()
+}
+
+test "many names, and back" {
+    let l = some()
+    let e = Edits {}
+    assert e.change(l, Change { ids: ["d"], name: .Some("Dee") }) == ""
+    let was = e.names()
+    let first = l.channels[0].clone()
+    assert e.rename(l, [Named { id: "d", name: " Delta " }, Named { id: "c", name: "Sea" }, Named { id: first.id.clone(), name: first.name.clone() }]) == ""
+    // One that has the provider's name isn't a change.
+    assert e.names().len() == 2
+    for r in view(l, e) { if r.now.id == "d" { assert r.now.name == "Delta" }; if r.now.id == "c" { assert r.now.name == "Sea" } }
+    assert e.rename(l, []) != "" && e.rename(l, [Named { id: "x", name: "X" }]) != "" && e.rename(l, [Named { id: "c", name: " " }]) != ""
+    assert e.move_to(l, "c", "9") == ""
+    e.old_names(was)
+    assert e.names().len() == 1 && e.numbers().len() > 0
+    for r in view(l, e) { if r.now.id == "d" { assert r.now.name == "Dee" }; if r.now.id == "c" { assert r.now.number == "9" } }
+}
+
 fn kept(id: str, number: str) -> heparin.lineup.Kept { heparin.lineup.Kept { id: id.clone(), number: number.clone() } }
 
 test "numbers from a list, and back" {

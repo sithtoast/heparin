@@ -34,6 +34,7 @@ The buttons are below the picture, or over it in full screen and on a phone. Bel
 - show and hide channels, or whole groups
 - change names, groups, pictures and numbers, drag channels to another place, or number many at once
 - give channels the numbers of a provider's list, from a PDF or pasted text, see [below](#numbers-from-a-list)
+- change a phrase in many names at once, see [below](#many-names-at-once)
 - choose what a channel gets from the guide
 - give a channel up to 5 backups, which take over when it fails
 
@@ -56,6 +57,17 @@ Players get changes of channels when they next load the playlist. These are kept
 - **Go back to the numbers before** brings back the numbers from before the last list. They're kept in `numbers-before.json` in the folder next to the settings.
 
 The program reads PDFs itself, and nothing is sent anywhere. The file is deleted once it's read. It can't read scans, which are only pictures, or protected files: open those in a viewer, copy the text, and paste it. In some old PDFs, letters that are joined into one, like the "fi" in "Sci-Fi", come out wrong. Correct them in the box, and it looks again.
+
+### Many names at once
+
+**Channels > Change names** takes a phrase out of the names, or puts another in its place. With `US` at the beginning, `US Some Channel` and `US: Some Channel` become `Some Channel`.
+
+- Only whole words count, so `USA Network` stays as it is. Capital letters don't matter.
+- You see each name before and after, and can leave channels out.
+- It looks at the channels that are selected, or else at those that the page lists at the moment.
+- The guide and lists of numbers go by the provider's names as well, so they still find the channels.
+- **Go back to the names before** undoes the last change. The names from before it are kept in `names-before.json` in the folder next to the settings.
+- Channels that the provider adds later come with the provider's name. Do it again for those.
 
 ## Settings
 
@@ -276,7 +288,7 @@ Without a story of its own, an episode gets that of its show. Other players get 
 |---|---|
 | `many_test.py [--convert]` | Six channels with two viewers each, an outage, and a channel whose program is killed |
 | `guide_test.py` | The guide channel: start, picture, sound, settings, recording it, and a crash |
-| `numbers_test.py` | Numbers from a list: PDFs of different makes and damaged ones, tables with several numbers, setting the numbers, and going back |
+| `numbers_test.py` | Numbers from a list: PDFs of different makes and damaged ones, tables with several numbers, setting the numbers, and going back. Many names at once |
 | `own_test.py [play or change]` | Channels from folders: films of all kinds one after the other, sound and picture together, new and missing files, and a crash |
 | `schedule_test.py [plan, play or guide]` | Times for shows, blocks, marathons, ads between and inside films, logos, and the live picture in the guide |
 | `library_test.py` | Suggestions from folders, `.nfo` files and a made-up Plex server, pictures, tags of your own, shows that take turns, and channels of single films |

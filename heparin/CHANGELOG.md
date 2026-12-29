@@ -2,6 +2,10 @@
 
 What's new in each version of Heparin and its app, newest first. Both have the same number.
 
+## 0.23.0 (2026-12-29)
+
+- New: **Channels > Change names** takes a phrase out of many names at once, or puts another in its place, such as `US Some Channel` to `Some Channel`. Only whole words count, you see all names before anything changes, and **Go back to the names before** undoes it.
+
 ## 0.22.0 (2026-12-29)
 
 - New: the Channels page can show only the channels that got no number from a provider's list, to hide them together. After **Numbers from a list**, choose **Without a number from the list** above the channels, or press the button for it in the list's window before any number is set.

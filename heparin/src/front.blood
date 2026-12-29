@@ -381,6 +381,8 @@ struct Groups { groups: Vec<str>, hidden: bool }
 @derive(std.Json)
 struct Numbers { numbers: Vec<heparin.lineup.Kept> }
 @derive(std.Json)
+struct Names { names: Vec<heparin.edits.Named> }
+@derive(std.Json)
 struct Look { text: str, way: str = "", pick: u64 = 0, from: str = "all" }
 
 fn Front.may_change(f: Front, c: Client) -> bool { f.settings.manage_from_network || c.own }
@@ -416,7 +418,7 @@ fn Front.list(f: Front, c: Client, all: bool, here: str) -> str needs { std.sys.
         // Their names, but not their addresses, as others may see this.
         let lists: Vec<str> = []
         for p in f.settings.playlists() { lists.push("[${std.json.encode(p.tag)},${std.json.encode(if p.tag == "" { "First playlist" } else { p.name.clone() })}]") }
-        out.push_str(",\"playlists\":[${std.text.join(lists, ",")}],\"numbers_before\":${std.sys.Fs.exists("${f.folder}/numbers-before.json") ?? false}")
+        out.push_str(",\"playlists\":[${std.text.join(lists, ",")}],\"numbers_before\":${std.sys.Fs.exists("${f.folder}/numbers-before.json") ?? false},\"names_before\":${std.sys.Fs.exists("${f.folder}/names-before.json") ?? false}")
         out.push_str(",\"hidden_groups\":${std.json.encode(f.edits.hidden_groups)},\"report\":${std.json.encode(f.report)}")
     }
     out.push_str("}\n")
@@ -451,6 +453,23 @@ fn Front.take(mut f: Front, path: str, body: str, now: u64) -> str needs { std.s
                 f.edits.go_back(f.base, was)
                 std.sys.Fs.remove("${f.folder}/numbers-before.json")?
                 f.log.add(false, "", "channels have the numbers again that they had before the list")
+                ""
+            },
+            "/api/names" => {
+                let m = std.json.decode<Names>(body)?
+                let was = f.edits.names()
+                let why = f.edits.rename(f.base, m.names)
+                if why == "" {
+                    std.sys.Fs.write_atomic("${f.folder}/names-before.json", std.bytes.of_str(std.json.encode(was)))?
+                    f.log.add(false, "", "${m.names.len()} channels have another name")
+                }
+                why
+            },
+            "/api/names/back" => {
+                let was = std.json.decode<Vec<heparin.edits.Named>>(std.sys.Fs.read_text("${f.folder}/names-before.json")?)?
+                f.edits.old_names(was)
+                std.sys.Fs.remove("${f.folder}/names-before.json")?
+                f.log.add(false, "", "channels have the names again that they had before")
                 ""
             },
             _ => "there's no such change",

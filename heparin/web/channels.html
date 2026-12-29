@@ -40,7 +40,7 @@
     </div>
     <section class="win all">
     <div class="wbar"><h1>Channels</h1></div>
-    <div class="head"><p class="counts" id="counts"></p><span class="row"><button id="fromlist">Numbers from a list</button><button id="refresh">Read again</button></span></div>
+    <div class="head"><p class="counts" id="counts"></p><span class="row"><button id="fromlist">Numbers from a list</button><button id="rename">Change names</button><button id="refresh">Read again</button></span></div>
     <div class="bar">
       <input id="search" type="search" placeholder="Search channels" aria-label="Search channels" autocomplete="off">
       <select id="group" aria-label="Group"></select>
@@ -88,6 +88,21 @@
     </fieldset>
     <p class="wrong" id="ewrong" role="alert"></p>
     <div class="row end"><button value="cancel" formnovalidate>Cancel</button><button type="button" class="main" id="esave">Save</button></div>
+  </form>
+</dialog>
+<dialog id="names" class="numbers" aria-labelledby="namestitle">
+  <div class="wbar"><h2 id="namestitle">Change names</h2></div>
+  <form id="rform">
+    <p id="rwhich"></p>
+    <div class="row ways2">
+      <label>Find <input id="rfind" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="US"></label>
+      <label>It's <select id="rwhere"><option value="start">at the beginning</option><option value="end">at the end</option><option value="any">anywhere</option></select></label>
+      <label>Put this in its place <input id="rput" autocomplete="off" spellcheck="false" placeholder="Nothing"></label>
+    </div>
+    <p id="rsays" role="status"></p>
+    <ul class="numberlist" id="rlist" hidden></ul>
+    <div class="stay"><p class="wrong" id="rwrong" role="alert"></p>
+    <div class="row end"><button type="button" id="rback" hidden>Go back to the names before</button><button type="button" id="rcancel">Cancel</button><button type="submit" class="main" id="rsave" disabled>Change the names</button></div></div>
   </form>
 </dialog>
 <dialog id="numbers" class="numbers" aria-labelledby="numberstitle">

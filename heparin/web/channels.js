@@ -110,7 +110,7 @@ async function load() {
   const on = channels.filter(c => !c.hidden), without = on.filter(c => !c.guide).length;
   $("counts").textContent = `${many(on.length)} shown, ${(channels.length - on.length).toLocaleString()} hidden` + (without ? `, ${without.toLocaleString()} without a guide` : "");
   $("refresh").disabled = got.reading; $("refresh").textContent = got.reading ? "Reading\u2026" : "Read again";
-  $("nback").hidden = !got.numbers_before;
+  $("nback").hidden = !got.numbers_before; $("rback").hidden = !got.names_before;
   const notes = got.report.notes || [];
   $("notes").hidden = !notes.length; $("notes").replaceChildren(...notes.map(n => make("li", { text: n })));
   showGroups(); sift();
@@ -307,6 +307,57 @@ function sure(what, text, yes) {
   return new Promise(r => d.addEventListener("close", () => r(d.returnValue === "yes"), { once: true }));
 }
 $("nback").addEventListener("click", async () => { if (!await sure("Go back to the numbers from before the last list?", "Numbers that you changed since then go back, too. Everything else stays.", "Go back")) return; if (await change("/api/numbers/back", {}, "The numbers are as they were before the list")) $("numbers").close(); });
+
+// A phrase in many names, changed together.
+const MOST_ROWS = 500;
+let renamed = [];
+
+/** What a name becomes, or itself when the phrase isn't in it. Only whole words count, so `US` isn't in `USA`. */
+function reworded(name, find, where, put) {
+  const word = /[\p{L}\p{N}]/u, some = find.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&").replace(/\s+/g, "\\s+"), chars = [...find];
+  const what = `${word.test(chars[0]) ? "(?<![\\p{L}\\p{N}])" : ""}${some}${word.test(chars[chars.length - 1]) ? "(?![\\p{L}\\p{N}])" : ""}`;
+  const at = new RegExp(where === "start" ? `^\\s*${what}` : where === "end" ? `${what}\\s*$` : what, where === "any" ? "giu" : "iu");
+  if (!at.test(name)) return name;
+  at.lastIndex = 0;
+  let to = name.replace(at, () => put);
+  // What stood between the phrase and the rest goes along with it, as in `US: News`.
+  if (!put) to = to.replace(/\(\s*\)|\[\s*\]/g, "").replace(/^[\s:|\-\u2013\u2014\u2022\/.,]+/u, "").replace(/[\s:|\-\u2013\u2014\u2022\/,]+$/u, "");
+  return to.replace(/\s+/g, " ").trim();
+}
+
+function reword() {
+  const find = $("rfind").value.trim(), put = $("rput").value.trim(), from = chosen.size ? shown.filter(c => chosen.has(c.id)) : shown;
+  $("rwhich").textContent = chosen.size ? `Looks at the ${many(chosen.size)} that you selected.` : shown.length === channels.length ? "Looks at all channels. To change only some, select them first." : `Looks at the ${many(shown.length)} listed now.`;
+  renamed = !find ? [] : from.map(c => ({ c, to: reworded(c.name, find, $("rwhere").value, put), on: true })).filter(x => x.to && x.to !== x.c.name);
+  const names = new Map(), now = new Map(renamed.map(x => [x.c.id, x.to]));
+  for (const c of channels) if (!c.hidden) { const n = plain(now.get(c.id) || c.name); names.set(n, (names.get(n) || 0) + 1); }
+  $("rlist").hidden = !renamed.length;
+  $("rlist").replaceChildren(...renamed.slice(0, MOST_ROWS).map(x => {
+    const box = make("input", { type: "checkbox", "aria-label": `Change ${x.c.name}`, onchange: e => { x.on = e.target.checked; tally(); } }); box.checked = true;
+    return make("li", {}, box, make("span", { class: "words" }, make("span", { class: "name", text: x.to }), make("span", { class: "on", text: [`${x.c.name} until now`, x.c.hidden && "hidden"].filter(Boolean).join(" \u00b7 ") })),
+      !x.c.hidden && names.get(plain(x.to)) > 1 && make("span", { class: "tag", text: "Another has this name" }));
+  }), ...(renamed.length > MOST_ROWS ? [make("li", { text: `And ${many(renamed.length - MOST_ROWS)} more, which are changed as well.` })] : []));
+  $("rsays").textContent = !find ? "" : renamed.length ? `${many(renamed.length)} would change:` : `No name has \u201c${find}\u201d ${{ start: "at the beginning", end: "at the end", any: "in it" }[$("rwhere").value]} as a word of its own.`;
+  $("rwrong").textContent = ""; tally();
+}
+function tally() { const n = renamed.filter(x => x.on).length; $("rsave").disabled = !n; $("rsave").textContent = n ? `Change ${n === 1 ? "one name" : `${n.toLocaleString()} names`}` : "Change the names"; }
+
+$("rename").addEventListener("click", () => { if ($("search").value.trim()) $("rfind").value = $("search").value.trim(); reword(); $("names").showModal(); $("rfind").focus(); });
+for (const id of ["rfind", "rput"]) $(id).addEventListener("input", reword);
+$("rwhere").addEventListener("change", reword);
+$("rcancel").addEventListener("click", () => $("names").close());
+$("rform").addEventListener("submit", async e => {
+  e.preventDefault(); if ($("rsave").disabled) return;
+  const set = renamed.filter(x => x.on).map(x => ({ id: x.c.id, name: x.to })); $("rsave").disabled = true;
+  try { await send("/api/names", { names: set }); } catch (e) { tally(); $("rwrong").textContent = `It wasn't saved: ${e.message}`; return; }
+  $("names").close(); if (plain($("search").value.trim()) === plain($("rfind").value.trim())) $("search").value = "";
+  $("rfind").value = $("rput").value = ""; chosen.clear(); await load(); list.again();
+  toast(`${many(set.length)} renamed`);
+});
+$("rback").addEventListener("click", async () => {
+  if (!await sure("Go back to the names from before the last change?", "Names that you changed one by one since then go back, too. Everything else stays.", "Go back")) return;
+  if (await change("/api/names/back", {}, "The names are as they were before")) $("names").close();
+});
 
 const ids = () => shown.filter(c => chosen.has(c.id)).map(c => c.id);
 async function together(path, what, done) { if (await change(path, what, done)) { chosen.clear(); if (shown.length) list.again(); tell(); } }

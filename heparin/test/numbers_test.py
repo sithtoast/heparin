@@ -1,4 +1,4 @@
-"""Tests numbers from a provider's list: PDFs of different makes and broken ones, finding the channels, setting the numbers, and going back."""
+"""Tests numbers from a provider's list: PDFs of different makes and broken ones, finding the channels, setting the numbers, and going back. Then changing many names at once."""
 import json, os, random, subprocess, tempfile, time, urllib.error, urllib.request, zlib
 from provider import HEPARIN, Checks, Heparin
 D = tempfile.mkdtemp(prefix="heparin-numbers-"); check = Checks()
@@ -134,6 +134,11 @@ try:
     check("they stay after a new start", {n: numbers()[n] for n in WANT} == WANT and listed()["numbers_before"])
     code, why = post("/api/numbers/back", {}); back = numbers(); check("and back, without losing another change", code == 200 and back == {("Seven" if n == "Channel 7" else n): v for n, v in was.items()} and not listed()["numbers_before"], (why, back))
     check("nothing to go back to any more", post("/api/numbers/back", {})[0] == 400 and numbers() == back)
+    names = lambda: {c["id"]: c["name"] for c in listed()["channels"]}; old = names(); set_ = lambda *k: post("/api/names", {"names": [{"id": i, "name": n} for i, n in k]})
+    check("several names at once", set_((ids["US: ESPN HD"], "ESPN HD"), (ids["US: ESPN 2 HD"], "ESPN 2 HD"))[0] == 200 and names() == {**old, ids["US: ESPN HD"]: "ESPN HD", ids["US: ESPN 2 HD"]: "ESPN 2 HD"} and listed()["names_before"] and "US: ESPN" not in s.get("/playlist.m3u")[1].decode())
+    check("names that can't be", set_((ids["Boats"], " "))[0] == 400 and set_(("nobody", "X"))[0] == 400 and set_()[0] == 400 and names()[ids["Boats"]] == "Boats")
+    check("a list finds them under both names", len(find("35 ESPN\n36 ESPN 2\n")["matches"]) == 2)
+    check("the names go back, and one changed before stays", post("/api/names/back", {})[0] == 200 and names() == old and "Seven" in old.values() and not listed()["names_before"] and post("/api/names/back", {})[0] == 400)
     end = time.time() + 15
     while s.children() and time.time() < end: time.sleep(0.2)  # The Mac's own helper that keeps recordings out of backups takes a moment.
     check("nothing is left running", not s.children(), s.children())
