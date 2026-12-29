@@ -24,7 +24,7 @@ pub fn main() -> u8 needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.
         std.sys.Stdio.eprintln("  --web      give MP4 for browsers, at /stream.mp4, and convert only what they don't play")
         return 2
     }
-    provide { angiogram.Mac, relay.sound.Mac } {
+    provide { angiogram.Chip, relay.sound.Mac } {
         try {
             let urls: Vec<Url> = []
             for i in first + 1..args.len() { urls.push(Url.parse(args[i])?) }

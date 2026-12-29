@@ -78,7 +78,7 @@ pub fn Convert.new(bitrate: u64) -> Convert {
     }
 }
 
-pub fn Convert.close(move c: Convert) needs { angiogram.Mac } {
+pub fn Convert.close(move c: Convert) needs { angiogram.Chip } {
     let Convert { decoders, encoders, .. } = move c
     Vec.drain_with(move decoders) { move d => angiogram.Decoder.close(move d) }
     Vec.drain_with(move encoders) { move e => angiogram.Encoder.close(move e) }
@@ -91,7 +91,7 @@ pub fn Convert.reconnected(mut c: Convert) { c.breaks.push(c.todo.len()) }
 pub fn Convert.busy(c: Convert) -> bool { c.todo.len() >= PACKET || c.breaks.len() > 0 }
 
 /// Converts what's in `todo` until `until`, or all of it if that's sooner, and appends the result to `out`.
-pub fn Convert.work(mut c: Convert, until: u64, mut out: std.bytes.Bytes) needs { angiogram.Mac, std.sys.Clock } {
+pub fn Convert.work(mut c: Convert, until: u64, mut out: std.bytes.Bytes) needs { angiogram.Chip, std.sys.Clock } {
     if c.sparing && !c.judged && c.breaks.len() == 0 && !c.judge() { return }
     let todo = std.mem.take(mut c.todo)
     let i: u64 = 0
@@ -166,7 +166,7 @@ fn Convert.judge(mut c: Convert) -> bool {
 }
 
 /// The connection ended: finish all that's under way, and start afresh for the next.
-fn Convert.end_source(mut c: Convert, mut out: std.bytes.Bytes) needs { angiogram.Mac } {
+fn Convert.end_source(mut c: Convert, mut out: std.bytes.Bytes) needs { angiogram.Chip } {
     c.end_coded(mut out)
     if c.decoders.len() > 0 { c.decoders[0].finish() }
     c.show_ready(mut out)
@@ -184,19 +184,19 @@ fn Convert.end_source(mut c: Convert, mut out: std.bytes.Bytes) needs { angiogra
     c.timed = false
 }
 
-fn Convert.drop_decoder(mut c: Convert) needs { angiogram.Mac } {
+fn Convert.drop_decoder(mut c: Convert) needs { angiogram.Chip } {
     let old = std.mem.replace(mut c.decoders, Vec.new_linear<angiogram.Decoder>())
     if old.len() > 0 { c.damaged += old[0].damaged() }
     Vec.drain_with(move old) { move d => angiogram.Decoder.close(move d) }
 }
 
-fn Convert.drop_encoder(mut c: Convert) needs { angiogram.Mac } {
+fn Convert.drop_encoder(mut c: Convert) needs { angiogram.Chip } {
     let old = std.mem.replace(mut c.encoders, Vec.new_linear<angiogram.Encoder>())
     Vec.drain_with(move old) { move e => angiogram.Encoder.close(move e) }
 }
 
 /// Lets this source go through as it is, and says why.
-fn Convert.give_up(mut c: Convert, why: str, mut out: std.bytes.Bytes) needs { angiogram.Mac } {
+fn Convert.give_up(mut c: Convert, why: str, mut out: std.bytes.Bytes) needs { angiogram.Chip } {
     c.news.push("can't convert this source: $why")
     c.plain = true
     c.stop_waiting(mut out)
@@ -206,7 +206,7 @@ fn Convert.give_up(mut c: Convert, why: str, mut out: std.bytes.Bytes) needs { a
     c.now = .None
 }
 
-fn Convert.packet(mut c: Convert, p: [u8], mut out: std.bytes.Bytes) needs { angiogram.Mac } {
+fn Convert.packet(mut c: Convert, p: [u8], mut out: std.bytes.Bytes) needs { angiogram.Chip } {
     let pid = (p[1] & 31).to_u64() << 8 | p[2].to_u64()
     let start = p[1] & 64 != 0
     let field = if p[3] & 32 != 0 { p[4].to_u64() } else { 0 }
@@ -290,7 +290,7 @@ fn Convert.read_pat(mut c: Convert, d: [u8]) {
 }
 
 /// Gathers the programme table, and sends it on with H.264 in it.
-fn Convert.table(mut c: Convert, p: [u8], d: [u8], start: bool, mut out: std.bytes.Bytes) needs { angiogram.Mac } {
+fn Convert.table(mut c: Convert, p: [u8], d: [u8], start: bool, mut out: std.bytes.Bytes) needs { angiogram.Chip } {
     if start {
         c.section.clear()
         let s = 1 + d[0].to_u64()
@@ -361,7 +361,7 @@ pub fn checksum(d: [u8]) -> u32 {
     v
 }
 
-fn Convert.new_video(mut c: Convert, codec: Option<angiogram.Codec>, pid: u64, mut out: std.bytes.Bytes) needs { angiogram.Mac } {
+fn Convert.new_video(mut c: Convert, codec: Option<angiogram.Codec>, pid: u64, mut out: std.bytes.Bytes) needs { angiogram.Chip } {
     c.end_coded(mut out)
     if c.decoders.len() > 0 { c.decoders[0].finish() }
     c.show_ready(mut out)
@@ -370,9 +370,10 @@ fn Convert.new_video(mut c: Convert, codec: Option<angiogram.Codec>, pid: u64, m
     c.codec = codec
     c.video_pid = pid
     let .Some(kind) = codec else { return }
-    // The chip leaves out all pictures from a damaged one to the next keyframe. The processor hides most of
-    // that, and is fast enough.
-    let opened: Option<str> = try { c.decoders.push_linear(angiogram.open_decoder(kind, false)?); .None } catch { angiogram.Error { what, .. } => .Some(what) }
+    // A Mac's chip leaves out all pictures from a damaged one to the next keyframe. Its processor hides most of
+    // that, and is fast enough. Elsewhere the chip hides damage as well, and processors can be slower.
+    let chip = !(std.os.target() is .MacOs)
+    let opened: Option<str> = try { c.decoders.push_linear(angiogram.open_decoder(kind, chip)?); .None } catch { angiogram.Error { what, .. } => .Some(what) }
     if opened is .Some(why) { c.give_up(why, mut out) }
 }
 
@@ -401,7 +402,7 @@ fn Convert.begin_coded(mut c: Convert, d: [u8]) {
 }
 
 /// The coded picture is whole, so decode it.
-fn Convert.end_coded(mut c: Convert, mut out: std.bytes.Bytes) needs { angiogram.Mac } {
+fn Convert.end_coded(mut c: Convert, mut out: std.bytes.Bytes) needs { angiogram.Chip } {
     if !c.gathering { return }
     c.gathering = false
     let data = std.mem.take(mut c.coded)
@@ -412,7 +413,7 @@ fn Convert.end_coded(mut c: Convert, mut out: std.bytes.Bytes) needs { angiogram
 }
 
 /// Takes what's decoded, and makes whole pictures of it.
-fn Convert.show_ready(mut c: Convert, mut out: std.bytes.Bytes) needs { angiogram.Mac } {
+fn Convert.show_ready(mut c: Convert, mut out: std.bytes.Bytes) needs { angiogram.Chip } {
     while c.decoders.len() > 0 {
         let next: Option<angiogram.Picture> = try { c.decoders[0].take()? } catch { angiogram.Error { .. } => .None }
         let .Some(p) = move next else { return }
@@ -430,13 +431,13 @@ fn Convert.show_ready(mut c: Convert, mut out: std.bytes.Bytes) needs { angiogra
 }
 
 /// Nothing follows the last picture.
-fn Convert.end_window(mut c: Convert, mut out: std.bytes.Bytes) needs { angiogram.Mac } {
+fn Convert.end_window(mut c: Convert, mut out: std.bytes.Bytes) needs { angiogram.Chip } {
     if std.mem.replace(mut c.now, .None) is .Some(n) { c.show_moments(n, n, mut out) }
     c.before = .None
 }
 
 /// Both moments of the interlaced picture `n`. `after` is the next one, or `n` again if there's none.
-fn Convert.show_moments(mut c: Convert, n: angiogram.Picture, after: angiogram.Picture, mut out: std.bytes.Bytes) needs { angiogram.Mac } {
+fn Convert.show_moments(mut c: Convert, n: angiogram.Picture, after: angiogram.Picture, mut out: std.bytes.Bytes) needs { angiogram.Chip } {
     let size = n.pixels.len()
     let half: i64 = 1501
     if after.at - n.at >= 2 && after.at - n.at <= 9009 { half = (after.at - n.at) / 2 }
@@ -451,7 +452,7 @@ fn Convert.show_moments(mut c: Convert, n: angiogram.Picture, after: angiogram.P
     }
 }
 
-fn Convert.encode(mut c: Convert, pixels: [u8], like: angiogram.Picture, at: i64, twice: u64, mut out: std.bytes.Bytes) needs { angiogram.Mac } {
+fn Convert.encode(mut c: Convert, pixels: [u8], like: angiogram.Picture, at: i64, twice: u64, mut out: std.bytes.Bytes) needs { angiogram.Chip } {
     if c.plain || at <= c.last { return }
     let size = (like.width, like.height, like.dot_w, like.dot_h)
     if c.tap {
@@ -496,7 +497,7 @@ fn Convert.encode(mut c: Convert, pixels: [u8], like: angiogram.Picture, at: i64
 }
 
 /// Takes what's encoded, and puts it where it belongs.
-fn Convert.collect(mut c: Convert, mut out: std.bytes.Bytes) needs { angiogram.Mac } {
+fn Convert.collect(mut c: Convert, mut out: std.bytes.Bytes) needs { angiogram.Chip } {
     while c.encoders.len() > 0 {
         let next: Option<angiogram.Packet> = try { c.encoders[0].take()? } catch { angiogram.Error { .. } => .None }
         let .Some(p) = move next else { break }

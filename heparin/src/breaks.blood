@@ -63,7 +63,7 @@ fn is_dark(s: films.pictures.Shot) -> bool {
 }
 
 /// The moments to interrupt a film at, in ms from its beginning.
-pub fn find(path: str, ms: u64, minutes: u64) -> Vec<u64> needs { std.sys.Fs, std.tasks.Tasks, std.sys.Clock, angiogram.Mac } fails { korotkoff.pcm.Error } {
+pub fn find(path: str, ms: u64, minutes: u64) -> Vec<u64> needs { std.sys.Fs, std.tasks.Tasks, std.sys.Clock, angiogram.Chip } fails { korotkoff.pcm.Error } {
     let out = due(ms, minutes)
     if out.len() == 0 { return out }
     let near = std.num.min(NEAR, ms / (out.len() + 1) / 3)

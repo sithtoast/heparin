@@ -80,6 +80,7 @@ async function load() {
   } catch (e) { $("form").hidden = false; say(`The settings can't be loaded: ${e.message}`, true); setTimeout(load, 5000); return; }
   $("form").hidden = false;
   mark = got.mark; $("file").textContent = got.file; $("version").textContent = got.version;
+  $("chip").replaceChildren(...(got.chip ? [document.createTextNode(got.converts ? `Video is converted by the ${got.chip}` : `Video can\u2019t be converted: ${got.chip}`), make("br")] : []));
   $("notes").hidden = !got.wrong;
   if (got.wrong) $("notes").replaceChildren(make("li", { text: `The file has a mistake: ${got.wrong}. These are the settings from before; saving puts them in its place.` }));
   // What doesn't matter here isn't shown, but the file keeps it.

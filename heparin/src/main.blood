@@ -1,7 +1,7 @@
 namespace heparin
 
 /// Also in `package.blood` and in the app's project. `test/settings_test.py` says when they differ.
-pub const VERSION: str = "0.25.1"
+pub const VERSION: str = "0.26.0"
 
 /// The version, and when this program was built, which tells apart builds of the same version.
 pub fn version(program: str) -> str needs { std.sys.Fs, std.sys.Clock } {
@@ -16,7 +16,7 @@ pub fn version(program: str) -> str needs { std.sys.Fs, std.sys.Clock } {
 pub struct Job { urls: Vec<str>, cushion_ms: u64, convert: bool = false, web: bool = false, bitrate: u64 = 0, need_ms: u64 = 0 }
 
 /// Runs one channel, for the program that started this one.
-fn channel() -> u8 needs { angiogram.Mac, relay.sound.Mac, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.Clock, std.sys.Stdio } {
+fn channel() -> u8 needs { angiogram.Chip, relay.sound.Mac, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.Clock, std.sys.Stdio } {
     let told = std.bytes.Bytes.new()
     while (std.sys.Stdio.read_in(mut told) ?? 0) > 0 {}
     try {
@@ -41,7 +41,7 @@ fn told() -> str needs { std.sys.Stdio } fails { std.Malformed } {
 }
 
 /// Gets the next film ready, while another one plays.
-fn warm(far: std.sync.Shared<std.sync.Mutex<heparin.plex.State>>) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, angiogram.Mac } {
+fn warm(far: std.sync.Shared<std.sync.Mutex<heparin.plex.State>>) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, angiogram.Chip } {
     let mine = far.share()
     provide { heparin.plex.Files(move mine, 1, heparin.plex.LATER) } { heparin.plex.warm(far) }
 }
@@ -49,7 +49,7 @@ fn warm(far: std.sync.Shared<std.sync.Mutex<heparin.plex.State>>) needs { std.sy
 /// `heparin SETTINGS`
 pub fn main() -> u8 needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.Clock, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Random } {
     let args = std.os.args()
-    if args.len() == 1 && args[0] == "_channel" { provide { angiogram.Mac, relay.sound.Mac } { return channel() } }
+    if args.len() == 1 && args[0] == "_channel" { provide { angiogram.Chip, relay.sound.Mac } { return channel() } }
     if args.len() == 1 && args[0] == "_record" {
         return try { heparin.record.run(std.json.decode<heparin.record.Job>(told()?)?)?; 0 } catch { _ => 1 }
     }
@@ -73,10 +73,10 @@ pub fn main() -> u8 needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.
         return try { heparin.film.drop(std.json.decode<heparin.film.Drop>(told()?)?); 0 } catch { _ => 1 }
     }
     if args.len() == 1 && args[0] == "_film" {
-        provide { angiogram.Mac, relay.sound.Mac } { return try { heparin.film.run(std.json.decode<heparin.film.Job>(told()?)?)?; 0 } catch { _ => 1 } }
+        provide { angiogram.Chip, relay.sound.Mac } { return try { heparin.film.run(std.json.decode<heparin.film.Job>(told()?)?)?; 0 } catch { _ => 1 } }
     }
     if args.len() == 1 && args[0] == "_guide" {
-        provide { angiogram.Mac, relay.sound.Mac } { return try { heparin.cast.run(std.json.decode<heparin.cast.Job>(told()?)?)?; 0 } catch { _ => 1 } }
+        provide { angiogram.Chip, relay.sound.Mac } { return try { heparin.cast.run(std.json.decode<heparin.cast.Job>(told()?)?)?; 0 } catch { _ => 1 } }
     }
     if args.len() == 1 && args[0] == "_own" {
         let .Some(job) = try { .Some(std.json.decode<heparin.own.Job>(told()?)?) } catch { _ => .None } else { return 1 }
@@ -86,8 +86,8 @@ pub fn main() -> u8 needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.
         provide { std.tasks.PoolTasks } { scope {
             let a: std.tasks.Task<(), std.tasks.NoError> = fork { heparin.plex.work(one) }
             let b: std.tasks.Task<(), std.tasks.NoError> = fork { heparin.plex.work(two) }
-            let c: std.tasks.Task<(), std.tasks.NoError> = provide { angiogram.Mac } { fork { warm(three) } }
-            provide { angiogram.Mac, relay.sound.Mac, heparin.plex.Files(far.share(), 0, heparin.plex.SOON), heparin.plex.Live(far.share()) } { code = try { heparin.own.run(job)?; 0 } catch { _ => 1 } }
+            let c: std.tasks.Task<(), std.tasks.NoError> = provide { angiogram.Chip } { fork { warm(three) } }
+            provide { angiogram.Chip, relay.sound.Mac, heparin.plex.Files(far.share(), 0, heparin.plex.SOON), heparin.plex.Live(far.share()) } { code = try { heparin.own.run(job)?; 0 } catch { _ => 1 } }
             heparin.plex.stop(far)
             // Nobody waits for a server that doesn't answer.
             if !heparin.plex.is_quiet(far) { std.sys.Process.exit(code) }
@@ -109,7 +109,7 @@ pub fn main() -> u8 needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.
         provide { std.tasks.PoolTasks } { scope {
             let a: std.tasks.Task<(), std.tasks.NoError> = fork { heparin.plex.work(one) }
             let b: std.tasks.Task<(), std.tasks.NoError> = fork { heparin.plex.work(two) }
-            provide { angiogram.Mac, heparin.plex.Files(far.share(), 0, heparin.plex.LATER) } { code = try { heparin.peek.run(job)?; 0 } catch { _ => 1 } }
+            provide { angiogram.Chip, heparin.plex.Files(far.share(), 0, heparin.plex.LATER) } { code = try { heparin.peek.run(job)?; 0 } catch { _ => 1 } }
             heparin.plex.stop(far)
             // Nobody waits for a server that doesn't answer.
             if !heparin.plex.is_quiet(far) { std.sys.Process.exit(code) }
@@ -129,7 +129,7 @@ pub fn main() -> u8 needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.
         provide { std.tasks.PoolTasks } { scope {
             let a: std.tasks.Task<(), std.tasks.NoError> = fork { heparin.plex.work(one) }
             let b: std.tasks.Task<(), std.tasks.NoError> = fork { heparin.plex.work(two) }
-            provide { angiogram.Mac, heparin.plex.Files(far.share(), 0, heparin.plex.LATER) } { code = try { heparin.folders.look(task)?; 0 } catch { _ => 1 } }
+            provide { angiogram.Chip, heparin.plex.Files(far.share(), 0, heparin.plex.LATER) } { code = try { heparin.folders.look(task)?; 0 } catch { _ => 1 } }
             heparin.plex.stop(far)
             // Nobody waits for a server that doesn't answer.
             if !heparin.plex.is_quiet(far) { std.sys.Process.exit(code) }
@@ -160,8 +160,18 @@ pub fn main() -> u8 needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.
         std.sys.Stdio.write_out("heparin ${version(std.sys.Process.self_path() ?? "")}\n") ?? ()
         return 0
     }
-    // `_rebuild` does the same without fetching anything.
-    let refresh = args.len() == 2 && (args[0] == "_refresh" || args[0] == "_rebuild" || args[0] == "_ideas" || args[0] == "_art")
+    if args.len() == 1 && args[0] == "_chip" {
+        let found = provide { angiogram.Chip } { try {
+            let c = angiogram.find_chip()?
+            let can = c.encodes.contains(.H264)
+            heparin.front.Chip { converts: can, what: if can { c.name.clone() } else if c.trouble != "" { "${c.name}: ${c.trouble}" } else { "the ${c.name} has no encoder for H.264" } }
+        } catch { angiogram.Error { what, .. } => heparin.front.Chip { what } } }
+        std.sys.Stdio.write_out(std.json.encode(found)) ?? ()
+        return 0
+    }
+    // `_rebuild` does the same without fetching anything. With `plain` before the path, there's nothing that converts video.
+    let plain = args.len() == 3 && args[1] == "plain"
+    let refresh = (args.len() == 2 || plain) && (args[0] == "_refresh" || args[0] == "_rebuild" || args[0] == "_ideas" || args[0] == "_art")
     if args.len() != 1 && !refresh {
         std.sys.Stdio.eprintln("usage: heparin SETTINGS.json")
         return 2
@@ -175,7 +185,7 @@ pub fn main() -> u8 needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.
             return 0
         }
         if refresh {
-            std.sys.Stdio.write_out(std.json.encode(heparin.refresh.run(followed(settings, converts(), 0), folder(path), args[0] == "_refresh", std.sys.Env.var_non_empty("HOME") ?? "")))?
+            std.sys.Stdio.write_out(std.json.encode(heparin.refresh.run(followed(settings, !plain, 0), folder(path), args[0] == "_refresh", std.sys.Env.var_non_empty("HOME") ?? "")))?
             return 0
         }
         // Only for this user: the addresses in it often have a password.

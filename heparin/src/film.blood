@@ -57,7 +57,7 @@ pub fn guest() -> Option<i32> needs { std.sys.Net, std.sys.Poll, std.sys.Stdio }
     c
 }
 
-pub fn run(job: Job) needs { angiogram.Mac, relay.sound.Mac, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+pub fn run(job: Job) needs { angiogram.Chip, relay.sound.Mac, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     let file = std.sys.Fs.open(job.file, .Read)?
     defer std.sys.Fs.close_quiet(move file)
     let start = if job.raw { heparin.record.Place { at: 0, ms: 0, key: true } } else { heparin.record.place_for(heparin.record.places(std.sys.Fs.read(job.index)?), job.at) }

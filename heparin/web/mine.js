@@ -375,7 +375,7 @@ async function load() {
   mark = got.mark; kept = got.settings; ids = got.own;
   $("save").hidden = $("undo").hidden = false; $("form").hidden = false; $("notes").hidden = !got.wrong;
   if (got.wrong) $("notes").replaceChildren(make("li", { text: `The settings file has a mistake: ${got.wrong}. These are the settings from before; saving puts them in its place.` }));
-  if (!got.converts) { $("notes").hidden = false; $("notes").append(make("li", { text: "Heparin can\u2019t make channels of your own films on this kind of computer yet, as that needs video to be converted. What you set up here is kept, but such channels don\u2019t show up." })); }
+  if (!got.converts) { $("notes").hidden = false; $("notes").append(make("li", { text: `Heparin can\u2019t make channels of your own films here, as that needs a video chip${got.chip ? ` (${got.chip})` : ""}. What you set up here is kept, but such channels don\u2019t show up.` })); }
   fill(kept);
   const at = /^#channel=(\d+)$/.exec(location.hash), card = at && folders().find(c => c.number === +at[1]);
   if (card) { history.replaceState(null, "", "/mine"); card.open(true); card.scrollIntoView({ block: "start" }); }

@@ -16,6 +16,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 COPY heparin start /usr/local/bin/
 # So that Unraid's template can be taken from here.
 COPY my-heparin.xml /
+# With NVIDIA's runtime (`--runtime=nvidia`), the chip gets in, and what its driver needs to convert video. Without it, these do nothing.
+ENV NVIDIA_VISIBLE_DEVICES=all NVIDIA_DRIVER_CAPABILITIES=compute,video,utility
 # PUID and PGID are Unraid's `nobody` and `users`.
 ENV PUID=99 PGID=100 HEPARIN_PORT=8090 HEPARIN_RECORDINGS=/recordings
 EXPOSE 8090

@@ -382,7 +382,7 @@ pub struct Task { files: Vec<str>, breaks: u64 = 0, plex: heparin.plex.Door = he
 @derive(std.Json)
 struct Seen { ms: u64 = 0, why: str = "", cuts: Vec<u64> = [] }
 
-fn one(path: str, breaks: u64) -> Seen needs { std.sys.Fs, std.tasks.Tasks, std.sys.Clock, angiogram.Mac } {
+fn one(path: str, breaks: u64) -> Seen needs { std.sys.Fs, std.tasks.Tasks, std.sys.Clock, angiogram.Chip } {
     try {
         let r = films.reader.open(path)?
         let ms = std.num.max(r.length.to_i64(), 0).to_u64() / MS
@@ -400,7 +400,7 @@ fn one(path: str, breaks: u64) -> Seen needs { std.sys.Fs, std.tasks.Tasks, std.
 }
 
 /// Looks at files, one after the other, and says a line for each. It's a program of its own, as a damaged file can end it.
-pub fn look(task: Task) needs { std.sys.Fs, std.tasks.Tasks, std.sys.Clock, angiogram.Mac, std.sys.Stdio } fails { std.sys.IoError } {
+pub fn look(task: Task) needs { std.sys.Fs, std.tasks.Tasks, std.sys.Clock, angiogram.Chip, std.sys.Stdio } fails { std.sys.IoError } {
     for f in task.files { std.sys.Stdio.write_out("${std.json.encode(one(f, task.breaks))}\n")? }
 }
 

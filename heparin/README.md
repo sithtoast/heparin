@@ -6,7 +6,7 @@ Each channel that someone watches is kept going by [`relay`](../relay/README.md)
 
 ## Try it
 
-It needs Blood 0.0.22 and macOS. For a server with Linux, such as Unraid, there's [a container](#in-a-container-on-linux) that can do less so far.
+It needs Blood 0.0.22 and macOS. For a server with Linux, such as Unraid, there's [a container](#in-a-container-on-linux). With an NVIDIA chip it can do nearly all that the Mac version does.
 
 ```sh
 blood build heparin.main -o heparin/build/heparin   # in the folder above this one
@@ -117,12 +117,15 @@ What the one who starts it says goes in variables, and not in that file:
 
 ## In a container on Linux
 
-This is for Linux on x86-64, such as Unraid. It relays, records, keeps the last hour and has all the pages, but **it can't convert video yet**, which on a Mac is done with macOS:
+This is for Linux on x86-64, such as Unraid. It relays, records, keeps the last hour and has all the pages. **To convert video it needs an NVIDIA chip**, such as a Quadro P2000, with a driver of version 471 or newer. With one, there's also the guide channel, channels of your own films, and MPEG-2 and HEVC in browsers. This was only tested with a made-up driver so far, and not with a real chip.
+
+Without one:
 
 - Players such as VLC or an app for M3U lists get every channel as it is.
-- In a browser and in Heparin's own app, channels in H.264 play, with any sound that TV has: what isn't AAC is converted to it. Channels in MPEG-2 or HEVC don't play there yet, and the page says so.
+- In a browser and in Heparin's own app, channels in H.264 play, with any sound that TV has: what isn't AAC is converted to it. Channels in MPEG-2 or HEVC don't play there, and the page says so.
 - There's no guide channel, and there are no channels from folders. What the settings say about them is kept.
-- The app doesn't find it by itself, and needs its address, such as `192.168.1.20:8090`.
+
+Heparin looks for the chip when it starts. The log and the bottom of the Settings page say which one it found, or why it can't use any. With or without one, the app doesn't find a container by itself, and needs its address, such as `192.168.1.20:8090`.
 
 To build it on a Mac with Docker Desktop and `brew install lld`:
 
@@ -130,7 +133,7 @@ To build it on a Mac with Docker Desktop and `brew install lld`:
 heparin/docker/build   # makes heparin/build/heparin-VERSION-docker.tar.gz
 ```
 
-Nothing is uploaded: the image is in that file. It works on any processor with 64 bits. If the server's is from 2013 or later, `BLOOD_CPU=haswell` before the command makes it faster, which only matters once it converts.
+Nothing is uploaded: the image is in that file. It works on any processor with 64 bits. If the server's is from 2013 or later, `BLOOD_CPU=haswell` before the command makes converting take less of it.
 
 On Unraid:
 
@@ -142,15 +145,18 @@ On Unraid:
    docker run --rm --entrypoint cat heparin:latest /my-heparin.xml > /boot/config/plugins/dockerMan/templates-user/my-heparin.xml
    ```
 
-3. **Docker > Add Container**, choose `heparin` as the template, put in a password and the folders, and apply.
-4. Open `http://` and the server's address with `:8090/settings`, and put in your playlist.
+3. **Docker > Add Container**, choose `heparin` as the template, and put in a password and the folders.
+4. For an NVIDIA chip, install the plugin **NVIDIA Driver** if it isn't there yet. Switch on **Advanced View** and add `--runtime=nvidia` to **Extra Parameters**, after what's there. The container asks for the rest itself. For channels of your own films, also choose their folder at **Your own films**: Heparin sees it as `/media` and only reads there.
+5. Apply. Open `http://` and the server's address with `:8090/settings`, and put in your playlist.
 
-For a new version, load its file, then open the container's settings with **Edit** and press **Apply**. **Force update** doesn't work, as Unraid then looks for the image on Docker Hub, where it isn't. Elsewhere, the same without a template:
+For a new version, load its file, then open the container's settings with **Edit** and press **Apply**. For the chip in a container that's there already, do step 4 at the same time. A container from before 0.26 has no field for films: **Add another Path** makes one, with `/media` as the container path and read-only access. **Force update** doesn't work, as Unraid then looks for the image on Docker Hub, where it isn't. Elsewhere, the same without a template:
 
 ```sh
 docker run -d --name heparin --restart unless-stopped -p 8090:8090 -e TZ=America/New_York -e HEPARIN_PASSWORD='...' \
   -v /path/to/data:/config -v /path/to/recordings:/recordings heparin:latest
 ```
+
+With an NVIDIA chip and its container toolkit, add `--runtime=nvidia`, and `-v /path/to/films:/media:ro` for channels of your own films.
 
 `/config` has the settings and what goes with them, and also the last hour of live TV, around 3 GB for each channel that's watched. It runs as the user and group in `PUID` and `PGID`, normally Unraid's `nobody` (99) and `users` (100). `docker logs heparin` has what the terminal would show.
 
@@ -298,7 +304,7 @@ Some channels send several seconds at once, and then nothing for as long. The pr
 
 ## What it can't do yet
 
-- Convert video without macOS, as [in a container](#in-a-container-on-linux).
+- Convert video on Linux without an NVIDIA chip, as [in a container](#in-a-container-on-linux).
 - Take channels that come as HLS (`.m3u8`). Such channels are in the playlist, but answer with an error.
 - Be watched away from home.
 - Skip ads.
@@ -336,6 +342,7 @@ Without a story of its own, an episode gets that of its show. Other players get 
 |---|---|
 | `many_test.py [--convert]` | Six channels with two viewers each, an outage, and a channel whose program is killed |
 | `docker_test.py` | The container: first start, who it runs as, the password, watching, recording, stopping and starting again. It needs Docker and the image |
+| `docker_chip_test.py` | The container with a made-up video chip: converting for browsers and players, the guide channel, films, and a chip that can't encode. It also needs the driver from `angiogram/test/nvidia`, whose folder `DRIVER` names |
 | `door_test.py` | The password for settings from other computers, and a port and folder chosen from outside |
 | `guide_test.py` | The guide channel: start, picture, sound, settings, recording it, and a crash |
 | `numbers_test.py` | Numbers from a list: PDFs of different makes and damaged ones, tables with several numbers, setting the numbers, and going back. Many names at once |

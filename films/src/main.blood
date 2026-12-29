@@ -1,7 +1,7 @@
 namespace films
 
 /// Says what a film holds, and how fast this computer plays it.
-priv fn look(path: str, at: i64) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, angiogram.Mac } fails { korotkoff.pcm.Error, std.sys.IoError } {
+priv fn look(path: str, at: i64) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, angiogram.Chip } fails { korotkoff.pcm.Error, std.sys.IoError } {
     let second: i64 = 1_000_000_000
     let r = films.reader.open(path)?
     let voice = films.voice.open(path)?
@@ -42,7 +42,7 @@ priv fn look(path: str, at: i64) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdi
 }
 
 /// Writes the picture that's shown at a moment, as a channel has it (1920 by 1080, `Nv12`), and then a second of the sound (`f32`).
-priv fn save(path: str, ms: i64, to: str) needs { std.sys.Fs, std.tasks.Tasks, angiogram.Mac } fails { korotkoff.pcm.Error, std.sys.IoError } {
+priv fn save(path: str, ms: i64, to: str) needs { std.sys.Fs, std.tasks.Tasks, angiogram.Chip } fails { korotkoff.pcm.Error, std.sys.IoError } {
     let voice = films.voice.open(path)?
     let p = films.pictures.open(path)?
     let f = films.fit.new(p.shape, p.turned, 1920, 1080)
@@ -83,7 +83,7 @@ priv fn sum(path: str) needs { std.sys.Fs, std.sys.Stdio } fails { korotkoff.pcm
 pub fn main() -> u8 needs { std.sys.Host } {
     let args = std.os.args()
     if args.len() == 0 || args.len() > 3 { std.sys.Stdio.eprintln("usage: films FILE [SECOND], films FILE MS OUT, or films --sum FILE"); return 2 }
-    provide { std.tasks.PoolTasks, angiogram.Mac } {
+    provide { std.tasks.PoolTasks, angiogram.Chip } {
         try { if args.len() == 2 && args[0] == "--sum" { sum(args[1])?; return 0 }; if args.len() == 3 { save(args[0], (std.num.parse_u64(args[1]) ?? 0).to_i64(), args[2])?; return 0 }; look(args[0], if args.len() == 2 { (std.num.parse_u64(args[1]) ?? 0).to_i64() } else { 0 })?; 0 } catch {
             korotkoff.pcm.Error { why } => { std.sys.Stdio.eprintln("it can't be played: $why"); 1 },
             std.sys.IoError { .. } => 1,

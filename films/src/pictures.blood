@@ -1,6 +1,6 @@
 /// The pictures of a film, whole and in the order they're shown, whatever they're stored as.
 ///
-/// The video chip decodes H.264 and H.265, macOS decodes MPEG-2, and `angiogram` decodes MPEG-4 and VC-1. VP8, VP9, AV1 and HDR films in H.265 are decoded here, which also brings
+/// `angiogram` decodes H.264, H.265, MPEG-2, MPEG-4 and VC-1, with the video chip where it can. VP8, VP9, AV1 and HDR films in H.265 are decoded here, which also brings
 /// HDR down to what a common screen shows.
 namespace films.pictures
 
@@ -83,7 +83,7 @@ priv fn heads(s: [u8], hevc: bool) -> std.bytes.Bytes {
 }
 
 /// Opens the pictures of a film. It fails for those that nothing here can decode.
-pub fn open(path: str) -> Pictures needs { std.sys.Fs, angiogram.Mac } fails { korotkoff.pcm.Error } {
+pub fn open(path: str) -> Pictures needs { std.sys.Fs, angiogram.Chip } fails { korotkoff.pcm.Error } {
     let r = films.reader.open(path)?
     films.film.learn(mut r)
     let .Some(i) = films.film.pictures(r) else { fail korotkoff.pcm.Error { why: "it has no pictures" } }
@@ -107,13 +107,14 @@ pub fn open(path: str) -> Pictures needs { std.sys.Fs, angiogram.Mac } fails { k
         _ => { p.av1 = films.av1.decoder(curve, matrix); p.kind = .Av1 },
     }
     if p.kind == .Chip {
-        let ok = try { p.chip.push_linear(angiogram.open_decoder(p.codec)?); true } catch { angiogram.Error { .. } => false }
-        if !ok { p.close(); fail korotkoff.pcm.Error { why: "macOS has no decoder for its pictures" } }
+        let wrong: Option<str> = try { p.chip.push_linear(angiogram.open_decoder(p.codec)?); .None } catch { angiogram.Error { what, .. } => .Some(what) }
+        // Without a chip that does it, H.265 is decoded here, which takes a fast computer.
+        if wrong is .Some(why) { if p.codec == .Hevc { p.kind = .H265 } else { p.close(); fail korotkoff.pcm.Error { why: "its pictures can't be decoded: $why" } } }
     }
     p
 }
 
-pub fn Pictures.close(move p: Pictures) needs { angiogram.Mac } {
+pub fn Pictures.close(move p: Pictures) needs { angiogram.Chip } {
     let Pictures { chip, .. } = move p
     Vec.drain_with(move chip) { move d => angiogram.Decoder.close(move d) }
 }
@@ -143,7 +144,7 @@ priv fn Pictures.is_key(p: Pictures, d: [u8]) -> bool {
 }
 
 /// Goes to `to`, in billionths of a second. The next picture is the one that's shown then.
-pub fn Pictures.seek(mut p: Pictures, to: i64) needs { std.sys.Fs, angiogram.Mac } {
+pub fn Pictures.seek(mut p: Pictures, to: i64) needs { std.sys.Fs, angiogram.Chip } {
     p.ahead.clear()
     p.ready.clear()
     p.held = .None
@@ -179,7 +180,7 @@ pub fn Pictures.seek(mut p: Pictures, to: i64) needs { std.sys.Fs, angiogram.Mac
 }
 
 /// The next picture, or nothing at the end of the film.
-pub fn Pictures.next(mut p: Pictures) -> Option<Shot> needs { std.sys.Fs, std.tasks.Tasks, angiogram.Mac } {
+pub fn Pictures.next(mut p: Pictures) -> Option<Shot> needs { std.sys.Fs, std.tasks.Tasks, angiogram.Chip } {
     loop {
         if p.ready.is_empty() {
             if p.over { p.from = .None; return std.mem.replace(mut p.held, .None) }
@@ -194,7 +195,7 @@ pub fn Pictures.next(mut p: Pictures) -> Option<Shot> needs { std.sys.Fs, std.ta
 }
 
 /// Decodes one packet.
-priv fn Pictures.step(mut p: Pictures) needs { std.sys.Fs, std.tasks.Tasks, angiogram.Mac } {
+priv fn Pictures.step(mut p: Pictures) needs { std.sys.Fs, std.tasks.Tasks, angiogram.Chip } {
     let most: u64 = if p.kind == .Chip { AHEAD } else { 1 }
     while !p.read_all && p.ahead.len() < most { match p.read() { .Some(q) => p.ahead.push(q), .None => p.read_all = true } }
     let next: Option<Packet> = first(mut p.ahead)
@@ -259,7 +260,7 @@ priv fn Pictures.shown_at(mut p: Pictures, q: Packet) -> i64 {
     at
 }
 
-priv fn Pictures.step_chip(mut p: Pictures, next: Option<Packet>) needs { angiogram.Mac } {
+priv fn Pictures.step_chip(mut p: Pictures, next: Option<Packet>) needs { angiogram.Chip } {
     if next is .Some(q) {
         let at = ticks(if p.codec == .Vc1 { p.shown_at(q) } else { q.at })
         // Nothing that comes later is shown before this.

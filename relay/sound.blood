@@ -138,6 +138,7 @@ fn word(mut b: std.bytes.Bytes, v: u64) { b.push_u32_le(v.to_u32()) }
 /// macOS asks for sound to convert. It gets what's in `memory`, once, and hears that there's no more for now after that.
 @c_fn("relay_wants_sound")
 pub fn wants_sound(c: u64, count: u64, list: u64, packets: u64, memory: u64) -> i32 needs { Mac } {
+    if !(std.os.target() is .MacOs) { return 1 }
     let about: [u8; 24] = [0; 24]
     let _ = Mac.get(mut about, memory, 24)
     let none: [u8; 4] = [0; 4]

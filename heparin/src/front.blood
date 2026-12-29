@@ -257,6 +257,34 @@ fn start(program: str, args: Vec<str>, told: str) -> Option<std.sys.IoChild> nee
     } catch { std.sys.IoError { .. } => .None }
 }
 
+/// What the program says that was started to look for a video chip.
+@derive(std.Json)
+pub struct Chip {
+    converts: bool = false,
+    /// Its name, or why there's none.
+    what: str = "",
+}
+
+/// Looks for something that converts video. A program of its own does, so that a driver that hangs or breaks doesn't take this one along.
+fn look_for_chip(program: str) -> Chip needs { std.sys.Process, std.sys.Clock } {
+    if std.os.target() is .MacOs { return Chip { converts: true } }
+    let .Some(c) = start(program, ["_chip"], "") else { return Chip { what: "looking for a video chip didn't start" } }
+    let said = std.bytes.Bytes.new()
+    let until = std.sys.Clock.now() + 20000 * MS
+    let slow = false
+    loop {
+        let got: relay.Step = try {
+            let n = std.sys.IoChild.read_stdout_within(mut c, mut said, 500)?
+            if n == 0 { .Ended } else { .Moved(n) }
+        } catch { std.sys.IoError { kind, .. } => if kind == .TimedOut || kind == .WouldBlock { .Blocked } else { .Ended } }
+        if got is .Ended { break }
+        if std.sys.Clock.now() > until { slow = true; break }
+    }
+    std.sys.IoChild.abort(move c)
+    if slow { return Chip { what: "the video chip's driver doesn't answer" } }
+    try { std.json.decode<Chip>(said.to_str()?)? } catch { _ => Chip { what: "looking for a video chip broke off" } }
+}
+
 fn answer(mut c: Client, code: str, kind: str, body: str, head_only: bool) {
     c.stage = .Answer
     c.out.push_str("HTTP/1.1 $code\r\nContent-Type: $kind\r\nContent-Length: ${body.len()}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")
@@ -577,7 +605,7 @@ fn Front.setup(f: Front, c: Client, here: str) -> str needs { std.sys.Fs, std.sy
     let own: Vec<str> = []
     let s = try { heparin.read_settings(f.path)? } catch { heparin.Wrong { why: w } => { why = w; f.settings.clone() } }
     for x in s.folders { own.push(heparin.folders.id(x)) }
-    "{\"version\":${std.json.encode(f.version_text)},\"converts\":${heparin.converts()},\"contained\":${f.start.port > 0},\"on_mac\":${std.os.target() is .MacOs},\"near\":${c.own},\"locked\":${f.door.has_lock()},\"vault\":${std.json.encode(f.start.recordings)},\"own\":${std.json.encode(own)},\"file\":${std.json.encode(std.sys.Fs.resolve(f.path) ?? f.path.clone())},\"mark\":\"${heparin.lineup.mark(text)}\",\"wrong\":${std.json.encode(why)},\"addresses\":${std.json.encode(at)},\"settings\":${std.json.encode(s)}}\n"
+    "{\"version\":${std.json.encode(f.version_text)},\"converts\":${f.start.converts},\"chip\":${std.json.encode(f.start.chip)},\"contained\":${f.start.port > 0},\"on_mac\":${std.os.target() is .MacOs},\"near\":${c.own},\"locked\":${f.door.has_lock()},\"vault\":${std.json.encode(f.start.recordings)},\"own\":${std.json.encode(own)},\"file\":${std.json.encode(std.sys.Fs.resolve(f.path) ?? f.path.clone())},\"mark\":\"${heparin.lineup.mark(text)}\",\"wrong\":${std.json.encode(why)},\"addresses\":${std.json.encode(at)},\"settings\":${std.json.encode(s)}}\n"
 }
 
 @derive(std.Json)
@@ -701,7 +729,7 @@ fn Front.set(mut f: Front, body: str, own: bool, now: u64) -> str needs { std.sy
         if s.folders[i].trailers != "" { all.push(s.folders[i].trailers.clone()) }
         for one in all {
             // One that was there already may be on a disk that isn't there now.
-            if known.contains(one) || !heparin.converts() { continue }
+            if known.contains(one) || !f.start.converts { continue }
             if heparin.plex.is_far(one) { if s.plex == "" && s.shared.len() == 0 { return "$one is on Plex, which isn't connected" }; continue }
             let film = heparin.folders.is_film(one) && (std.sys.Fs.exists(f.at_home_in(one)) ?? false)
             let there = film || (try { let _ = std.sys.Fs.list(f.at_home_in(one))?; true } catch { std.sys.IoError { .. } => false })
@@ -719,7 +747,7 @@ fn Front.set(mut f: Front, body: str, own: bool, now: u64) -> str needs { std.sy
     let ok = try { heparin.write_settings(f.path, s)?; true } catch { std.sys.IoError { .. } => false }
     if !ok { return "the settings can't be saved in ${f.path}" }
     let old = f.settings.clone()
-    f.settings = heparin.followed(s, heparin.converts(), f.start.port)
+    f.settings = heparin.followed(s, f.start.converts, f.start.port)
     if std.json.encode(old.library) != std.json.encode(f.settings.library) || old.plex != f.settings.plex || old.plex_token != f.settings.plex_token || std.json.encode(old.shared) != std.json.encode(f.settings.shared) { f.seek(true) }
     if heparin.plex.is_less(old.shared, f.settings.shared) {
         // From now on nothing asks for what isn't wanted any more.
@@ -1559,7 +1587,7 @@ fn Front.tend(mut f: Front, now: u64) needs { std.sys.Process, std.sys.Stdio, st
                 f.runs[i].port = (std.num.parse_u64(line[5..].clone()) ?? 0).to_u16()
             } else if line.starts_with("log ") && line.len() > 6 {
                 f.log.add(line.byte(4) == 33, f.runs[i].name, line[6..].clone())
-                if f.runs[i].web && !heparin.converts() {
+                if f.runs[i].web {
                     if line.contains("can't convert this source") { f.runs[i].stuck = true }
                     if line.contains("its sound can't be converted") { f.runs[i].mute = true }
                 }
@@ -1607,7 +1635,10 @@ fn Front.refresh(mut f: Front, now: u64) needs { std.sys.Process, std.sys.Stdio,
         if !whole && (f.rebuild_at == 0 || now < f.rebuild_at) && !(own && now >= f.renew_at) { return }
         f.quick = !whole
         f.rebuild_at = 0
-        if start(f.program, [if whole { "_refresh" } else { "_rebuild" }, f.path.clone()], "") is .Some(c) {
+        let how: Vec<str> = [if whole { "_refresh" } else { "_rebuild" }]
+        if !f.start.converts { how.push("plain") }
+        how.push(f.path.clone())
+        if start(f.program, how, "") is .Some(c) {
             f.said.clear()
             f.job.push(move c)
         } else {
@@ -1766,12 +1797,13 @@ fn Front.where_it_is(f: Front) needs { std.sys.Net, std.sys.Stdio } {
 
 /// Serves players until waiting fails.
 pub fn run(path: str, asked: heparin.Settings, begun: heparin.Start) needs { std.sys.Random, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
-    let settings = heparin.followed(asked, heparin.converts(), begun.port)
-    let poll = std.sys.Poll.open()?
     let program = std.sys.Process.self_path()?
+    let chip = look_for_chip(program)
+    let settings = heparin.followed(asked, chip.converts, begun.port)
+    let poll = std.sys.Poll.open()?
     let door = heparin.door.door(begun.password)
     // From here on, only what comes of the password is needed.
-    let start = heparin.Start { home: begun.home.clone(), recordings: begun.recordings.clone(), port: begun.port }
+    let start = heparin.Start { home: begun.home.clone(), recordings: begun.recordings.clone(), port: begun.port, converts: chip.converts, chip: chip.what.clone() }
     let f = Front {
         path: path.clone(), folder: heparin.folder(path), settings: settings.clone(), program: program.clone(), version_text: heparin.version(program),
         base: heparin.lineup.Lineup {}, edits: heparin.edits.Edits {}, rows: [], places: Map.new<str, u64>(), clients: Map.new<i32, Client>(), ups: Map.new<i32, i32>(),
@@ -1796,6 +1828,11 @@ pub fn run(path: str, asked: heparin.Settings, begun: heparin.Start) needs { std
     if f.rows.len() > 0 { std.sys.Stdio.eprintln("${f.shown} channels from the last time") }
     f.where_it_is()
     f.log.add(false, "", "Heparin ${f.version_text}, starts on port ${f.settings.port}, with a delay of ${f.settings.cushion} s, ${f.settings.streams} streams at once and ${f.shown} channels")
+    if chip.what != "" {
+        let line = if chip.converts { "video is converted by the ${chip.what}" } else { "video can't be converted here: ${chip.what}" }
+        std.sys.Stdio.eprintln(line)
+        f.log.add(false, "", line)
+    }
     if settings.playlists().len() == 0 && settings.folders.len() == 0 { std.sys.Stdio.eprintln("there's no playlist yet: put one in on the settings page") }
     let ready: Vec<std.sys.PollEvent> = Vec.with_capacity(std.sys.POLL_BATCH)
     let open = true

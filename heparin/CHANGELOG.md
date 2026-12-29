@@ -2,6 +2,14 @@
 
 What's new in each version of Heparin and its app, newest first. Both have the same number.
 
+## 0.26.0 (2026-12-29)
+
+- New: in a container on Linux, Heparin can convert video with an NVIDIA chip. With one, there's also the guide channel, channels of your own films, and channels in MPEG-2 or HEVC in browsers and in the app. On Unraid, it only takes `--runtime=nvidia` in the container's Extra Parameters; the README has the steps. So far this was tested with a made-up driver, and not with a real chip.
+- New: in the container, the log and the bottom of the Settings page say which chip converts video, or why none can. Without one, everything else goes on as before.
+- New: Unraid's template has a field for the folder with your own films.
+- Changed: when a channel can't be converted for a browser, the Watch page says so on every kind of computer, and points to the log. Until now, a Mac could show a player error instead.
+- On a Mac, video is converted as before.
+
 ## 0.25.1 (2026-12-29)
 
 - Fixed: Unraid could look for the container's image on Docker Hub, where it isn't, although it had been loaded from the file. The image had two names, and Unraid only looks at the first.

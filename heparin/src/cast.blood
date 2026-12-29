@@ -97,7 +97,7 @@ fn preference(key: str) -> str needs { std.sys.Process } {
 }
 
 /// Makes the guide channel for one viewer, for as long as that stays.
-pub fn run(job: Job) needs { angiogram.Mac, relay.sound.Mac, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, angiogram.Error } {
+pub fn run(job: Job) needs { angiogram.Chip, relay.sound.Mac, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, angiogram.Error } {
     let .Some(raw) = heparin.film.guest()? else { return }
     let to = std.os.from_raw(raw)
     defer std.sys.Net.close_quiet(move to)

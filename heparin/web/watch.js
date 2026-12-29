@@ -191,8 +191,8 @@ class Player {
       try {
         const s = await get(`/api/state/${id}`); if (turn !== this.turn) return;
         known = plays;
-        if (s.stuck) { this.note(true, "can't play here, as it would need to be converted"); this.end(); this.say("Heparin can\u2019t convert this channel for browsers on this kind of computer yet. Other players can play it, with the playlist from the Channels page."); return; }
-        if (s.mute && this.mute !== id) { this.mute = id; toast("This channel\u2019s sound can\u2019t be converted for browsers here yet, so it plays without sound. Other players have it."); }
+        if (s.stuck) { this.note(true, "can't play here, as it would need to be converted"); this.end(); this.say("Heparin can\u2019t convert this channel for browsers here; the log says why. Other players can play it, with the playlist from the Channels page."); return; }
+        if (s.mute && this.mute !== id) { this.mute = id; toast("This channel\u2019s sound can\u2019t be converted for browsers, so it plays without sound. Other players have it."); }
         if (turn === this.turn && this.video.readyState <= 2 && s.trouble) this.say(`The source has trouble: ${s.trouble}. Trying again\u2026`); } catch {}
     }, 1500);
   }

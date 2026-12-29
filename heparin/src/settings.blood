@@ -310,9 +310,6 @@ pub fn write_settings(path: str, s: Settings) needs { std.sys.Fs, std.sys.Proces
 /// A path in the settings, where `~` is this user's own folder.
 pub fn at_home_in(home: str, path: str) -> str { if path.starts_with("~/") && home != "" { "$home${path[1..]}" } else { path.clone() } }
 
-/// Whether this program can turn video and sound into something else here. So far only macOS does that for it.
-pub fn converts() -> bool { std.os.target() is .MacOs }
-
 /// The settings as far as they can be followed here. Without converting there are no channels of the user's own films and no
 /// guide channel, as both are made here. In a container, whoever set that up chose the port and who gets there. The file keeps
 /// what it says about all of them.
@@ -335,6 +332,10 @@ pub struct Start {
     recordings: str = "",
     /// The port, if it isn't for the settings to say, as in a container. Or 0.
     port: u64 = 0,
+    /// Whether video can be converted here.
+    converts: bool = true,
+    /// What does that, or why nothing can. A Mac always can, and there's nothing to say about it.
+    chip: str = "",
 }
 
 /// The folder for what was read: next to the settings, with their name.

@@ -212,7 +212,7 @@ pub fn Relay.new(options: Options, move urls: Vec<Url>) -> Relay {
 }
 
 /// Stops curl if it's running, and converting.
-pub fn Relay.close(move r: Relay) needs { angiogram.Mac, relay.sound.Mac, std.sys.Process } {
+pub fn Relay.close(move r: Relay) needs { angiogram.Chip, relay.sound.Mac, std.sys.Process } {
     let Relay { source, convert, mux, .. } = move r
     Vec.drain_with(move mux) { move m => relay.mp4.Mux.close(move m) }
     Vec.drain_with(move convert) { move c => relay.convert.Convert.close(move c) }
@@ -634,7 +634,7 @@ fn Relay.arrived(mut r: Relay, data: std.bytes.Bytes, now: u64) {
 }
 
 /// Converts for a little while.
-fn Relay.convert_some(mut r: Relay, now: u64) needs { angiogram.Mac, relay.sound.Mac, std.sys.Clock, std.sys.Stdio } {
+fn Relay.convert_some(mut r: Relay, now: u64) needs { angiogram.Chip, relay.sound.Mac, std.sys.Clock, std.sys.Stdio } {
     if r.convert.len() == 0 { return }
     let until = std.sys.Clock.now() + CONVERT_MS * MS
     if r.mux.len() > 0 { r.convert[0].work(until, mut r.unpacked) } else { r.convert[0].work(until, mut r.ring) }
@@ -890,7 +890,7 @@ fn Relay.heard(mut r: Relay, mut poll: std.sys.Poller, fd: i32, now: u64) needs 
     r.serve(mut poll, fd, now)
 }
 
-fn Relay.turn(mut r: Relay, mut poll: std.sys.Poller, listener: i32, mut ready: Vec<std.sys.PollEvent>, mut buffer: std.bytes.Bytes) needs { angiogram.Mac, relay.sound.Mac, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+fn Relay.turn(mut r: Relay, mut poll: std.sys.Poller, listener: i32, mut ready: Vec<std.sys.PollEvent>, mut buffer: std.bytes.Bytes) needs { angiogram.Chip, relay.sound.Mac, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     let before = std.sys.Clock.now()
     let left = if r.source.due > before { r.source.due - before } else { 0 }
     // The queue can't tell when curl has something, so it's asked every few milliseconds.
@@ -999,7 +999,7 @@ fn Relay.give_up(mut r: Relay, mut poll: std.sys.Poller, now: u64) needs { std.s
 }
 
 /// Serves viewers on `127.0.0.1:port`, or on any free port if it's 0, until waiting fails.
-pub fn run(port: u16, options: Options, move urls: Vec<Url>) needs { angiogram.Mac, relay.sound.Mac, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+pub fn run(port: u16, options: Options, move urls: Vec<Url>) needs { angiogram.Chip, relay.sound.Mac, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     let l = std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions {})?
     let bound = std.sys.Net.local_port(l) ?? port
     let listener = std.os.into_raw(move l)
@@ -1078,7 +1078,7 @@ test "channels that come in lumps get more delay and patience, and go out evenly
     let all = r.up_to(v, now + 30000 * MS)
     v.all = true
     let own = r.up_to(v, now)
-    provide { std.sys.SystemProcess, angiogram.Mac, relay.sound.Mac } { Relay.close(move r) }
+    provide { std.sys.SystemProcess, angiogram.Chip, relay.sound.Mac } { Relay.close(move r) }
     assert steady == (4000, 2000)
     assert twice == 4000
     assert lumpy == (16000, 16000)

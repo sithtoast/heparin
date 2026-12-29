@@ -41,11 +41,11 @@ pub fn time_of(b: std.bytes.Bytes) -> i64 { number(b, 0) }
 pub fn time_of_next(b: std.bytes.Bytes) -> i64 { number(b, SIZE) }
 fn number(b: std.bytes.Bytes, at: u64) -> i64 { let n: u64 = 0; for k in 0..8u64 { n |= b.byte(at + k).to_u64() << (k * 8) }; n.to_i64() }
 
-pub fn run(job: Job) needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, angiogram.Mac } fails { std.sys.IoError, korotkoff.pcm.Error, angiogram.Error } {
+pub fn run(job: Job) needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, angiogram.Chip } fails { std.sys.IoError, korotkoff.pcm.Error, angiogram.Error } {
     if heparin.folders.is_made(job.id) { folder(job)? } else { channel(job)? }
 }
 
-fn folder(job: Job) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, angiogram.Mac } fails { korotkoff.pcm.Error } {
+fn folder(job: Job) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, angiogram.Chip } fails { korotkoff.pcm.Error } {
     let ahead = job.ahead_ms.to_i64()
     let plan = heparin.folders.load(job.folder, job.id)
     let last: i64 = 0
@@ -77,7 +77,7 @@ fn folder(job: Job) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.
     }
 }
 
-fn channel(job: Job) needs { std.sys.Net, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, angiogram.Mac } fails { std.sys.IoError } {
+fn channel(job: Job) needs { std.sys.Net, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, angiogram.Chip } fails { std.sys.IoError } {
     let ahead = job.ahead_ms.to_i64()
     let from = std.sys.Net.connect(std.sys.SocketAddr.localhost(job.port.to_u16()), .None)?
     defer std.sys.Net.close_quiet(move from)
