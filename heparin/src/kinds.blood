@@ -1,0 +1,48 @@
+/// The kinds of files that a channel can be limited to.
+namespace heparin.folders
+
+/// What pictures and sound are coded as, and what holds them. The pages have the same in `titles.js`.
+const VIDEOS: Vec<str> = ["MPEG-2", "MPEG-4", "VC-1", "H.264", "H.265", "VP8", "VP9", "AV1"]
+const SOUNDS: Vec<str> = ["AAC", "AC-3", "E-AC-3", "DTS", "TrueHD", "FLAC", "Opus", "Vorbis", "MP3", "MP2"]
+const HOLDERS: Vec<str> = ["MKV", "MP4", "MOV", "WebM"]
+
+pub fn is_kind(x: str) -> bool { VIDEOS.contains(x) || SOUNDS.contains(x) || HOLDERS.contains(x) }
+
+/// How Plex's words for pictures and sound are written here, or nothing for one that isn't among them.
+fn video_of(plex: str) -> str {
+    match plex { "mpeg2video" => "MPEG-2", "mpeg4" => "MPEG-4", "vc1" => "VC-1", "h264" => "H.264", "hevc" => "H.265", "vp8" => "VP8", "vp9" => "VP9", "av1" => "AV1", _ => "" }
+}
+fn sound_of(plex: str) -> str {
+    if plex.starts_with("dca") { return "DTS" }
+    match plex { "aac" => "AAC", "ac3" => "AC-3", "eac3" => "E-AC-3", "truehd" | "mlp" => "TrueHD", "flac" => "FLAC", "opus" => "Opus", "vorbis" => "Vorbis", "mp3" => "MP3", "mp2" => "MP2", _ => "" }
+}
+/// The same for how sound is called when it's played, which says more: `HE-AAC v2`, `DTS-HD Master Audio`.
+fn sound_in(name: str) -> str { if name.contains("AAC") { "AAC" } else if name.starts_with("DTS") { "DTS" } else if name == "MLP" { "TrueHD" } else { name.clone() } }
+fn holder_of(path: str) -> str { match ending(last(path)) { "mkv" => "MKV", "mp4" | "m4v" | "3gp" => "MP4", "mov" => "MOV", "webm" => "WebM", _ => "" } }
+
+/// Whether `x` is one of those in `kinds` that are of the same sort as those in `sort`, or there are none of that sort.
+fn is_one(x: str, sort: Vec<str>, kinds: Vec<str>) -> bool {
+    let any = false
+    for k in kinds { if sort.contains(k) { if k == x { return true }; any = true } }
+    !any
+}
+
+/// Whether a file is of the right kinds: one of the kinds of video, if there are any, and the same for the sound and the file.
+/// What isn't known counts as `unsure`.
+fn File.fits(f: File, kinds: Vec<str>, unsure: bool) -> bool {
+    is_one(holder_of(f.path), HOLDERS, kinds) && ((unsure && f.video == "") || is_one(f.video, VIDEOS, kinds)) && ((unsure && f.sound == "") || is_one(f.sound, SOUNDS, kinds))
+}
+
+/// Whether it can be on the channel.
+pub fn File.is_good(f: File) -> bool { f.why == "" && f.ms > 0 && !f.apart }
+
+test "kinds of files" {
+    let f = File { path: "A//b.m4v", video: "VC-1", sound: "DTS" }
+    assert f.fits([], false) && f.fits(["VC-1"], false) && f.fits(["H.264", "VC-1", "DTS", "MP4"], false) && !f.fits(["VC-1", "AAC"], false) && !f.fits(["MKV"], true) && !f.fits(["H.264"], true)
+    assert sound_in("HE-AAC v2") == "AAC" && sound_in("DTS-HD Master Audio") == "DTS" && sound_in("E-AC-3") == "E-AC-3"
+    let new = File { path: "b.mkv" }
+    assert new.fits(["VC-1", "MKV"], true) && !new.fits(["VC-1"], false) && !new.fits(["VC-1", "MP4"], true) && new.fits(["MKV"], false)
+    assert video_of("hevc") == "H.265" && video_of("wmv3") == "" && sound_of("dca-ma") == "DTS" && is_kind("WebM") && !is_kind("AVI")
+    for x in ["mpeg2video", "mpeg4", "vc1", "h264", "hevc", "vp8", "vp9", "av1"] { assert is_kind(video_of(x)) }
+    for x in ["aac", "ac3", "eac3", "dca", "truehd", "mlp", "mp2", "mp3", "flac", "opus", "vorbis"] { assert is_kind(sound_of(x)) }
+}

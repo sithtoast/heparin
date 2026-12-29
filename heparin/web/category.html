@@ -27,6 +27,12 @@
       <select id="whose" aria-label="Whose they are"><option value="">Yours and shared</option><option value="mine">Yours</option><option value="shared">Shared with you</option></select>
       <select id="sort" aria-label="Order"><option value="name">By name</option><option value="new">Newest first</option><option value="old">Oldest first</option></select>
     </div>
+    <div class="bar" id="kinds" role="group" aria-label="Kinds of files" hidden>
+      <select id="video" aria-label="Kind of video"></select>
+      <select id="sound" aria-label="Kind of sound"></select>
+      <select id="file" aria-label="Kind of file"></select>
+    </div>
+    <p id="unsure" hidden></p>
     <div class="tagbar" id="tags" role="group" aria-label="Only those with these tags"></div>
     <ul class="posters" id="posters"></ul>
     <button type="button" id="more" hidden>Show more</button>

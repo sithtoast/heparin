@@ -2,6 +2,10 @@
 
 What's new in each version of Heparin and its app, newest first. Both have the same number.
 
+## 0.33.0 (2026-12-29)
+
+- New: a channel can show only some kinds of files, such as those in VC-1, with DTS sound, or in MKV. That's handy for trying out what your video chip can do. The page with all films and shows has lists for the kinds of video, sound and file, and a channel that you make there keeps to what you chose, also within a show. For channels that you have already it's under **My channels > Edit > Kinds of files**. With Plex, the lists appear after Heparin has looked through your films again, which it does once by itself when you open My channels.
+
 ## 0.32.0 (2026-12-29)
 
 - New: when a film or an episode on one of your own channels can't be played, Heparin says what's on instead, and why. The Watch page and the panel over the picture have it for as long as it's so. **My channels > Replaced** lists what happened in the last 30 days, and the log has each one once. Until now, the log only had it for films that others share, and for your own files the reason was lost.

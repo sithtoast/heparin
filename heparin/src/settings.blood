@@ -55,6 +55,8 @@ pub struct Folder {
     corner: bool = false,
     /// What tells it apart from another channel that begins with the same folder. Nothing goes by the folder.
     tag: str = "",
+    /// Only files of these kinds, such as `VC-1`, `DTS` or `MKV`. Without any of video, of sound or of files, all of those.
+    kinds: Vec<str> = [],
 }
 
 /// One more playlist, with what goes with it.
@@ -235,6 +237,7 @@ pub fn wrong(s: Settings) -> str {
         if f.run < 1 || f.run > 50 { return "${f.name} can have 1 to 50 episodes of a show in a row" }
         for b in std.bytes.of_str(f.tag) { if !(b >= 48 && b <= 57) && !(b >= 97 && b <= 122) { return "the `tag` of ${f.name} can only have small letters and digits" } }
         if f.tag.len() > 40 { return "the `tag` of ${f.name} is too long" }
+        for x in f.kinds { if !heparin.folders.is_kind(x) { return "${f.name} can't be limited to the kind “$x”, which isn't known here" } }
         for m in 0..f.more.len() {
             if !f.more[m].starts_with("/") && !f.more[m].starts_with("~/") && heparin.plex.place(f.more[m]).is_none() { return "each folder of ${f.name} has to be a whole path that begins with / or ~/" }
             if f.more[m] == f.path || f.more[m] == f.trailers { return "${f.name} has the folder ${f.more[m]} twice" }

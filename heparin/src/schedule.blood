@@ -178,7 +178,7 @@ pub fn Plan.extend(mut p: Plan, now: i64, keep: Option<i64>, blocks: Vec<Block>,
     let names: Vec<(str, str, str)> = []
     let good = Set.new<str>()
     let lengths = Map.new<str, u64>()
-    for f in p.files { names.push(titled(f.path)); if f.why == "" && f.ms > 0 { let _ = good.insert(f.path.clone()); lengths.insert(f.path.clone(), f.ms) } }
+    for f in p.files { names.push(titled(f.path)); if f.is_good() { let _ = good.insert(f.path.clone()); lengths.insert(f.path.clone(), f.ms) } }
     let short = Map.new<str, i64>()
     let extra_names: Vec<(str, str, str)> = []
     for f in p.extras { extra_names.push(("", "", "")); if f.why == "" && f.ms > 0 { short.insert(f.path.clone(), seconds(f)) } }

@@ -1,6 +1,14 @@
 "use strict";
 /* Films and shows, their tags and pictures, for the pages that make channels of them. */
-const FRESH = { path: "", name: "", shuffle: false, turns: false, run: 1, number: 0, every: 0, trailers: "", breaks: 0, break_length: 2, more: [], slots: [], logo: "", corner: false, tag: "" };
+const FRESH = { path: "", name: "", shuffle: false, turns: false, run: 1, number: 0, every: 0, trailers: "", breaks: 0, break_length: 2, more: [], slots: [], logo: "", corner: false, tag: "", kinds: [] };
+/** The kinds of files, as `kinds.blood` has them. */
+const FILE_KINDS = { video: ["MPEG-2", "MPEG-4", "VC-1", "H.264", "H.265", "VP8", "VP9", "AV1"], sound: ["AAC", "AC-3", "E-AC-3", "DTS", "TrueHD", "FLAC", "Opus", "Vorbis", "MP3", "MP2"], file: ["MKV", "MP4", "MOV", "WebM"] };
+const kindText = k => ({ "H.265": "H.265 (HEVC)", "MPEG-4": "MPEG-4 (DivX, Xvid)" })[k] || k;
+/** Kinds in words: `VC-1 or MPEG-4 with DTS sound, as MKV`. */
+function kindsInWords(kinds) {
+  const of = sort => FILE_KINDS[sort].filter(k => kinds.includes(k)), either = new Intl.ListFormat("en", { type: "disjunction" }), [v, s, f] = ["video", "sound", "file"].map(x => either.format(of(x)));
+  return [v, s && `${v ? "with " : ""}${s} sound`, f && (v || s ? `as ${f}` : `${f} files`)].filter(Boolean).join(" ");
+}
 
 /** Changes the settings at once. `how` gets them as they are now and changes them. Returns what the server has then. */
 async function change(how) {
@@ -39,7 +47,7 @@ function poster(t) {
 }
 
 /** A channel made of titles. Shows take turns, as nobody wants all of one first. Films come in any order. */
-function channelOf(titles, name) {
+function channelOf(titles, name, kinds = []) {
   const paths = [...new Set(titles.flatMap(t => t.paths))].slice(0, 1001), shows = titles.filter(t => t.show).length;
-  return { ...FRESH, path: paths[0], more: paths.slice(1), name, turns: shows > 0, shuffle: shows === 0 };
+  return { ...FRESH, path: paths[0], more: paths.slice(1), name, turns: shows > 0, shuffle: shows === 0, kinds };
 }

@@ -93,6 +93,8 @@ function folder(f = FRESH, open = false, instead = null) {
   const long = choice(`long${n}`, [1, 2, 3, 4, 5].map(x => [x, `Up to ${x} ${x === 1 ? "minute" : "minutes"}`]), f.break_length);
   const logo = make("input", { id: `logo${n}`, autocomplete: "off", autocapitalize: "none", spellcheck: "false", placeholder: "logo.png in the folder" }); logo.value = f.logo;
   const corner = make("input", { type: "checkbox" }); corner.checked = f.corner;
+  const kinds = Object.fromEntries(Object.entries(FILE_KINDS).map(([x, all]) => [x, all.map(k => { const e = make("input", { type: "checkbox", value: k }); e.checked = f.kinds.includes(k); return e; })]));
+  const chosen = () => { const on = Object.values(kinds).flat().filter(e => e.checked).map(e => e.value); return [...f.kinds.filter(k => on.includes(k)), ...on.filter(k => !f.kinds.includes(k))]; };
   const free = () => { breaks.disabled = !ads.value.trim(); long.disabled = breaks.disabled || breaks.value === "0"; };
   ads.addEventListener("input", free); breaks.addEventListener("input", free); free();
   box.append(
@@ -100,6 +102,8 @@ function folder(f = FRESH, open = false, instead = null) {
     make("details", { open: f.slots.length > 0 || f.every > 0 }, make("summary", { text: "Schedule and blocks" }), make("label", { for: every.id, text: "Films and episodes begin" }), every,
       names, times, make("button", { type: "button", text: "Add a programming block", onclick: () => { const t = slot(card, names.id); times.append(t); t.querySelector("input").focus(); changed(); } }),
       make("p", { text: "Shows go on with the next episode each time. Around its blocks, the channel shows everything else." })),
+    make("details", { open: f.kinds.length > 0 }, make("summary", { text: "Kinds of files" }), make("p", { text: "To show only files of some kinds, tick them. Where nothing is ticked, all kinds are shown." }),
+      ...[["video", "Video"], ["sound", "Sound"], ["file", "Files"]].map(([x, text]) => make("div", { class: "kinds", role: "group", "aria-label": text }, make("strong", { "aria-hidden": "true", text }), make("div", { class: "days" }, ...kinds[x].map(e => make("label", {}, e, make("span", { text: kindText(e.value) }))))))),
     make("details", { open: f.trailers !== "" }, make("summary", { text: "Ads and trailers" }), make("label", { for: ads.id, text: "Folder with ads or trailers" }), ads, make("p", { text: "They fill the time until the next film when that begins at a set time." }),
       make("label", { for: breaks.id, text: "Interrupt films and episodes" }), breaks, make("label", { for: long.id, text: "Each break" }), long, make("p", { text: "It looks for a quiet, dark moment near each break." })),
     make("details", { open: f.logo !== "" || f.corner }, make("summary", { text: "Logo" }), make("label", { for: logo.id, text: "Picture file" }), logo, make("p", { text: "A PNG file. Without one it takes logo.png from the folder." }),
@@ -107,7 +111,7 @@ function folder(f = FRESH, open = false, instead = null) {
     make("div", { class: "fieldsend" }, make("button", { type: "button", class: "main", text: "Save channel", onclick: () => saveOne(card) }), make("button", { type: "button", text: "Cancel", onclick: () => { if (f.number) { const c = folder(f, false, card); films(c, state.get(c.id_), true); c.querySelector(".short button").focus(); } else { card.remove(); $("add").focus(); } changed(); } }),
       make("button", { type: "button", text: "Remove channel", "aria-label": `Remove ${f.name || "this channel"}`, onclick: () => { card.remove(); changed(); say(f.number ? `${card.name} is taken away once you save.` : ""); $("add").focus(); } }), make("p", { class: "wrong", role: "alert" })));
   card.number = f.number;
-  card.value = () => ({ ...f, path: path.value.trim(), name: name.value.trim(), shuffle: ["shuffle", "mixed"].includes(order.value), turns: ["turns", "mixed"].includes(order.value), run: run.count(), every: +every.value, trailers: ads.value.trim(), breaks: ads.value.trim() ? +breaks.value : 0, break_length: +long.value, more: lines(more.value), slots: [...times.children].map(t => t.value()), logo: logo.value.trim(), corner: corner.checked });
+  card.value = () => ({ ...f, path: path.value.trim(), name: name.value.trim(), shuffle: ["shuffle", "mixed"].includes(order.value), turns: ["turns", "mixed"].includes(order.value), run: run.count(), every: +every.value, trailers: ads.value.trim(), breaks: ads.value.trim() ? +breaks.value : 0, break_length: +long.value, more: lines(more.value), slots: [...times.children].map(t => t.value()), logo: logo.value.trim(), corner: corner.checked, kinds: chosen() });
   // Named once it's known what's in the folders.
   card.offer = r => { const all = [...r.shows, ...r.inside]; if (all.join("\n") !== names.all) { names.all = all.join("\n"); names.known = new Set(all); names.replaceChildren(...all.map(v => make("option", { value: v }))); } };
   const title = make("h3", { id: `title${n}` }), when = make("p", { class: "when" }), now = make("p", { class: "now" });
@@ -122,7 +126,7 @@ function folder(f = FRESH, open = false, instead = null) {
     const v = card.value(), id = f.number ? idOf(v) : "", p = plans.get(id) || [], at = Date.now() / 1000, coming = p.filter(a => a[1] > at);
     title.textContent = v.name || last(v.path) || "New channel"; card.name = title.textContent;
     edit.setAttribute("aria-label", `${box.hidden ? "Edit" : "Close"} ${title.textContent}`);
-    when.textContent = [v.slots.length ? v.slots.map(inWords).join("; ") + "." : v.turns ? `Shows take turns${v.run > 1 ? `, ${v.run} episodes of each` : ""}, day and night.` : v.shuffle ? "In no particular order, day and night." : "One after the other, day and night.", v.breaks ? `Ads about every ${v.breaks} minutes.` : v.trailers ? "Ads between shows." : ""].filter(Boolean).join(" ");
+    when.textContent = [v.slots.length ? v.slots.map(inWords).join("; ") + "." : v.turns ? `Shows take turns${v.run > 1 ? `, ${v.run} episodes of each` : ""}, day and night.` : v.shuffle ? "In no particular order, day and night." : "One after the other, day and night.", v.breaks ? `Ads about every ${v.breaks} minutes.` : v.trailers ? "Ads between shows." : "", v.kinds.length && `Only ${kindsInWords(v.kinds)}.`].filter(Boolean).join(" ");
     now.textContent = coming.length && coming[0][0] <= at ? `On now: ${called(coming[0])}, until ${time(coming[0][1])}.${coming[1] ? ` Then ${called(coming[1])}.` : ""}` : "";
     now.hidden = !now.textContent;
   };
@@ -147,6 +151,7 @@ function films(card, f, busy) {
   if (f.films) text.push(`${n(f.films)} ${f.films === 1 ? "film or episode" : "films and episodes"}, ${hours ? `${n(hours)} ${hours === 1 ? "hour" : "hours"}` : `${Math.max(1, Math.round(f.seconds / 60))} min`}.`);
   if (f.left) text.push(f.films ? `It's on already, while ${n(f.left)} ${f.left === 1 ? "is" : "are"} still being checked.` : `${n(f.left)} to look at.`);
   if (f.why) text.push(f.why[0].toUpperCase() + f.why.slice(1) + ".");
+  if (f.apart) text.push(`${n(f.apart)} of other kinds ${f.apart === 1 ? "is" : "are"} left out.`);
   if (f.others) text.push(`${n(f.others)} of a kind that can't be read, such as AVI or TS.`);
   if (f.extras) text.push(`${n(f.extras)} ${f.extras === 1 ? "ad or trailer" : "ads and trailers"}.`);
   text.push(...f.notes);
@@ -294,7 +299,7 @@ function drawIdeas() {
   $("filters").hidden = kinds.length < 2;
   $("filters").replaceChildren(...["", ...kinds].map(k => make("button", { type: "button", "aria-pressed": String(k === kind), text: k ? KINDS[k] : "All", onclick: () => { kind = k; shownIdeas = 12; drawIdeas(); $("filters").querySelector("[aria-pressed=true]").focus(); } })));
   $("findbar").hidden = !found || !found.titles.length;
-  const some = all.filter(i => (!kind || i.kind === kind) && (!q || plain(i.name).includes(q))), made = folders().map(c => { const v = c.value(); return new Set([v.path, ...v.more]); });
+  const some = all.filter(i => (!kind || i.kind === kind) && (!q || plain(i.name).includes(q))), made = folders().map(c => c.value()).filter(v => !v.kinds.length).map(v => { return new Set([v.path, ...v.more]); });
   $("ideas").replaceChildren(...some.slice(0, shownIdeas).map((idea, n) => ideaCard(idea, found.titles, made, n)));
   $("moreideas").hidden = some.length <= shownIdeas;
 }
@@ -433,7 +438,7 @@ async function ideas(first) {
   } catch { ideas.timer = setTimeout(ideas, 5000); return; }
   if (was && library.busy) drawProgress(); else { drawIdeas(); for (const c of folders()) c.retag(); }
   if (library.busy) ideas.timer = setTimeout(ideas, 500);
-  else if (first && (kept.library.length || kept.plex || kept.shared.length) && (!library.found || library.found.at < Date.now() / 1000 - 86400 || library.found.form < 2)) seek();
+  else if (first && (kept.library.length || kept.plex || kept.shared.length) && (!library.found || library.found.at < Date.now() / 1000 - 86400 || library.found.form < 3)) seek();
 }
 async function seek() {
   $("seek").disabled = true;

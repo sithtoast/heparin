@@ -499,6 +499,12 @@ pub const CATEGORY: str = r##"<!DOCTYPE html>
       <select id="whose" aria-label="Whose they are"><option value="">Yours and shared</option><option value="mine">Yours</option><option value="shared">Shared with you</option></select>
       <select id="sort" aria-label="Order"><option value="name">By name</option><option value="new">Newest first</option><option value="old">Oldest first</option></select>
     </div>
+    <div class="bar" id="kinds" role="group" aria-label="Kinds of files" hidden>
+      <select id="video" aria-label="Kind of video"></select>
+      <select id="sound" aria-label="Kind of sound"></select>
+      <select id="file" aria-label="Kind of file"></select>
+    </div>
+    <p id="unsure" hidden></p>
     <div class="tagbar" id="tags" role="group" aria-label="Only those with these tags"></div>
     <ul class="posters" id="posters"></ul>
     <button type="button" id="more" hidden>Show more</button>
@@ -538,16 +544,34 @@ function go(next, kind = $("kind").value) {
   history.pushState(null, "", pageOf(next, kind === "all" ? undefined : kind === "shows")); read(); shown = SOME; draw();
 }
 const nameOf = () => tags.map((t, k) => k && !/^\d/.test(tags[k - 1]) ? `& ${t}` : t).join(" ");
+/** The kinds of files that are chosen. */
+const kindsNow = () => Object.keys(FILE_KINDS).map(x => $(x).value).filter(Boolean);
+/** Offers the kinds that there are, with how many titles have each. */
+function drawKinds() {
+  const n = new Map(); for (const t of titles) for (const k of t.kinds) n.set(k, (n.get(k) || 0) + 1);
+  for (const [x, all] of Object.entries({ video: "Any video", sound: "Any sound", file: "Any file" })) {
+    const e = $(x), was = e.value, some = FILE_KINDS[x].filter(k => n.has(k) || k === was);
+    e.replaceChildren(make("option", { value: "", text: all }), ...some.map(k => make("option", { value: k, text: `${kindText(k)}: ${(n.get(k) || 0).toLocaleString()}` })));
+    e.value = was; e.hidden = !some.length;
+  }
+  $("kinds").hidden = !n.size;
+}
 /** Those that the buttons are for: the ticked ones, or all that are found. */
 const meant = () => ticked.size ? titles.filter(t => ticked.has(t)) : found;
 
 function draw() {
   const q = plain($("search").value.trim()), kind = $("kind").value, whose = $("whose").value, sort = $("sort").value;
-  const fits = titles.filter(t => (kind === "all" || t.show === (kind === "shows")) && (!whose || !!t.by === (whose === "shared")) && tags.every(x => tagsOf(t).has(low(x))));
+  const kinds = kindsNow(), some = titles.filter(t => (kind === "all" || t.show === (kind === "shows")) && (!whose || !!t.by === (whose === "shared")) && tags.every(x => tagsOf(t).has(low(x))));
+  const fits = some.filter(t => kinds.every(k => t.kinds.includes(k)));
+  // Of what's only in folders, and of others' shows, no more than a film's ending is known here.
+  const may = (t, k) => t.kinds.includes(k) || !Object.values(FILE_KINDS).find(all => all.includes(k)).some(x => t.kinds.includes(x));
+  const unsure = kinds.length ? some.filter(t => !kinds.every(k => t.kinds.includes(k)) && kinds.every(k => may(t, k)) && (!q || plain(t.name).includes(q))).length : 0;
+  $("unsure").hidden = !unsure;
+  $("unsure").textContent = `Of ${words(unsure, "more title", "more titles")} the kind isn\u2019t known yet, as Plex doesn\u2019t say it here. A channel can still pick the right files out of ${unsure === 1 ? "it" : "them"}: My channels, Edit, Kinds of files.`;
   found = q ? fits.filter(t => plain(t.name).includes(q)) : fits;
   const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
   found.sort(sort === "new" ? (a, b) => b.year - a.year || byName(a, b) : sort === "old" ? (a, b) => (a.year || 9999) - (b.year || 9999) || byName(a, b) : byName);
-  const name = nameOf() || "All films and shows";
+  const name = [nameOf(), kindsInWords(kinds)].filter(Boolean).join(" in ") || "All films and shows";
   $("name").textContent = name; document.title = `${name} \u2013 Heparin`;
   $("count").textContent = `${nouns(found)}.`;
   $("into").hidden = tags.length !== 1 || /^\d+s$/.test(tags[0]);
@@ -647,10 +671,10 @@ $("into").addEventListener("click", () => {
   });
 });
 $("make").addEventListener("click", () => {
-  const m = meant(), name = make("input", { autocomplete: "off", maxlength: 100, required: true }); name.value = `${nameOf() || "My channel"}${m.length && m.every(t => !t.show) ? " films" : ""}`;
-  ask("Make a channel", "Make channel", [make("p", { text: `With ${nouns(m)}. ${m.some(t => t.show) ? "Shows take turns, an episode of each." : "The films come in no particular order."} You can change that, and give it a schedule or ads, afterwards.` }), field("channelname", "Name", name)], async () => {
+  const m = meant(), kinds = kindsNow(), name = make("input", { autocomplete: "off", maxlength: 100, required: true }); name.value = `${nameOf() || (kinds.length ? "" : "My channel")}${kinds.length ? ` ${kinds.join(" ")}` : ""}${m.length && m.every(t => !t.show) ? " films" : ""}`.trim();
+  ask("Make a channel", "Make channel", [make("p", { text: `With ${nouns(m)}. ${m.some(t => t.show) ? "Shows take turns, an episode of each." : "The films come in no particular order."}${kinds.length ? ` It only shows what\u2019s in ${kindsInWords(kinds)}, so of a show only those episodes.` : ""} You can change that, and give it a schedule or ads, afterwards.` }), field("channelname", "Name", name)], async () => {
     if (!name.value.trim()) throw new Error("the channel needs a name");
-    const got = await change(s => { s.folders.push(channelOf(m, name.value.trim())); });
+    const got = await change(s => { s.folders.push(channelOf(m, name.value.trim(), kinds)); });
     location.href = `/mine#channel=${got.settings.folders[got.settings.folders.length - 1].number}`;
   });
   name.select();
@@ -659,7 +683,7 @@ $("addto").addEventListener("click", async () => {
   try { settings = (await get("/api/settings")).settings; } catch (e) { toast(e.message, true); return; }
   if (!settings.folders.length) { $("make").click(); return; }
   const m = meant(), which = make("select", {}, ...settings.folders.map(f => make("option", { value: f.number, text: `${f.number} ${f.name}` })));
-  ask("Add to a channel", "Add", [make("p", { text: `${nouns(m)} will be shown there, too.` }), field("whichchannel", "Channel", which)], async () => {
+  ask("Add to a channel", "Add", [make("p", { text: `${nouns(m)} will be shown there, too.${kindsNow().length && m.some(t => t.show) ? " Of shows, that\u2019s all episodes of any kind, unless the channel itself is limited to some." : ""}` }), field("whichchannel", "Channel", which)], async () => {
     let n = 0, name = "";
     await change(s => { const f = s.folders.find(f => f.number === +which.value); if (!f) throw new Error("that channel isn't there any more"); name = f.name; const has = new Set([f.path, ...f.more]), add = [...new Set(m.flatMap(t => t.paths))].filter(p => !has.has(p)); n = add.length; f.more.push(...add); if (f.more.length > 1000) throw new Error("a channel can't have more than 1001 folders and films"); });
     ticked.clear(); draw(); return n ? `${words(n, "title is", "titles are")} new on ${name}.` : `${name} has all of them already.`;
@@ -669,7 +693,7 @@ $("none").addEventListener("click", () => { ticked.clear(); draw(); });
 $("more").addEventListener("click", () => { shown += SOME; draw(); });
 $("search").addEventListener("input", () => { shown = SOME; draw(); });
 $("kind").addEventListener("change", () => go(tags, $("kind").value));
-for (const id of ["whose", "sort"]) $(id).addEventListener("change", () => { shown = SOME; draw(); });
+for (const id of ["whose", "sort", "video", "sound", "file"]) $(id).addEventListener("change", () => { shown = SOME; draw(); });
 for (const e of ["popstate", "hashchange"]) window.addEventListener(e, () => { read(); shown = SOME; draw(); });
 
 async function load() {
@@ -683,14 +707,22 @@ async function load() {
   const was = new Set([...ticked].map(t => t.paths[0]));
   titles = got.found ? got.found.titles.filter(t => t.paths.length) : [];
   ticked = new Set(titles.filter(t => was.has(t.paths[0])));
-  $("all").hidden = false; draw();
+  $("all").hidden = false; drawKinds(); draw();
 }
 read(); load();
 "##
 
 pub const TITLES_JS: str = r##""use strict";
 /* Films and shows, their tags and pictures, for the pages that make channels of them. */
-const FRESH = { path: "", name: "", shuffle: false, turns: false, run: 1, number: 0, every: 0, trailers: "", breaks: 0, break_length: 2, more: [], slots: [], logo: "", corner: false, tag: "" };
+const FRESH = { path: "", name: "", shuffle: false, turns: false, run: 1, number: 0, every: 0, trailers: "", breaks: 0, break_length: 2, more: [], slots: [], logo: "", corner: false, tag: "", kinds: [] };
+/** The kinds of files, as `kinds.blood` has them. */
+const FILE_KINDS = { video: ["MPEG-2", "MPEG-4", "VC-1", "H.264", "H.265", "VP8", "VP9", "AV1"], sound: ["AAC", "AC-3", "E-AC-3", "DTS", "TrueHD", "FLAC", "Opus", "Vorbis", "MP3", "MP2"], file: ["MKV", "MP4", "MOV", "WebM"] };
+const kindText = k => ({ "H.265": "H.265 (HEVC)", "MPEG-4": "MPEG-4 (DivX, Xvid)" })[k] || k;
+/** Kinds in words: `VC-1 or MPEG-4 with DTS sound, as MKV`. */
+function kindsInWords(kinds) {
+  const of = sort => FILE_KINDS[sort].filter(k => kinds.includes(k)), either = new Intl.ListFormat("en", { type: "disjunction" }), [v, s, f] = ["video", "sound", "file"].map(x => either.format(of(x)));
+  return [v, s && `${v ? "with " : ""}${s} sound`, f && (v || s ? `as ${f}` : `${f} files`)].filter(Boolean).join(" ");
+}
 
 /** Changes the settings at once. `how` gets them as they are now and changes them. Returns what the server has then. */
 async function change(how) {
@@ -729,9 +761,9 @@ function poster(t) {
 }
 
 /** A channel made of titles. Shows take turns, as nobody wants all of one first. Films come in any order. */
-function channelOf(titles, name) {
+function channelOf(titles, name, kinds = []) {
   const paths = [...new Set(titles.flatMap(t => t.paths))].slice(0, 1001), shows = titles.filter(t => t.show).length;
-  return { ...FRESH, path: paths[0], more: paths.slice(1), name, turns: shows > 0, shuffle: shows === 0 };
+  return { ...FRESH, path: paths[0], more: paths.slice(1), name, turns: shows > 0, shuffle: shows === 0, kinds };
 }
 "##
 
@@ -2764,6 +2796,8 @@ function folder(f = FRESH, open = false, instead = null) {
   const long = choice(`long${n}`, [1, 2, 3, 4, 5].map(x => [x, `Up to ${x} ${x === 1 ? "minute" : "minutes"}`]), f.break_length);
   const logo = make("input", { id: `logo${n}`, autocomplete: "off", autocapitalize: "none", spellcheck: "false", placeholder: "logo.png in the folder" }); logo.value = f.logo;
   const corner = make("input", { type: "checkbox" }); corner.checked = f.corner;
+  const kinds = Object.fromEntries(Object.entries(FILE_KINDS).map(([x, all]) => [x, all.map(k => { const e = make("input", { type: "checkbox", value: k }); e.checked = f.kinds.includes(k); return e; })]));
+  const chosen = () => { const on = Object.values(kinds).flat().filter(e => e.checked).map(e => e.value); return [...f.kinds.filter(k => on.includes(k)), ...on.filter(k => !f.kinds.includes(k))]; };
   const free = () => { breaks.disabled = !ads.value.trim(); long.disabled = breaks.disabled || breaks.value === "0"; };
   ads.addEventListener("input", free); breaks.addEventListener("input", free); free();
   box.append(
@@ -2771,6 +2805,8 @@ function folder(f = FRESH, open = false, instead = null) {
     make("details", { open: f.slots.length > 0 || f.every > 0 }, make("summary", { text: "Schedule and blocks" }), make("label", { for: every.id, text: "Films and episodes begin" }), every,
       names, times, make("button", { type: "button", text: "Add a programming block", onclick: () => { const t = slot(card, names.id); times.append(t); t.querySelector("input").focus(); changed(); } }),
       make("p", { text: "Shows go on with the next episode each time. Around its blocks, the channel shows everything else." })),
+    make("details", { open: f.kinds.length > 0 }, make("summary", { text: "Kinds of files" }), make("p", { text: "To show only files of some kinds, tick them. Where nothing is ticked, all kinds are shown." }),
+      ...[["video", "Video"], ["sound", "Sound"], ["file", "Files"]].map(([x, text]) => make("div", { class: "kinds", role: "group", "aria-label": text }, make("strong", { "aria-hidden": "true", text }), make("div", { class: "days" }, ...kinds[x].map(e => make("label", {}, e, make("span", { text: kindText(e.value) }))))))),
     make("details", { open: f.trailers !== "" }, make("summary", { text: "Ads and trailers" }), make("label", { for: ads.id, text: "Folder with ads or trailers" }), ads, make("p", { text: "They fill the time until the next film when that begins at a set time." }),
       make("label", { for: breaks.id, text: "Interrupt films and episodes" }), breaks, make("label", { for: long.id, text: "Each break" }), long, make("p", { text: "It looks for a quiet, dark moment near each break." })),
     make("details", { open: f.logo !== "" || f.corner }, make("summary", { text: "Logo" }), make("label", { for: logo.id, text: "Picture file" }), logo, make("p", { text: "A PNG file. Without one it takes logo.png from the folder." }),
@@ -2778,7 +2814,7 @@ function folder(f = FRESH, open = false, instead = null) {
     make("div", { class: "fieldsend" }, make("button", { type: "button", class: "main", text: "Save channel", onclick: () => saveOne(card) }), make("button", { type: "button", text: "Cancel", onclick: () => { if (f.number) { const c = folder(f, false, card); films(c, state.get(c.id_), true); c.querySelector(".short button").focus(); } else { card.remove(); $("add").focus(); } changed(); } }),
       make("button", { type: "button", text: "Remove channel", "aria-label": `Remove ${f.name || "this channel"}`, onclick: () => { card.remove(); changed(); say(f.number ? `${card.name} is taken away once you save.` : ""); $("add").focus(); } }), make("p", { class: "wrong", role: "alert" })));
   card.number = f.number;
-  card.value = () => ({ ...f, path: path.value.trim(), name: name.value.trim(), shuffle: ["shuffle", "mixed"].includes(order.value), turns: ["turns", "mixed"].includes(order.value), run: run.count(), every: +every.value, trailers: ads.value.trim(), breaks: ads.value.trim() ? +breaks.value : 0, break_length: +long.value, more: lines(more.value), slots: [...times.children].map(t => t.value()), logo: logo.value.trim(), corner: corner.checked });
+  card.value = () => ({ ...f, path: path.value.trim(), name: name.value.trim(), shuffle: ["shuffle", "mixed"].includes(order.value), turns: ["turns", "mixed"].includes(order.value), run: run.count(), every: +every.value, trailers: ads.value.trim(), breaks: ads.value.trim() ? +breaks.value : 0, break_length: +long.value, more: lines(more.value), slots: [...times.children].map(t => t.value()), logo: logo.value.trim(), corner: corner.checked, kinds: chosen() });
   // Named once it's known what's in the folders.
   card.offer = r => { const all = [...r.shows, ...r.inside]; if (all.join("\n") !== names.all) { names.all = all.join("\n"); names.known = new Set(all); names.replaceChildren(...all.map(v => make("option", { value: v }))); } };
   const title = make("h3", { id: `title${n}` }), when = make("p", { class: "when" }), now = make("p", { class: "now" });
@@ -2793,7 +2829,7 @@ function folder(f = FRESH, open = false, instead = null) {
     const v = card.value(), id = f.number ? idOf(v) : "", p = plans.get(id) || [], at = Date.now() / 1000, coming = p.filter(a => a[1] > at);
     title.textContent = v.name || last(v.path) || "New channel"; card.name = title.textContent;
     edit.setAttribute("aria-label", `${box.hidden ? "Edit" : "Close"} ${title.textContent}`);
-    when.textContent = [v.slots.length ? v.slots.map(inWords).join("; ") + "." : v.turns ? `Shows take turns${v.run > 1 ? `, ${v.run} episodes of each` : ""}, day and night.` : v.shuffle ? "In no particular order, day and night." : "One after the other, day and night.", v.breaks ? `Ads about every ${v.breaks} minutes.` : v.trailers ? "Ads between shows." : ""].filter(Boolean).join(" ");
+    when.textContent = [v.slots.length ? v.slots.map(inWords).join("; ") + "." : v.turns ? `Shows take turns${v.run > 1 ? `, ${v.run} episodes of each` : ""}, day and night.` : v.shuffle ? "In no particular order, day and night." : "One after the other, day and night.", v.breaks ? `Ads about every ${v.breaks} minutes.` : v.trailers ? "Ads between shows." : "", v.kinds.length && `Only ${kindsInWords(v.kinds)}.`].filter(Boolean).join(" ");
     now.textContent = coming.length && coming[0][0] <= at ? `On now: ${called(coming[0])}, until ${time(coming[0][1])}.${coming[1] ? ` Then ${called(coming[1])}.` : ""}` : "";
     now.hidden = !now.textContent;
   };
@@ -2818,6 +2854,7 @@ function films(card, f, busy) {
   if (f.films) text.push(`${n(f.films)} ${f.films === 1 ? "film or episode" : "films and episodes"}, ${hours ? `${n(hours)} ${hours === 1 ? "hour" : "hours"}` : `${Math.max(1, Math.round(f.seconds / 60))} min`}.`);
   if (f.left) text.push(f.films ? `It's on already, while ${n(f.left)} ${f.left === 1 ? "is" : "are"} still being checked.` : `${n(f.left)} to look at.`);
   if (f.why) text.push(f.why[0].toUpperCase() + f.why.slice(1) + ".");
+  if (f.apart) text.push(`${n(f.apart)} of other kinds ${f.apart === 1 ? "is" : "are"} left out.`);
   if (f.others) text.push(`${n(f.others)} of a kind that can't be read, such as AVI or TS.`);
   if (f.extras) text.push(`${n(f.extras)} ${f.extras === 1 ? "ad or trailer" : "ads and trailers"}.`);
   text.push(...f.notes);
@@ -2965,7 +3002,7 @@ function drawIdeas() {
   $("filters").hidden = kinds.length < 2;
   $("filters").replaceChildren(...["", ...kinds].map(k => make("button", { type: "button", "aria-pressed": String(k === kind), text: k ? KINDS[k] : "All", onclick: () => { kind = k; shownIdeas = 12; drawIdeas(); $("filters").querySelector("[aria-pressed=true]").focus(); } })));
   $("findbar").hidden = !found || !found.titles.length;
-  const some = all.filter(i => (!kind || i.kind === kind) && (!q || plain(i.name).includes(q))), made = folders().map(c => { const v = c.value(); return new Set([v.path, ...v.more]); });
+  const some = all.filter(i => (!kind || i.kind === kind) && (!q || plain(i.name).includes(q))), made = folders().map(c => c.value()).filter(v => !v.kinds.length).map(v => { return new Set([v.path, ...v.more]); });
   $("ideas").replaceChildren(...some.slice(0, shownIdeas).map((idea, n) => ideaCard(idea, found.titles, made, n)));
   $("moreideas").hidden = some.length <= shownIdeas;
 }
@@ -3104,7 +3141,7 @@ async function ideas(first) {
   } catch { ideas.timer = setTimeout(ideas, 5000); return; }
   if (was && library.busy) drawProgress(); else { drawIdeas(); for (const c of folders()) c.retag(); }
   if (library.busy) ideas.timer = setTimeout(ideas, 500);
-  else if (first && (kept.library.length || kept.plex || kept.shared.length) && (!library.found || library.found.at < Date.now() / 1000 - 86400 || library.found.form < 2)) seek();
+  else if (first && (kept.library.length || kept.plex || kept.shared.length) && (!library.found || library.found.at < Date.now() / 1000 - 86400 || library.found.form < 3)) seek();
 }
 async function seek() {
   $("seek").disabled = true;
@@ -4169,6 +4206,7 @@ fieldset p { color: var(--soft); font-size: var(--note); overflow-wrap: anywhere
 .settings .folder > details[open] { display: grid; gap: 6px; padding-bottom: 8px; }
 .settings .folder > details summary { font-size: 1rem; font-weight: 500; margin: 0; }
 .settings .folder p { padding-left: 0; }
+.settings .folder .kinds .days label { display: flex; width: auto; margin: 0; padding: 0; font-weight: 400; }
 .slots:empty { display: none; }
 .slots { display: grid; gap: 8px; min-width: 0; }
 .settings .slot { display: grid; gap: 6px; border: var(--thin) solid var(--line); border-radius: var(--round); padding: 4px 12px 12px; margin: 0; min-width: 0; }

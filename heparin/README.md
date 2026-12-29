@@ -99,7 +99,7 @@ They're in [`tv.json`](tv.json). The Settings page changes them, or you can do i
 | `look` | How [what's on](#what-it-says-about-shows) is shown over the picture: `amiga`, `satellite`, `hotdog`, `web`, `recorder` or `clean` |
 | `player_icons` | `true` puts icons instead of words on the buttons of the player on the Watch page |
 | `theme` | How these pages look: `amiga`, `satellite`, `hotdog`, `web`, `recorder` or `clean` |
-| `folders` | Folders with films that are [channels](#channels-from-folders), each with `path`, `name`, `number`, `shuffle` for no particular order, and `turns` for shows that take turns, with `run` episodes of each in a row. With both, the turns come in another order each round. Also `more` folders, `slots` with [blocks](#channels-from-folders) (`show`, or `name` and `shows` with their own `order` and `run`; `days`, `start` and `length` in minutes, `only`), `every` for round starting times, `trailers` for the folder with ads, `breaks` and `break_length` in minutes, `logo`, and `corner` to show that in the picture |
+| `folders` | Folders with films that are [channels](#channels-from-folders), each with `path`, `name`, `number`, `shuffle` for no particular order, and `turns` for shows that take turns, with `run` episodes of each in a row. With both, the turns come in another order each round. Also `more` folders, `slots` with [blocks](#channels-from-folders) (`show`, or `name` and `shows` with their own `order` and `run`; `days`, `start` and `length` in minutes, `only`), `every` for round starting times, `trailers` for the folder with ads, `breaks` and `break_length` in minutes, `logo`, `corner` to show that in the picture, and `kinds` for only [some kinds of files](#channels-from-folders), such as `["VC-1", "MKV"]` |
 | `library` | Folders with your films and shows, to look for [suggestions](#suggestions) |
 | `plex`, `plex_token` | The address of your Plex server, and what it lets Heparin in with. [Signing in](#plex) fills them in |
 | `shared` | The servers of others and which of their [libraries](#shared-libraries) are used. **My channels** fills it in |
@@ -201,6 +201,7 @@ Under **More folders** a channel gets others besides its first, so with a folder
 - **Ads and trailers** come from a folder of their own and fill the time until the next film. What's left over has a card that says what's next. The guide doesn't list ads.
 - **Breaks inside films**, about every so many minutes and up to so long. Near each one, up to 45 seconds away, it looks for the quietest moment, and for one that's dark, too, as films made for TV have them where their ads were. With round starting times, breaks are made a little shorter when a film is over in time that way.
 - **A logo**: `logo.png` in the first folder, or another PNG file. Players show it with the channel, and it can also be in the corner of the picture, though not on ads.
+- **Kinds of files**: only films and episodes in MPEG-2, MPEG-4, VC-1, H.264, H.265, VP8, VP9 or AV1, with some kinds of sound, or as MKV, MP4, MOV or WebM. Of video, sound and files each, one of those that are ticked is enough. So a channel can have only what's in VC-1 out of a whole folder or show, to try out a video chip, for example. Heparin looks into each file for that, and what's on Plex it knows from there at once.
 
 **Save channel** saves that channel alone. A changed schedule begins after what's on now. The log says what came of it, such as how many breaks and how much time without anything.
 
@@ -209,6 +210,7 @@ Under **More folders** a channel gets others besides its first, so with a folder
 **My channels** also suggests channels: your shows and films by genre, by network, by decade, by both genre and decade, and by the collections you made in Plex. **Make channel** puts one on at once. **Open** shows a category on a page of its own, with the pictures from Plex:
 
 - **Tags narrow it down.** In Children, press Animation, and only what has both is left. You can also search, and see only shows, films, or what's yours.
+- **Kinds of files.** Lists for video, sound and file show only what's in VC-1, say, and how much of it there is. A channel made of that shows only those kinds, so of a show only the episodes that fit. What's only in folders here, and shows that others share, are counted below, as Plex doesn't say of what kind they are.
 - **Make a channel** or **Add to a channel** takes all that's there, or only what you tick.
 - **Tags** adds tags of your own to some titles, or takes away what doesn't fit. A press on a picture does that for one title. **Add something to** puts a title, or a folder on this computer, into the category. A tag on a folder counts for all that's in it. Your tags stay in Heparin's settings, so nothing changes in Plex.
 
@@ -351,6 +353,7 @@ Without a story of its own, an episode gets that of its show. Other players get 
 | `many_test.py [--convert]` | Six channels with two viewers each, an outage, and a channel whose program is killed |
 | `replaced_test.py` | What it says when a film can't be shown: on the pages, in the log, and after a restart. Also the player's icons |
 | `kinds_test.py` | What it says about the kinds of video and sound: nine kinds of channel, and films one after the other |
+| `only_test.py [stay]` | Channels that only show some kinds of files, from a folder and from a made-up Plex server |
 | `docker_test.py` | The container: first start, who it runs as, the password, watching, recording, stopping and starting again. It needs Docker and the image |
 | `docker_chip_test.py` | The container with a made-up video chip: converting for browsers and players, the guide channel, films, and a chip that can't encode. It also needs the driver from `angiogram/test/nvidia`, whose folder `DRIVER` names |
 | `door_test.py` | The password for settings from other computers, and a port and folder chosen from outside |

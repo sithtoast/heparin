@@ -92,7 +92,7 @@ try:
     check(i["by"].get(("Science fiction", False)) == ["Brazil", "Dune", "Tron"] and i["by"].get(("NBC", True)) == ["Cheers", "Miami Vice", "Night Court"] and i["by"].get(("Bar shows", True)) == ["Cheers", "Night Court"], "genres with two names are one, and there are networks and collections")
     check(all(p.startswith(L) for t in i["titles"] for p in t["paths"]) and any("1 title that Plex has is left out" in n for n in i["notes"]) and len(i["titles"]) == 11, "all have their places on this computer", i["notes"])
     # Their pictures come by way of Heparin, once.
-    t = i["of"]["Taxi"]; every = sorted(x["art"] for x in i["titles"] if x["art"]); check(i["form"] == 2 and t["art"].startswith("01234567/10") and 300 < len(t["about"]) <= 404 and t["about"].endswith("long\u2026") or t["about"].endswith("story\u2026") or t["about"].endswith("very\u2026"), "titles have a picture and say what they're about", (t["art"], t["about"][-12:]))
+    t = i["of"]["Taxi"]; every = sorted(x["art"] for x in i["titles"] if x["art"]); check(i["form"] == 3 and t["art"].startswith("01234567/10") and 300 < len(t["about"]) <= 404 and t["about"].endswith("long\u2026") or t["about"].endswith("story\u2026") or t["about"].endswith("very\u2026"), "titles have a picture and say what they're about", (t["art"], t["about"][-12:]))
     def art(a):
         try:
             with urllib.request.urlopen(f"http://127.0.0.1:{s.port}/art/{a}.jpg", timeout=20) as u: return u.status, u.headers["Content-Type"], u.headers["Cache-Control"], u.read()

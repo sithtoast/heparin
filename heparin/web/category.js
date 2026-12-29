@@ -14,16 +14,34 @@ function go(next, kind = $("kind").value) {
   history.pushState(null, "", pageOf(next, kind === "all" ? undefined : kind === "shows")); read(); shown = SOME; draw();
 }
 const nameOf = () => tags.map((t, k) => k && !/^\d/.test(tags[k - 1]) ? `& ${t}` : t).join(" ");
+/** The kinds of files that are chosen. */
+const kindsNow = () => Object.keys(FILE_KINDS).map(x => $(x).value).filter(Boolean);
+/** Offers the kinds that there are, with how many titles have each. */
+function drawKinds() {
+  const n = new Map(); for (const t of titles) for (const k of t.kinds) n.set(k, (n.get(k) || 0) + 1);
+  for (const [x, all] of Object.entries({ video: "Any video", sound: "Any sound", file: "Any file" })) {
+    const e = $(x), was = e.value, some = FILE_KINDS[x].filter(k => n.has(k) || k === was);
+    e.replaceChildren(make("option", { value: "", text: all }), ...some.map(k => make("option", { value: k, text: `${kindText(k)}: ${(n.get(k) || 0).toLocaleString()}` })));
+    e.value = was; e.hidden = !some.length;
+  }
+  $("kinds").hidden = !n.size;
+}
 /** Those that the buttons are for: the ticked ones, or all that are found. */
 const meant = () => ticked.size ? titles.filter(t => ticked.has(t)) : found;
 
 function draw() {
   const q = plain($("search").value.trim()), kind = $("kind").value, whose = $("whose").value, sort = $("sort").value;
-  const fits = titles.filter(t => (kind === "all" || t.show === (kind === "shows")) && (!whose || !!t.by === (whose === "shared")) && tags.every(x => tagsOf(t).has(low(x))));
+  const kinds = kindsNow(), some = titles.filter(t => (kind === "all" || t.show === (kind === "shows")) && (!whose || !!t.by === (whose === "shared")) && tags.every(x => tagsOf(t).has(low(x))));
+  const fits = some.filter(t => kinds.every(k => t.kinds.includes(k)));
+  // Of what's only in folders, and of others' shows, no more than a film's ending is known here.
+  const may = (t, k) => t.kinds.includes(k) || !Object.values(FILE_KINDS).find(all => all.includes(k)).some(x => t.kinds.includes(x));
+  const unsure = kinds.length ? some.filter(t => !kinds.every(k => t.kinds.includes(k)) && kinds.every(k => may(t, k)) && (!q || plain(t.name).includes(q))).length : 0;
+  $("unsure").hidden = !unsure;
+  $("unsure").textContent = `Of ${words(unsure, "more title", "more titles")} the kind isn\u2019t known yet, as Plex doesn\u2019t say it here. A channel can still pick the right files out of ${unsure === 1 ? "it" : "them"}: My channels, Edit, Kinds of files.`;
   found = q ? fits.filter(t => plain(t.name).includes(q)) : fits;
   const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
   found.sort(sort === "new" ? (a, b) => b.year - a.year || byName(a, b) : sort === "old" ? (a, b) => (a.year || 9999) - (b.year || 9999) || byName(a, b) : byName);
-  const name = nameOf() || "All films and shows";
+  const name = [nameOf(), kindsInWords(kinds)].filter(Boolean).join(" in ") || "All films and shows";
   $("name").textContent = name; document.title = `${name} \u2013 Heparin`;
   $("count").textContent = `${nouns(found)}.`;
   $("into").hidden = tags.length !== 1 || /^\d+s$/.test(tags[0]);
@@ -123,10 +141,10 @@ $("into").addEventListener("click", () => {
   });
 });
 $("make").addEventListener("click", () => {
-  const m = meant(), name = make("input", { autocomplete: "off", maxlength: 100, required: true }); name.value = `${nameOf() || "My channel"}${m.length && m.every(t => !t.show) ? " films" : ""}`;
-  ask("Make a channel", "Make channel", [make("p", { text: `With ${nouns(m)}. ${m.some(t => t.show) ? "Shows take turns, an episode of each." : "The films come in no particular order."} You can change that, and give it a schedule or ads, afterwards.` }), field("channelname", "Name", name)], async () => {
+  const m = meant(), kinds = kindsNow(), name = make("input", { autocomplete: "off", maxlength: 100, required: true }); name.value = `${nameOf() || (kinds.length ? "" : "My channel")}${kinds.length ? ` ${kinds.join(" ")}` : ""}${m.length && m.every(t => !t.show) ? " films" : ""}`.trim();
+  ask("Make a channel", "Make channel", [make("p", { text: `With ${nouns(m)}. ${m.some(t => t.show) ? "Shows take turns, an episode of each." : "The films come in no particular order."}${kinds.length ? ` It only shows what\u2019s in ${kindsInWords(kinds)}, so of a show only those episodes.` : ""} You can change that, and give it a schedule or ads, afterwards.` }), field("channelname", "Name", name)], async () => {
     if (!name.value.trim()) throw new Error("the channel needs a name");
-    const got = await change(s => { s.folders.push(channelOf(m, name.value.trim())); });
+    const got = await change(s => { s.folders.push(channelOf(m, name.value.trim(), kinds)); });
     location.href = `/mine#channel=${got.settings.folders[got.settings.folders.length - 1].number}`;
   });
   name.select();
@@ -135,7 +153,7 @@ $("addto").addEventListener("click", async () => {
   try { settings = (await get("/api/settings")).settings; } catch (e) { toast(e.message, true); return; }
   if (!settings.folders.length) { $("make").click(); return; }
   const m = meant(), which = make("select", {}, ...settings.folders.map(f => make("option", { value: f.number, text: `${f.number} ${f.name}` })));
-  ask("Add to a channel", "Add", [make("p", { text: `${nouns(m)} will be shown there, too.` }), field("whichchannel", "Channel", which)], async () => {
+  ask("Add to a channel", "Add", [make("p", { text: `${nouns(m)} will be shown there, too.${kindsNow().length && m.some(t => t.show) ? " Of shows, that\u2019s all episodes of any kind, unless the channel itself is limited to some." : ""}` }), field("whichchannel", "Channel", which)], async () => {
     let n = 0, name = "";
     await change(s => { const f = s.folders.find(f => f.number === +which.value); if (!f) throw new Error("that channel isn't there any more"); name = f.name; const has = new Set([f.path, ...f.more]), add = [...new Set(m.flatMap(t => t.paths))].filter(p => !has.has(p)); n = add.length; f.more.push(...add); if (f.more.length > 1000) throw new Error("a channel can't have more than 1001 folders and films"); });
     ticked.clear(); draw(); return n ? `${words(n, "title is", "titles are")} new on ${name}.` : `${name} has all of them already.`;
@@ -145,7 +163,7 @@ $("none").addEventListener("click", () => { ticked.clear(); draw(); });
 $("more").addEventListener("click", () => { shown += SOME; draw(); });
 $("search").addEventListener("input", () => { shown = SOME; draw(); });
 $("kind").addEventListener("change", () => go(tags, $("kind").value));
-for (const id of ["whose", "sort"]) $(id).addEventListener("change", () => { shown = SOME; draw(); });
+for (const id of ["whose", "sort", "video", "sound", "file"]) $(id).addEventListener("change", () => { shown = SOME; draw(); });
 for (const e of ["popstate", "hashchange"]) window.addEventListener(e, () => { read(); shown = SOME; draw(); });
 
 async function load() {
@@ -159,6 +177,6 @@ async function load() {
   const was = new Set([...ticked].map(t => t.paths[0]));
   titles = got.found ? got.found.titles.filter(t => t.paths.length) : [];
   ticked = new Set(titles.filter(t => was.has(t.paths[0])));
-  $("all").hidden = false; draw();
+  $("all").hidden = false; drawKinds(); draw();
 }
 read(); load();

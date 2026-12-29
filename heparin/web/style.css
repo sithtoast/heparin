@@ -552,6 +552,7 @@ fieldset p { color: var(--soft); font-size: var(--note); overflow-wrap: anywhere
 .settings .folder > details[open] { display: grid; gap: 6px; padding-bottom: 8px; }
 .settings .folder > details summary { font-size: 1rem; font-weight: 500; margin: 0; }
 .settings .folder p { padding-left: 0; }
+.settings .folder .kinds .days label { display: flex; width: auto; margin: 0; padding: 0; font-weight: 400; }
 .slots:empty { display: none; }
 .slots { display: grid; gap: 8px; min-width: 0; }
 .settings .slot { display: grid; gap: 6px; border: var(--thin) solid var(--line); border-radius: var(--round); padding: 4px 12px 12px; margin: 0; min-width: 0; }
