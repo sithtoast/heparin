@@ -47,7 +47,7 @@ fn Front.open_live(mut f: Front) needs { std.sys.Fs, std.sys.Process } {
         f.clear_away(old)
     }
     std.sys.Fs.create_dir_mode(place, 448) ?? ()
-    if start("/usr/bin/tmutil", ["addexclusion", place], "") is .Some(c) { f.shelf.chores.push(move c) }
+    if std.os.target() is .MacOs && start("/usr/bin/tmutil", ["addexclusion", place], "") is .Some(c) { f.shelf.chores.push(move c) }
 }
 
 /// A program of its own deletes the folder, as there may be a thousand files in it.
@@ -195,7 +195,8 @@ fn Front.live_ready(mut f: Front, mut c: Client) -> bool needs { std.sys.Fs, std
 fn Front.ring_bell(mut f: Front) needs { std.sys.Process } {
     let old = std.mem.replace(mut f.bell, Vec.new_linear<std.sys.IoChild>())
     Vec.drain_with(move old) { move c => std.sys.IoChild.abort(move c) }
-    if !f.settings.network { return }
+    // Elsewhere the apps need the address, as nothing there does this for programs in general.
+    if !f.settings.network || !(std.os.target() is .MacOs) { return }
     let script = "/usr/bin/dns-sd -R Heparin _heparin._tcp local $$1 >/dev/null 2>&1 & p=$$!; while kill -0 $$2 2>/dev/null; do sleep 3; done; kill $$p"
     if start("/bin/sh", ["-c", script, "sh", "${f.settings.port}", "${std.sys.Process.pid()}"], "") is .Some(c) { f.bell.push(move c) }
 }

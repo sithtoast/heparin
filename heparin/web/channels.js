@@ -96,8 +96,8 @@ function showGroups() {
 async function load() {
   let got;
   try { got = await get("/api/channels?all"); } catch (e) { toast(`The channels can't be loaded: ${e.message}`, true); setTimeout(load, 5000); return; }
-  $("locked").hidden = got.may_change; $("work").hidden = !got.may_change;
-  $("settings").hidden = $("mine").hidden = $("log").hidden = !got.may_set;
+  $("work").hidden = !got.may_change; if (!got.may_change) closed($("locked"));
+  $("settings").hidden = $("mine").hidden = $("log").hidden = !got.may_set && !got.locked;
   if (!got.may_change) return;
   setUp = got.set_up; channels = got.channels; version = got.version; hiddenGroups = new Set(got.hidden_groups);
   byId = new Map(channels.map(c => [c.id, c]));

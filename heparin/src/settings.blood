@@ -310,10 +310,46 @@ pub fn write_settings(path: str, s: Settings) needs { std.sys.Fs, std.sys.Proces
 /// A path in the settings, where `~` is this user's own folder.
 pub fn at_home_in(home: str, path: str) -> str { if path.starts_with("~/") && home != "" { "$home${path[1..]}" } else { path.clone() } }
 
+/// Whether this program can turn video and sound into something else here. So far only macOS does that for it.
+pub fn converts() -> bool { std.os.target() is .MacOs }
+
+/// The settings as far as they can be followed here. Without converting there are no channels of the user's own films and no
+/// guide channel, as both are made here. In a container, whoever set that up chose the port and who gets there. The file keeps
+/// what it says about all of them.
+pub fn followed(s: Settings, converts: bool, port: u64) -> Settings {
+    let out = s.clone()
+    if port > 0 { out.port = port; out.network = true }
+    if converts { return out }
+    out.folders = []
+    out.guide_channel = false
+    out.convert = false
+    out
+}
+
+/// What the program is told by the one who starts it, and not by its settings.
+pub struct Start {
+    home: str = "",
+    /// Lets other computers see and change the settings, too. Nothing if they can't.
+    password: str = "",
+    /// Where recordings go unless the settings say something else, or nothing.
+    recordings: str = "",
+    /// The port, if it isn't for the settings to say, as in a container. Or 0.
+    port: u64 = 0,
+}
+
 /// The folder for what was read: next to the settings, with their name.
 pub fn folder(path: str) -> str {
     let name = if path.ends_with(".json") { path[..path.len() - 5].clone() } else { path.clone() }
     "$name-data"
+}
+
+test "without converting" {
+    let s = Settings { playlist: "/a.m3u", folders: [Folder { path: "/films" }], convert: true }
+    let all = followed(s, true, 0)
+    assert all.folders.len() == 1 && all.guide_channel && all.convert && all.port == 8090
+    assert followed(Settings { port: 9000, network: false }, true, 8090).port == 8090 && followed(Settings { network: false }, true, 8090).network
+    let less = followed(s, false, 0)
+    assert less.playlist == "/a.m3u" && less.folders.len() == 0 && !less.guide_channel && !less.convert
 }
 
 test "settings" {

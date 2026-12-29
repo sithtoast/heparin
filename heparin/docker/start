@@ -1,0 +1,19 @@
+#!/bin/sh
+# Starts Heparin in the container, as the user that PUID and PGID say, and not as root.
+set -eu
+if [ "${1:-}" != ready ]; then
+    for n in "$PUID" "$PGID"; do case $n in ''|*[!0-9]*) echo "PUID and PGID have to be numbers" >&2; exit 2;; esac; done
+    as() { setpriv --reuid "$PUID" --regid "$PGID" --clear-groups -- "$@"; }
+    mkdir -p /config "$HEPARIN_RECORDINGS"
+    # Docker makes folders that aren't there yet for root. Only Heparin's own things are in /config, but recordings can be in a
+    # folder with others, so nothing inside that is touched.
+    as test -w /config || chown -R "$PUID:$PGID" /config
+    as test -w "$HEPARIN_RECORDINGS" || chown "$PUID:$PGID" "$HEPARIN_RECORDINGS" || true
+    as test -w "$HEPARIN_RECORDINGS" || echo "recordings can't be kept: the user $PUID may not write in the folder for them" >&2
+    exec setpriv --reuid "$PUID" --regid "$PGID" --clear-groups -- "$0" ready
+fi
+export HOME=/config
+# Only for this user, as the addresses that go in here often have a password.
+[ -e /config/tv.json ] || (umask 077; echo '{}' > /config/tv.json)
+[ -n "${HEPARIN_PASSWORD:-}" ] || echo "there's no HEPARIN_PASSWORD, so nobody can open the settings" >&2
+exec heparin /config/tv.json

@@ -2,6 +2,12 @@
 
 What's new in each version of Heparin and its app, newest first. Both have the same number.
 
+## 0.24.0 (2026-12-29)
+
+- New: Heparin runs in a container on Linux with an Intel or AMD processor, such as on Unraid. The README says how to build it and set it up. It has everything that needs no converting: playlists, guides, watching, going back, recording, and the pages. It can't convert yet, so there's no guide channel and there are no channels of your own films there, browsers can't show channels in MPEG-2 or HEVC, and they play channels with Dolby or MP2 sound without sound. The page says so when that happens. Other players get all channels as they are. The Mac version still has all of it.
+- New: Settings, My channels and the log can be opened from other computers with a password, if the program is started with one in `HEPARIN_PASSWORD`. Without one, they stay on this computer as before.
+- Fixed: a browser that joined just as a channel changed its kind of sound or picture could get a stream that it couldn't play, and had to start again.
+
 ## 0.23.0 (2026-12-29)
 
 - New: **Channels > Change names** takes a phrase out of many names at once, or puts another in its place, such as `US Some Channel` to `Some Channel`. Only whole words count, you see all names before anything changes, and **Go back to the names before** undoes it.

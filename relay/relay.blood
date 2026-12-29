@@ -753,6 +753,8 @@ fn Relay.up_to(r: Relay, v: Viewer, now: u64) -> u64 {
 
 fn Relay.begin(mut r: Relay, mut v: Viewer, now: u64) {
     if !v.queued { v.queued = true; v.since = now }
+    // The kind of video or sound just changed, and what a player has to know first only comes with the next picture.
+    if r.mux.len() > 0 && r.mux[0].start.len() == 0 { return }
     let patience = (r.options.cushion_ms + 2000) * MS
     // They start with the oldest there is, so what else a source sends ahead still comes on top of this.
     let enough = std.num.max(r.options.cushion_ms, std.num.min(r.options.need_ms, 10000))

@@ -87,6 +87,7 @@ pub fn twelve() -> bool needs { std.sys.Process } {
 }
 
 fn preference(key: str) -> str needs { std.sys.Process } {
+    if !(std.os.target() is .MacOs) { return "" }
     let cmd = std.sys.command("/usr/bin/defaults")
     cmd.args = ["read", "-g", key.clone()]
     try {

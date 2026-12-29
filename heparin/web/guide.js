@@ -163,7 +163,7 @@ async function plans() {
   const was = shelf && JSON.stringify([shelf.planned, shelf.rules, shelf.tapes.map(t => [t.id, t.state])]);
   try { shelf = await get("/api/recordings"); } catch {}
   if (shelf) {
-    $("manage").hidden = !shelf.may_change; $("settings").hidden = $("mine").hidden = $("log").hidden = !shelf.may_set;
+    $("manage").hidden = !shelf.may_change && !shelf.locked; $("settings").hidden = $("mine").hidden = $("log").hidden = !shelf.may_set && !shelf.locked;
     if (was !== JSON.stringify([shelf.planned, shelf.rules, shelf.tapes.map(t => [t.id, t.state])])) { sift(); if (open && $("show").open) tell(); }
   }
   plans.timer = setTimeout(() => document.hidden ? (plans.late = true) : plans(), shelf && shelf.looking ? 2000 : 15000);

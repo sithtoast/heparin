@@ -152,7 +152,7 @@ async function load() {
   let got;
   try {
     const r = await fetch("/api/ideas");
-    if (r.status === 403) { $("locked").hidden = false; return; }
+    if (r.status === 403) { closed($("locked")); return; }
     if (!r.ok) throw new Error(`the server said ${r.status}`);
     got = await r.json();
   } catch (e) { $("all").hidden = false; $("count").textContent = `Your films and shows can't be loaded: ${e.message}`; setTimeout(load, 5000); return; }

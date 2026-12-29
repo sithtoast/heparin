@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>heparin</Name>
+  <Repository>heparin:latest</Repository>
+  <Network>bridge</Network>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Overview>Live TV from your playlist and guide, with recording. The image isn't on Docker Hub: load it from the file first.</Overview>
+  <Category>MediaServer:Video MediaApp:Video</Category>
+  <WebUI>http://[IP]:[PORT:8090]/</WebUI>
+  <ExtraParams>--stop-timeout=20</ExtraParams>
+  <Config Name="Port" Target="8090" Default="8090" Mode="tcp" Description="Where players and browsers reach it." Type="Port" Display="always" Required="true" Mask="false">8090</Config>
+  <Config Name="Password" Target="HEPARIN_PASSWORD" Default="" Mode="" Description="Opens Settings, Channels and the log. Watching needs none." Type="Variable" Display="always" Required="true" Mask="true"></Config>
+  <Config Name="Settings and guide" Target="/config" Default="/mnt/user/appdata/heparin" Mode="rw" Description="Also has what's kept to go back in live TV, around 3 GB for an hour of HD." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/heparin</Config>
+  <Config Name="Recordings" Target="/recordings" Default="/mnt/user/recordings" Mode="rw" Description="Where recordings go." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/recordings</Config>
+  <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="The user that it runs as." Type="Variable" Display="advanced" Required="true" Mask="false">99</Config>
+  <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="And the group." Type="Variable" Display="advanced" Required="true" Mask="false">100</Config>
+</Container>

@@ -74,7 +74,7 @@ async function load() {
   let got;
   try {
     const r = await fetch("/api/settings");
-    if (r.status === 403) { $("locked").hidden = false; return; }
+    if (r.status === 403) { closed($("locked")); return; }
     if (!r.ok) throw new Error(`the server said ${r.status}`);
     got = await r.json();
   } catch (e) { $("form").hidden = false; say(`The settings can't be loaded: ${e.message}`, true); setTimeout(load, 5000); return; }
@@ -82,10 +82,16 @@ async function load() {
   mark = got.mark; $("file").textContent = got.file; $("version").textContent = got.version;
   $("notes").hidden = !got.wrong;
   if (got.wrong) $("notes").replaceChildren(make("li", { text: `The file has a mistake: ${got.wrong}. These are the settings from before; saving puts them in its place.` }));
+  // What doesn't matter here isn't shown, but the file keeps it.
+  const has = { converts: got.converts, mac: got.on_mac, port: !got.contained };
+  for (const e of document.querySelectorAll("[data-needs]")) e.hidden = !has[e.dataset.needs];
+  if (got.vault) { $("recordings").placeholder = got.vault; $("recordingshelp").textContent = "Leave it empty for the usual one. Recordings that are there already stay where they are."; }
+  $("leave").hidden = got.near || !got.locked;
+  $("settingshelp").textContent = got.locked ? "That covers the Channels and Recordings pages. For Settings, they need the password." : "That covers the Channels and Recordings pages. Settings stay on this computer.";
   $("where").hidden = !(got.addresses || []).length;
   $("where").replaceChildren(document.createTextNode("In a browser on a phone, tablet or TV, open "), ...(got.addresses || []).flatMap((a, i) => [i ? document.createTextNode(" or ") : null, make("code", { text: a })]).filter(Boolean), document.createTextNode(". Other players take the playlist from the Channels page."));
   kept = got.settings; fill(kept); say("");
-  if (!kept.playlist && !kept.more_playlists.length && !kept.folders.length) { $("result").textContent = "Put in your playlist to get your channels, or make channels of your own films under My channels."; $("playlist").focus(); } else follow();
+  if (!kept.playlist && !kept.more_playlists.length && !kept.folders.length) { $("result").textContent = `Put in your playlist to get your channels${got.converts ? ", or make channels of your own films under My channels" : ""}.`; $("playlist").focus(); } else follow();
 }
 
 /** Says what came of reading the playlist, and while it's at it. */
@@ -134,5 +140,6 @@ $("add").addEventListener("click", () => {
   const box = another({ name: "", playlist: "", guides: [], groups: [], streams: 0, tag: "" });
   $("more").append(box); changed(); box.querySelector("input").focus();
 });
+$("leave").addEventListener("click", async () => { try { await send("/api/enter", {}); kept = null; location.href = "/"; } catch (e) { say(e.message, true); } });
 window.addEventListener("beforeunload", e => { if (dirty()) e.preventDefault(); });
 load();

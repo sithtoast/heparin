@@ -121,6 +121,24 @@ async function send(path, what) {
   if (!r.ok) throw new Error((await r.text()).trim() || `the server said ${r.status}`);
 }
 
+/** For a page that's closed to this browser: a field for the password if there is one. Otherwise `box` keeps its text. */
+async function closed(box) {
+  box.hidden = false;
+  let door; try { door = await get("/api/door"); } catch { return; }
+  if (!door.locked) {
+    if (door.contained) box.textContent = "This page needs a password. Choose one as HEPARIN_PASSWORD where the container is set up, and start it again.";
+    return;
+  }
+  const field = make("input", { type: "password", id: "password", autocomplete: "current-password", required: "" }), says = make("p", { role: "status" }), go = make("button", { class: "main", text: "Open" });
+  const form = make("form", { class: "locked win door" }, make("label", { for: "password", text: "Password" }), make("div", { class: "withbutton" }, field, go), make("p", { text: "It was chosen where Heparin was set up. This browser stays signed in for 30 days, or until Heparin is started again." }), says);
+  form.addEventListener("submit", async e => {
+    e.preventDefault(); go.disabled = true; says.textContent = "";
+    try { await send("/api/enter", { password: field.value }); location.reload(); }
+    catch (e) { says.textContent = e.message[0].toUpperCase() + e.message.slice(1) + "."; go.disabled = false; field.select(); }
+  });
+  box.replaceWith(form); field.focus();
+}
+
 /** Reads what describes the stream (`moov`): the name that browsers have for its kinds of video and sound. */
 function kindOf(d) {
   const find = name => { for (let i = 0; i + 4 <= d.length; i++) if (d[i] === name.charCodeAt(0) && d[i + 1] === name.charCodeAt(1) && d[i + 2] === name.charCodeAt(2) && d[i + 3] === name.charCodeAt(3)) return i + 4; return -1; };

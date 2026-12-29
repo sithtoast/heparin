@@ -26,7 +26,11 @@ function draw() {
 async function more() {
   try {
     const r = await fetch(`/api/log?from=${size}`);
-    if (r.status === 403) { $("says").textContent = "The log can only be seen on the computer that this program runs on, at an address that starts with http://127.0.0.1."; return; }
+    if (r.status === 403) {
+      $("search").closest(".row").hidden = true;
+      $("says").textContent = "The log can only be seen on the computer that this program runs on, at an address that starts with http://127.0.0.1.";
+      closed($("says")); return;
+    }
     if (!r.ok) throw new Error();
     const from = Number(r.headers.get("X-From")), bytes = await r.arrayBuffer(), got = new TextDecoder().decode(bytes).split("\n").slice(0, -1);
     // Without the beginning, the first line isn't whole.

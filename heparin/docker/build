@@ -1,0 +1,21 @@
+#!/bin/sh
+# Builds the image for Linux on x86-64 on a Mac, and puts it into build/heparin-VERSION-docker.tar.gz to carry it to a server.
+# It needs Docker, Blood in ~/.blood, and lld from Homebrew. The first time it downloads Debian from Docker Hub.
+set -eu
+cd "$(dirname "$0")/.."
+PATH="$HOME/.blood/bin:$PATH"
+version=$(sed -n 's/^    version: "\(.*\)"$/\1/p' package.blood)
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+docker build --platform linux/amd64 --target parts --output "type=local,dest=$work/linux" docker
+ln -s usr/lib "$work/linux/lib"; ln -s usr/lib/x86_64-linux-gnu "$work/linux/lib64"
+mkdir "$work/image"
+# Has Apple's compiler link for Linux. It needs `ld.lld`: `brew install lld`.
+printf '#!/bin/sh\nexec clang --sysroot="%s" -fuse-ld=lld -Wno-unused-command-line-argument "$@"\n' "$work/linux" > "$work/cc"; chmod +x "$work/cc"
+python3 web/pack.py
+# Without `generic` it needs a processor from 2013 or later (AVX2).
+(cd .. && BLOOD_CPU="${BLOOD_CPU:-generic}" BLOOD_CC="$work/cc" blood build heparin.main --target x86_64-unknown-linux-gnu -o "$work/image/heparin")
+cp docker/Dockerfile docker/start "$work/image/"
+docker build --platform linux/amd64 -t "heparin:$version" -t heparin:latest "$work/image"
+mkdir -p build
+docker save "heparin:$version" heparin:latest | gzip > "build/heparin-$version-docker.tar.gz"
+ls -lh "build/heparin-$version-docker.tar.gz"

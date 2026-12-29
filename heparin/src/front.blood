@@ -56,6 +56,8 @@ pub struct Client {
     inner: bool = false,
     /// It's on this computer.
     own: bool = false,
+    /// It may see and change the settings: it's on this computer, or knows the password.
+    trusted: bool = false,
     tries: u64 = 0,
     /// The connection to the channel's program, or -1.
     up: i32 = -1,
@@ -102,6 +104,9 @@ pub struct Run {
     /// The last thing it said about how it's going, as JSON.
     status: str = "{}",
     trouble: str = "",
+    /// Browsers can't get its video, or not its sound, as nothing here converts them.
+    stuck: bool = false,
+    mute: bool = false,
     /// When the last viewer was there.
     watched: u64,
     /// The playlist that it's from, by its tag.
@@ -135,6 +140,9 @@ pub linear struct Front {
     listener: i32 = -1,
     /// With a listener of its own for this computer, it can be told from the others. Or -1.
     own: i32 = -1,
+    /// What the one who started it said, and who else may change the settings.
+    start: heparin.Start,
+    door: heparin.door.Door,
     /// The port or who may come in has changed: this is how it was.
     was: Option<(u64, bool)> = .None,
     places: Map<str, u64>,
@@ -253,6 +261,12 @@ fn answer(mut c: Client, code: str, kind: str, body: str, head_only: bool) {
     c.stage = .Answer
     c.out.push_str("HTTP/1.1 $code\r\nContent-Type: $kind\r\nContent-Length: ${body.len()}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")
     if !head_only { c.out.push_str(body) }
+}
+
+/// An answer with a line more at its top.
+fn give(mut c: Client, code: str, body: str, line: str) {
+    c.stage = .Answer
+    c.out.push_str("HTTP/1.1 $code\r\nContent-Type: application/json\r\nContent-Length: ${body.len()}\r\nCache-Control: no-store\r\n${line}Connection: close\r\n\r\n$body")
 }
 
 fn refuse(mut c: Client, why: str) { answer(mut c, "503 Service Unavailable", "text/plain; charset=utf-8", "$why\n", false) }
@@ -385,13 +399,40 @@ struct Names { names: Vec<heparin.edits.Named> }
 @derive(std.Json)
 struct Look { text: str, way: str = "", pick: u64 = 0, from: str = "all" }
 
-fn Front.may_change(f: Front, c: Client) -> bool { f.settings.manage_from_network || c.own }
+fn Front.may_change(f: Front, c: Client) -> bool { f.settings.manage_from_network || c.trusted }
+
+/// Why someone may not do that.
+fn Front.shut(f: Front, what: str) -> str {
+    if f.door.has_lock() { "it needs the password to $what: open the settings to put it in\n" } else { "only the computer that this runs on may $what\n" }
+}
+
+fn Front.deny(f: Front, mut c: Client, what: str, head_only: bool) { answer(mut c, "403 Forbidden", "text/plain", f.shut(what), head_only) }
+
+@derive(std.Json)
+struct Knock { password: str = "" }
+
+/// Lets a browser in that has the password, or out again.
+fn Front.enter(mut f: Front, mut c: Client, body: str, cookies: str) needs { std.sys.Random } {
+    let now = f.now / 1000000000
+    let password = try { std.json.decode<Knock>(body)?.password.clone() } catch { _ => "" }
+    if password == "" {
+        f.door.forget(cookies, now)
+        return give(mut c, "200 OK", "{}\n", heparin.door.cookie(""))
+    }
+    let key = std.enc.hex_str(std.sys.Random.bytes(32) ?? [])
+    match f.door.knock(password, key, now) {
+        .Yes => { f.log.add(false, "", "someone put in the password"); give(mut c, "200 OK", "{}\n", heparin.door.cookie(key)) },
+        .No => { f.log.add(true, "", "someone tried a wrong password"); answer(mut c, "403 Forbidden", "text/plain", "that isn't the password\n", false) },
+        .Wait => answer(mut c, "429 Too Many Requests", "text/plain", "too many wrong ones. Wait half a minute\n", false),
+        .Never => answer(mut c, "403 Forbidden", "text/plain", "it was started without a password\n", false),
+    }
+}
 
 /// The channels for the page. Without `all`, those that are hidden are left out, and what was changed.
 fn Front.list(f: Front, c: Client, all: bool, here: str) -> str needs { std.sys.Fs } {
     let out = std.bytes.Bytes.with_capacity(f.rows.len() * 200 + 200)
     let may = f.may_change(c)
-    out.push_str("{\"version\":${f.version},\"may_change\":$may,\"may_set\":${c.own},\"rewind\":${f.settings.rewind},\"set_up\":${f.settings.playlists().len() > 0 || f.settings.folders.len() > 0},\"reading\":${f.job.len() > 0 && !f.quick},\"channels\":[")
+    out.push_str("{\"version\":${f.version},\"may_change\":$may,\"may_set\":${c.trusted},\"locked\":${f.door.has_lock()},\"rewind\":${f.settings.rewind},\"set_up\":${f.settings.playlists().len() > 0 || f.settings.folders.len() > 0},\"reading\":${f.job.len() > 0 && !f.quick},\"channels\":[")
     let first = true
     let edits = Map.new<str, u64>()
     if all { for i in 0..f.edits.channels.len() { edits.insert(f.edits.channels[i].id.clone(), i) } }
@@ -527,15 +568,16 @@ fn Front.look_in(mut f: Front, body: str, now: u64) -> u64 needs { std.sys.Proce
 }
 
 /// The settings for their page: what's in the file, and a mark that tells whether it's still the same when they're saved.
-fn Front.setup(f: Front) -> str needs { std.sys.Fs, std.sys.Net } {
+fn Front.setup(f: Front, c: Client, here: str) -> str needs { std.sys.Fs, std.sys.Net } {
     let text = std.sys.Fs.read_text(f.path) ?? ""
     let why = ""
     let at: Vec<str> = []
-    if f.settings.network { for a in std.sys.Net.local_addrs() ?? [] { if a.octets()[0] != 127 { at.push("http://${a.text()}:${f.settings.port}") } } }
+    // From another computer, the address that worked for it is the one to give. This one may only know itself by others.
+    if !c.own { at.push(here.clone()) } else if f.settings.network { for a in std.sys.Net.local_addrs() ?? [] { if a.octets()[0] != 127 { at.push("http://${a.text()}:${f.settings.port}") } } }
     let own: Vec<str> = []
     let s = try { heparin.read_settings(f.path)? } catch { heparin.Wrong { why: w } => { why = w; f.settings.clone() } }
     for x in s.folders { own.push(heparin.folders.id(x)) }
-    "{\"version\":${std.json.encode(f.version_text)},\"own\":${std.json.encode(own)},\"file\":${std.json.encode(std.sys.Fs.resolve(f.path) ?? f.path.clone())},\"mark\":\"${heparin.lineup.mark(text)}\",\"wrong\":${std.json.encode(why)},\"addresses\":${std.json.encode(at)},\"settings\":${std.json.encode(s)}}\n"
+    "{\"version\":${std.json.encode(f.version_text)},\"converts\":${heparin.converts()},\"contained\":${f.start.port > 0},\"on_mac\":${std.os.target() is .MacOs},\"near\":${c.own},\"locked\":${f.door.has_lock()},\"vault\":${std.json.encode(f.start.recordings)},\"own\":${std.json.encode(own)},\"file\":${std.json.encode(std.sys.Fs.resolve(f.path) ?? f.path.clone())},\"mark\":\"${heparin.lineup.mark(text)}\",\"wrong\":${std.json.encode(why)},\"addresses\":${std.json.encode(at)},\"settings\":${std.json.encode(s)}}\n"
 }
 
 @derive(std.Json)
@@ -566,7 +608,7 @@ fn tidy(list: Vec<str>) -> Vec<str> {
 /// A path as someone wrote it, without what doesn't belong to it.
 fn bare(text: str) -> str { let p = text.trim(); while p.len() > 1 && p.ends_with("/") { p = p[..p.len() - 1].clone() }; p }
 
-fn Front.set(mut f: Front, body: str, now: u64) -> str needs { std.sys.Fs, std.sys.Net, std.sys.Process } {
+fn Front.set(mut f: Front, body: str, own: bool, now: u64) -> str needs { std.sys.Fs, std.sys.Net, std.sys.Process } {
     let got: Option<Save> = try { .Some(std.json.decode<Save>(body)?) } catch { _ => .None }
     let .Some(save) = got else { return "those aren't settings" }
     if save.mark != heparin.lineup.mark(std.sys.Fs.read_text(f.path) ?? "") { return "the settings file was changed in the meantime. Load this page again, so that nothing is lost" }
@@ -600,6 +642,7 @@ fn Front.set(mut f: Front, body: str, now: u64) -> str needs { std.sys.Fs, std.s
     }
     let why = heparin.wrong(s)
     if why != "" { return why }
+    if f.start.port == 0 && !own && !s.network { return "this would shut you out, as you aren't on the computer that this runs on" }
     if s.playlists().len() == 0 && f.settings.playlists().len() > 0 && s.folders.len() == 0 { return "the playlist is missing" }
     if s.playlist != "" { let w = source(s.playlist); if w != "" { return "the playlist: $w" } }
     for i in 0..s.guides.len() { let w = source(s.guides[i]); if w != "" { return "guide ${i + 1}: $w" } }
@@ -658,7 +701,7 @@ fn Front.set(mut f: Front, body: str, now: u64) -> str needs { std.sys.Fs, std.s
         if s.folders[i].trailers != "" { all.push(s.folders[i].trailers.clone()) }
         for one in all {
             // One that was there already may be on a disk that isn't there now.
-            if known.contains(one) { continue }
+            if known.contains(one) || !heparin.converts() { continue }
             if heparin.plex.is_far(one) { if s.plex == "" && s.shared.len() == 0 { return "$one is on Plex, which isn't connected" }; continue }
             let film = heparin.folders.is_film(one) && (std.sys.Fs.exists(f.at_home_in(one)) ?? false)
             let there = film || (try { let _ = std.sys.Fs.list(f.at_home_in(one))?; true } catch { std.sys.IoError { .. } => false })
@@ -669,14 +712,14 @@ fn Front.set(mut f: Front, body: str, now: u64) -> str needs { std.sys.Fs, std.s
     }
     let why = heparin.wrong(s)
     if why != "" { return why }
-    if s.port != f.settings.port {
+    if f.start.port == 0 && s.port != f.settings.port {
         let port = s.port.to_u16()
         if !is_free(std.sys.SocketAddr.unspecified(port)) || !is_free(std.sys.SocketAddr.localhost(port)) { return "port $port can't be used: another program has it, or it isn't allowed" }
     }
     let ok = try { heparin.write_settings(f.path, s)?; true } catch { std.sys.IoError { .. } => false }
     if !ok { return "the settings can't be saved in ${f.path}" }
     let old = f.settings.clone()
-    f.settings = s
+    f.settings = heparin.followed(s, heparin.converts(), f.start.port)
     if std.json.encode(old.library) != std.json.encode(f.settings.library) || old.plex != f.settings.plex || old.plex_token != f.settings.plex_token || std.json.encode(old.shared) != std.json.encode(f.settings.shared) { f.seek(true) }
     if heparin.plex.is_less(old.shared, f.settings.shared) {
         // From now on nothing asks for what isn't wanted any more.
@@ -809,7 +852,7 @@ fn Front.before_change(f: Front) -> (str, heparin.Settings) needs { std.sys.Fs }
 
 /// Takes that over. Says what's wrong, or nothing.
 fn Front.change(mut f: Front, mark: str, new: heparin.Settings, said: str, now: u64) -> str needs { std.sys.Fs, std.sys.Net, std.sys.Process } {
-    let why = f.set(std.json.encode(Save { mark: mark.clone(), settings: new.clone() }), now)
+    let why = f.set(std.json.encode(Save { mark: mark.clone(), settings: new.clone() }), true, now)
     if why != "" { return why }
     f.plex_marks = (mark.clone(), heparin.lineup.mark(std.sys.Fs.read_text(f.path) ?? ""))
     f.log.add(false, "", said)
@@ -944,19 +987,23 @@ fn Front.paint(mut f: Front, mut poll: std.sys.Poller, now: u64) needs { std.sys
 fn Front.state(f: Front, id: str) -> str {
     let trouble = ""
     let running = false
+    let (stuck, mute) = (false, false)
+    for i in 0..f.runs.len() { if f.runs[i].id == id && f.runs[i].web { stuck = f.runs[i].stuck; mute = f.runs[i].mute } }
     for i in 0..f.runs.len() { if f.runs[i].id == id && !f.runs[i].web { running = true; trouble = f.runs[i].trouble.clone() } }
-    "{\"running\":$running,\"trouble\":${std.json.encode(trouble)}}\n"
+    "{\"running\":$running,\"stuck\":$stuck,\"mute\":$mute,\"trouble\":${std.json.encode(trouble)}}\n"
 }
 
 /// The changes that are about recordings.
 fn about_recordings(path: str) -> bool { path == "/api/record" || path == "/api/rule" || path == "/api/unrule" || path == "/api/skip" || path == "/api/stop" || path == "/api/delete" }
 
-fn Front.reply(mut f: Front, mut c: Client, now: u64) needs { std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Clock } {
+fn Front.reply(mut f: Front, mut c: Client, now: u64) needs { std.sys.Random, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Clock } {
     let .Some(end) = relay.head_end(c.request) else {
         if c.request.len() > 16384 { answer(mut c, "431 Request Header Fields Too Large", "text/plain", "", true) }
         return
     }
     let text = c.request.to_str_range(0, end) ?? ""
+    let cookies = relay.header(text, "cookie") ?? ""
+    c.trusted = c.own || f.door.knows(cookies, now / 1000000000)
     let size = std.num.parse_u64((relay.header(text, "content-length") ?? "0").trim()) ?? MOST_BODY + 1
     let file = text.starts_with("POST /api/numbers/pdf HTTP/") && f.may_change(c)
     if size > (if file { MOST_FILE } else { MOST_BODY }) { answer(mut c, "413 Content Too Large", "text/plain", "", true); return }
@@ -971,7 +1018,7 @@ fn Front.reply(mut f: Front, mut c: Client, now: u64) needs { std.sys.Fs, std.sy
         c.request.clear()
         if !fine { answer(mut c, "403 Forbidden", "text/plain", "that has to come from this program's own page\n", false); return }
         let n = if saved { f.start_count(heparin.numbers.Job { file: place }, now) } else { 0 }
-        if n > 0 { answer(mut c, "200 OK", "application/json", "{\"job\":$n}\n", false) } else { answer(mut c, "400 Bad Request", "text/plain; charset=utf-8", "it can't be kept in ${if c.own { f.folder.clone() } else { "the folder for that" }}", false) }
+        if n > 0 { answer(mut c, "200 OK", "application/json", "{\"job\":$n}\n", false) } else { answer(mut c, "400 Bad Request", "text/plain; charset=utf-8", "it can't be kept in ${if c.trusted { f.folder.clone() } else { "the folder for that" }}", false) }
         return
     }
     let body = c.request.to_str_range(end, end + size) ?? ""
@@ -992,24 +1039,25 @@ fn Front.reply(mut f: Front, mut c: Client, now: u64) needs { std.sys.Fs, std.sy
             answer(mut c, if why == "" { "200 OK" } else { "400 Bad Request" }, "text/plain", "$why\n", false)
             return
         }
-        if sets && !c.own { answer(mut c, "403 Forbidden", "text/plain", "only the computer that this runs on may change the settings\n", false); return }
+        if words[1] == "/api/enter" { f.enter(mut c, body, cookies); return }
+        if sets && !c.trusted { f.deny(mut c, "change the settings", false); return }
         if words[1] == "/api/ideas" {
-            if c.own { f.seek(false); answer(mut c, "200 OK", "application/json", "{}\n", false) } else { answer(mut c, "403 Forbidden", "text/plain", "only the computer that this runs on may do that\n", false) }
+            if c.trusted { f.seek(false); answer(mut c, "200 OK", "application/json", "{}\n", false) } else { f.deny(mut c, "do that", false) }
             return
         }
         if words[1] == "/api/plex" {
-            if !c.own { answer(mut c, "403 Forbidden", "text/plain", "only the computer that this runs on may do that\n", false); return }
+            if !c.trusted { f.deny(mut c, "do that", false); return }
             let why = f.sign(body, now)
             if why == "" { answer(mut c, "200 OK", "application/json", f.signing(), false) } else { answer(mut c, "400 Bad Request", "text/plain; charset=utf-8", why, false) }
             return
         }
-        if !f.may_change(c) { answer(mut c, "403 Forbidden", "text/plain", "only the computer that this runs on may change channels and recordings\n", false); return }
+        if !f.may_change(c) { f.deny(mut c, "change channels and recordings", false); return }
         if words[1] == "/api/numbers/find" {
             let n = f.look_in(body, now)
             if n > 0 { answer(mut c, "200 OK", "application/json", "{\"job\":$n}\n", false) } else { answer(mut c, "400 Bad Request", "text/plain", "the list can't be read", false) }
             return
         }
-        let why = if sets { f.set(body, now) } else if about_recordings(words[1]) { f.shelve(words[1], body, now) } else { f.take(words[1], body, now) }
+        let why = if sets { f.set(body, c.own, now) } else if about_recordings(words[1]) { f.shelve(words[1], body, now) } else { f.take(words[1], body, now) }
         if why == "" { answer(mut c, "200 OK", "application/json", "{\"version\":${f.version}}\n", false) } else { answer(mut c, "400 Bad Request", "text/plain; charset=utf-8", why, false) }
         return
     }
@@ -1078,16 +1126,19 @@ fn Front.reply(mut f: Front, mut c: Client, now: u64) needs { std.sys.Fs, std.sy
         // Changing needs all of them, and who can't change anything has no use for the hidden ones.
         answer(mut c, "200 OK", "application/json", f.list(c, query == "all" && f.may_change(c), here), head_only)
     } else if path == "/api/numbers" {
-        if f.may_change(c) { answer(mut c, "200 OK", "application/json", f.count_said(query), head_only) } else { answer(mut c, "403 Forbidden", "text/plain", "only the computer that this runs on may change channels\n", head_only) }
+        if f.may_change(c) { answer(mut c, "200 OK", "application/json", f.count_said(query), head_only) } else { f.deny(mut c, "change channels", head_only) }
     } else if path == "/api/settings" {
-        if c.own { answer(mut c, "200 OK", "application/json", f.setup(), head_only) } else { answer(mut c, "403 Forbidden", "text/plain", "only the computer that this runs on may see the settings\n", head_only) }
+        if c.trusted { answer(mut c, "200 OK", "application/json", f.setup(c, here), head_only) } else { f.deny(mut c, "see the settings", head_only) }
     } else if path == "/api/ideas" {
-        if c.own { answer(mut c, "200 OK", "application/json", f.ideas(query == "brief"), head_only) } else { answer(mut c, "403 Forbidden", "text/plain", "only the computer that this runs on may see that\n", head_only) }
+        if c.trusted { answer(mut c, "200 OK", "application/json", f.ideas(query == "brief"), head_only) } else { f.deny(mut c, "see that", head_only) }
     } else if path == "/api/plex" {
-        if c.own { answer(mut c, "200 OK", "application/json", f.signing(), head_only) } else { answer(mut c, "403 Forbidden", "text/plain", "only the computer that this runs on may see that\n", head_only) }
+        if c.trusted { answer(mut c, "200 OK", "application/json", f.signing(), head_only) } else { f.deny(mut c, "see that", head_only) }
     } else if path == "/api/log" {
         // It says what was watched when.
-        if c.own { f.give_log(mut c, query, head_only) } else { answer(mut c, "403 Forbidden", "text/plain", "only the computer that this runs on may see the log\n", head_only) }
+        if c.trusted { f.give_log(mut c, query, head_only) } else { f.deny(mut c, "see the log", head_only) }
+    } else if path == "/api/door" {
+        // Whether there's a password to put in, and whether this browser did.
+        answer(mut c, "200 OK", "application/json", "{\"locked\":${f.door.has_lock()},\"open\":${c.trusted},\"near\":${c.own},\"contained\":${f.start.port > 0}}\n", head_only)
     } else if path == "/api/recordings" {
         let all = f.recordings(c)
         answer(mut c, "200 OK", "application/json", all, head_only)
@@ -1112,7 +1163,7 @@ fn Front.reply(mut f: Front, mut c: Client, now: u64) needs { std.sys.Fs, std.sy
         c.since = now
     } else if path.starts_with("/logo/own-") && path.ends_with(".png") && f.places.contains(path[6..path.len() - 4].clone()) {
         if !f.give_file(mut c, heparin.folders.logo(path[6..path.len() - 4].clone()), "image/png", head_only) { answer(mut c, "404 Not Found", "text/plain", "it has no logo\n", head_only) }
-    } else if path.starts_with("/art/") && path.ends_with(".jpg") && path.len() > 9 && !head_only && (c.own || f.report.art.contains(path[5..path.len() - 4].clone())) {
+    } else if path.starts_with("/art/") && path.ends_with(".jpg") && path.len() > 9 && !head_only && (c.trusted || f.report.art.contains(path[5..path.len() - 4].clone())) {
         c.art = path[5..path.len() - 4].clone()
         if heparin.folders.art_file(c.art) == "" { answer(mut c, "404 Not Found", "text/plain", "there's no picture\n", false); return }
         c.stage = .Waiting
@@ -1128,7 +1179,7 @@ fn Front.reply(mut f: Front, mut c: Client, now: u64) needs { std.sys.Fs, std.sy
     } else if path == "/status" {
         answer(mut c, "200 OK", "application/json", f.status(), head_only)
     } else if f.rows.len() == 0 {
-        refuse(mut c, if f.job.len() > 0 { "still reading the playlist" } else { if f.settings.playlists().len() == 0 && f.settings.folders.len() == 0 { "there's no playlist yet: open http://127.0.0.1:${f.settings.port}/settings on the computer that this runs on" } else { "there are no channels yet: see $here/status" } })
+        refuse(mut c, if f.job.len() > 0 { "still reading the playlist" } else { if f.settings.playlists().len() == 0 && f.settings.folders.len() == 0 { "there's no playlist yet: open ${if f.door.has_lock() { "$here/settings" } else { "http://127.0.0.1:${f.settings.port}/settings on the computer that this runs on" }}" } else { "there are no channels yet: see $here/status" } })
     } else if path == "/playlist.m3u" {
         answer(mut c, "200 OK", "audio/x-mpegurl; charset=utf-8", f.playlist(here, false), head_only)
     } else if path == "/hls.m3u" {
@@ -1261,7 +1312,7 @@ fn Front.serve(mut f: Front, mut poll: std.sys.Poller, fd: i32) needs { std.sys.
 }
 
 /// A client sent something, or hung up.
-fn Front.heard(mut f: Front, mut poll: std.sys.Poller, fd: i32, now: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+fn Front.heard(mut f: Front, mut poll: std.sys.Poller, fd: i32, now: u64) needs { std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let .Some(c) = f.clients.remove(fd) else { return }
     let open = match relay.read_some(fd, mut c.request) { .Ended => false, _ => true }
     if !open { f.drop(mut poll, fd, move c); return }
@@ -1508,6 +1559,10 @@ fn Front.tend(mut f: Front, now: u64) needs { std.sys.Process, std.sys.Stdio, st
                 f.runs[i].port = (std.num.parse_u64(line[5..].clone()) ?? 0).to_u16()
             } else if line.starts_with("log ") && line.len() > 6 {
                 f.log.add(line.byte(4) == 33, f.runs[i].name, line[6..].clone())
+                if f.runs[i].web && !heparin.converts() {
+                    if line.contains("can't convert this source") { f.runs[i].stuck = true }
+                    if line.contains("its sound can't be converted") { f.runs[i].mute = true }
+                }
             } else if line.starts_with("{") {
                 let trouble = std.json.Cursor.new(std.bytes.of_str(line)).str_or("trouble", "") ?? ""
                 if trouble != f.runs[i].trouble {
@@ -1602,7 +1657,7 @@ fn Front.refresh(mut f: Front, now: u64) needs { std.sys.Process, std.sys.Stdio,
     f.log.add(!f.report.ok, "", "${said}It's read again in ${if wait >= 3600000 { "${wait / 3600000} h" } else if wait >= 60000 { "${wait / 60000} min" } else { "${wait / 1000} s" }}")
 }
 
-fn Front.turn(mut f: Front, mut poll: std.sys.Poller, mut ready: Vec<std.sys.PollEvent>) needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+fn Front.turn(mut f: Front, mut poll: std.sys.Poller, mut ready: Vec<std.sys.PollEvent>) needs { std.sys.Random, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     // The queue can't tell when a program says something, so they're asked now and then.
     let most: u64 = if f.job.len() > 0 { 100 } else { 1000 }
     for i in 0..f.runs.len() { if f.runs[i].port == 0 { most = 10 } }
@@ -1659,7 +1714,8 @@ pub fn Front.close(move f: Front) needs { std.sys.Process } {
 }
 
 fn listen(where: std.sys.SocketAddr, mut poll: std.sys.Poller, token: u64) -> i32 needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
-    let l = std.sys.Net.listen(where, std.sys.ListenOptions {})?
+    // Linux only lets both of them have the port if they say so. macOS always does.
+    let l = std.sys.Net.listen(where, std.sys.ListenOptions { reuse_port: std.os.target() is .Linux })?
     let listener = std.os.into_raw(move l)
     let raw = std.os.from_raw(listener)
     let quiet = try { std.sys.Net.set_nonblocking(raw, true)?; true } catch { std.sys.IoError { .. } => false }
@@ -1709,14 +1765,18 @@ fn Front.where_it_is(f: Front) needs { std.sys.Net, std.sys.Stdio } {
 }
 
 /// Serves players until waiting fails.
-pub fn run(path: str, settings: heparin.Settings, home: str) needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+pub fn run(path: str, asked: heparin.Settings, begun: heparin.Start) needs { std.sys.Random, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let settings = heparin.followed(asked, heparin.converts(), begun.port)
     let poll = std.sys.Poll.open()?
     let program = std.sys.Process.self_path()?
+    let door = heparin.door.door(begun.password)
+    // From here on, only what comes of the password is needed.
+    let start = heparin.Start { home: begun.home.clone(), recordings: begun.recordings.clone(), port: begun.port }
     let f = Front {
         path: path.clone(), folder: heparin.folder(path), settings: settings.clone(), program: program.clone(), version_text: heparin.version(program),
         base: heparin.lineup.Lineup {}, edits: heparin.edits.Edits {}, rows: [], places: Map.new<str, u64>(), clients: Map.new<i32, Client>(), ups: Map.new<i32, i32>(),
         runs: [], job: [], said: std.bytes.Bytes.new(), seeker: [], sought: std.bytes.Bytes.new(), counter: [], counted: std.bytes.Bytes.new(), painters: [], artless: Map.new<str, u64>(), step: (0, ""), lent: Map.new<str, Vec<(i64, i64)>>(), signer: [], signed: std.bytes.Bytes.new(), plex: heparin.plex.News {}, plex_marks: ("", ""), report: heparin.refresh.Report {},
-        shelf: Shelf.new(home), keepers: [], bell: [],
+        shelf: Shelf.new(start.home), start: move start, door, keepers: [], bell: [],
         log: heparin.log.Log { folder: heparin.folder(path) },
         paces: try { std.json.decode<Paces>(std.sys.Fs.read_text("${heparin.folder(path)}/pace.json")?)? } catch { _ => Paces {} },
     }

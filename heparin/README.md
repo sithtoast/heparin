@@ -6,7 +6,7 @@ Each channel that someone watches is kept going by [`relay`](../relay/README.md)
 
 ## Try it
 
-It needs Blood 0.0.22 and macOS.
+It needs Blood 0.0.22 and macOS. For a server with Linux, such as Unraid, there's [a container](#in-a-container-on-linux) that can do less so far.
 
 ```sh
 blood build heparin.main -o heparin/build/heparin   # in the folder above this one
@@ -106,6 +106,47 @@ They're in [`tv.json`](tv.json). The Settings page changes them, or you can do i
 What it read is kept in a folder next to the settings, so it starts without the provider too. That folder and the settings can hold your password, so only you can open the folder, and the settings once the page has saved them. Players never get to see the provider's addresses.
 
 There's no password for players: with `network`, everyone at home can watch.
+
+What the one who starts it says goes in variables, and not in that file:
+
+| | |
+|---|---|
+| `HEPARIN_PASSWORD` | Opens Settings, My channels, the log and changes on other computers, too. A browser stays signed in for 30 days, or until Heparin is started again. After five wrong ones it takes none for half a minute. Without it, only this computer gets there. It goes over your network as it is, as these pages don't use HTTPS, so choose one that you use nowhere else |
+| `HEPARIN_PORT` | The port, whatever `port` says. `network` is always on then. For containers, where the port is chosen outside |
+| `HEPARIN_RECORDINGS` | Where recordings go if `recordings` is empty |
+
+## In a container on Linux
+
+This is for Linux on x86-64, such as Unraid. It relays, records, keeps the last hour and has all the pages, but **it can't convert yet**, which on a Mac is done with macOS:
+
+- Players such as VLC or an app for M3U lists get every channel as it is.
+- In a browser and in Heparin's own app, channels in H.264 play. With AAC they have sound. With Dolby (AC-3) or MP2 they don't, and the page says so. Channels in MPEG-2 or HEVC don't play there.
+- There's no guide channel, and there are no channels from folders. What the settings say about them is kept.
+- The app doesn't find it by itself, and needs its address, such as `192.168.1.20:8090`.
+
+To build it on a Mac with Docker Desktop and `brew install lld`:
+
+```sh
+heparin/docker/build   # makes heparin/build/heparin-VERSION-docker.tar.gz
+```
+
+Nothing is uploaded: the image is in that file. It works on any processor with 64 bits. If the server's is from 2013 or later, `BLOOD_CPU=haswell` before the command makes it faster, which only matters once it converts.
+
+On Unraid:
+
+1. Copy the file to the server, for example to `appdata`, and [`docker/my-heparin.xml`](docker/my-heparin.xml) into `/boot/config/plugins/dockerMan/templates-user`.
+2. In Unraid's terminal, `docker load -i /mnt/user/appdata/heparin-VERSION-docker.tar.gz`.
+3. **Docker > Add Container**, choose `heparin` as the template, put in a password and the folders, and apply.
+4. Open `http://` and the server's address with `:8090/settings`, and put in your playlist.
+
+For a new version, load its file, then open the container's settings with **Edit** and press **Apply**. **Force update** doesn't work, as Unraid then looks for the image on Docker Hub, where it isn't. Elsewhere, the same without a template:
+
+```sh
+docker run -d --name heparin --restart unless-stopped -p 8090:8090 -e TZ=America/New_York -e HEPARIN_PASSWORD='...' \
+  -v /path/to/data:/config -v /path/to/recordings:/recordings heparin:latest
+```
+
+`/config` has the settings and what goes with them, and also the last hour of live TV, around 3 GB for each channel that's watched. It runs as the user and group in `PUID` and `PGID`, normally Unraid's `nobody` (99) and `users` (100). `docker logs heparin` has what the terminal would show.
 
 ## The guide channel
 
@@ -251,6 +292,7 @@ Some channels send several seconds at once, and then nothing for as long. The pr
 
 ## What it can't do yet
 
+- Convert video or sound without macOS, as [in a container](#in-a-container-on-linux).
 - Take channels that come as HLS (`.m3u8`). Such channels are in the playlist, but answer with an error.
 - Be watched away from home.
 - Skip ads.
@@ -287,6 +329,8 @@ Without a story of its own, an episode gets that of its show. Other players get 
 | | |
 |---|---|
 | `many_test.py [--convert]` | Six channels with two viewers each, an outage, and a channel whose program is killed |
+| `docker_test.py` | The container: first start, who it runs as, the password, watching, recording, stopping and starting again. It needs Docker and the image |
+| `door_test.py` | The password for settings from other computers, and a port and folder chosen from outside |
 | `guide_test.py` | The guide channel: start, picture, sound, settings, recording it, and a crash |
 | `numbers_test.py` | Numbers from a list: PDFs of different makes and damaged ones, tables with several numbers, setting the numbers, and going back. Many names at once |
 | `own_test.py [play or change]` | Channels from folders: films of all kinds one after the other, sound and picture together, new and missing files, and a crash |

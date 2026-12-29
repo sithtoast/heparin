@@ -95,6 +95,7 @@ fn next_line(mut b: std.bytes.Bytes) -> Option<str> {
 fn Front.vault(f: Front) -> str {
     let s = f.settings.recordings.trim()
     if s.starts_with("~/") && f.shelf.home != "" { s = "${f.shelf.home}${s[1..]}" }
+    if s == "" && f.start.recordings != "" { s = f.start.recordings.clone() }
     if s == "" || s.starts_with("~") { s = if f.shelf.home == "" { "${f.folder}/recordings" } else { "${f.shelf.home}/Movies/TV recordings" } }
     while s.len() > 1 && s.ends_with("/") { s = s[..s.len() - 1].clone() }
     s
@@ -386,7 +387,7 @@ fn Front.look(mut f: Front, now: u64) needs { std.sys.Process, std.sys.Fs, std.s
 fn Front.stay_awake(mut f: Front, t: i64) needs { std.sys.Process } {
     let want = f.shelf.reels.len() > 0
     for i in f.shelf.items { if i.why == "" && i.begins > t - 60 && i.begins < t + SOON_ENOUGH { want = true } }
-    if !f.settings.stay_awake { want = false }
+    if !f.settings.stay_awake || !(std.os.target() is .MacOs) { want = false }
     if want == (f.shelf.awake.len() > 0) { return }
     if want {
         if start("/usr/bin/caffeinate", ["-i", "-w", "${std.sys.Process.pid()}"], "") is .Some(c) { f.shelf.awake.push(move c) }
@@ -621,12 +622,12 @@ fn Front.recordings(mut f: Front, c: Client) -> str needs { std.sys.Process, std
     for t in f.shelf.book.tapes {
         let x = t.clone()
         // Where things are on this computer is nobody else's business.
-        if !c.own { x.file = "" }
+        if !c.trusted { x.file = "" }
         tapes.push(std.json.encode(x))
     }
     let free = if f.shelf.free_mb is .Some(m) { "$m" } else { "null" }
-    let out = "{\"now\":${wall()},\"may_change\":${f.may_change(c)},\"may_set\":${c.own},\"looking\":${f.rebuild_at > 0 || f.job.len() > 0},\"has_guide\":${f.shelf.shows.len() > 0},"
-    let more = "\"free_mb\":$free,\"keep_free\":${f.settings.keep_free},\"streams\":${f.settings.streams},\"before\":${f.settings.before},\"after\":${f.settings.after},\"folder\":${std.json.encode(if c.own { f.vault() } else { "" })},"
+    let out = "{\"now\":${wall()},\"may_change\":${f.may_change(c)},\"may_set\":${c.trusted},\"locked\":${f.door.has_lock()},\"looking\":${f.rebuild_at > 0 || f.job.len() > 0},\"has_guide\":${f.shelf.shows.len() > 0},"
+    let more = "\"free_mb\":$free,\"keep_free\":${f.settings.keep_free},\"streams\":${f.settings.streams},\"before\":${f.settings.before},\"after\":${f.settings.after},\"folder\":${std.json.encode(if c.trusted { f.vault() } else { "" })},"
     "$out$more\"rules\":${std.json.encode(f.shelf.book.rules)},\"planned\":${std.json.encode(f.shelf.items)},\"tapes\":[${std.text.join(tapes, ",")}]}\n"
 }
 

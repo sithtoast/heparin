@@ -32,7 +32,7 @@ const first = s => s && s[0].toUpperCase() + s.slice(1);
 
 function draw() {
   const may = shelf.may_change, now = shelf.now, tapes = shelf.tapes;
-  $("new").hidden = !may; $("manage").hidden = !may; $("settings").hidden = $("mine").hidden = $("log").hidden = !shelf.may_set;
+  $("new").hidden = !may; $("manage").hidden = !may && !shelf.locked; $("settings").hidden = $("mine").hidden = $("log").hidden = !shelf.may_set && !shelf.locked;
   const free = shelf.free_mb, room = $("room");
   room.textContent = free === null ? "" : `${big(free * 1048576)} free${shelf.keep_free ? `. Recording stops at ${shelf.keep_free} GB` : ""}`;
   const tight = free !== null && free < (shelf.keep_free + 5) * 1024;

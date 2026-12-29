@@ -184,10 +184,16 @@ class Player {
 
   /** While nothing plays, says how the channel is doing. */
   listen(turn) {
-    const id = this.id;
+    const id = this.id; let known = false;
     return setInterval(async () => {
-      if (turn !== this.turn || this.video.readyState > 2) return;
-      try { const s = await get(`/api/state/${id}`); if (turn === this.turn && this.video.readyState <= 2 && s.trouble) this.say(`The source has trouble: ${s.trouble}. Trying again\u2026`); } catch {}
+      const plays = this.video.readyState > 2;
+      if (turn !== this.turn || (plays && known)) return;
+      try {
+        const s = await get(`/api/state/${id}`); if (turn !== this.turn) return;
+        known = plays;
+        if (s.stuck) { this.note(true, "can't play here, as it would need to be converted"); this.end(); this.say("Heparin can\u2019t convert this channel for browsers on this kind of computer yet. Other players can play it, with the playlist from the Channels page."); return; }
+        if (s.mute && this.mute !== id) { this.mute = id; toast("This channel\u2019s sound can\u2019t be converted for browsers here yet, so it plays without sound. Other players have it."); }
+        if (turn === this.turn && this.video.readyState <= 2 && s.trouble) this.say(`The source has trouble: ${s.trouble}. Trying again\u2026`); } catch {}
     }, 1500);
   }
 
@@ -615,7 +621,7 @@ async function load() {
   try {
     const got = await get("/api/channels");
     channels = got.channels; for (const c of channels) c.plain = plain(c.name);
-    $("manage").hidden = $("record").hidden = !got.may_change; $("settings").hidden = $("mine").hidden = $("log").hidden = !got.may_set; setUp = got.set_up; maySet = got.may_set; rewind = got.rewind || 0;
+    $("record").hidden = !got.may_change; $("manage").hidden = !got.may_change && !got.locked; $("settings").hidden = $("mine").hidden = $("log").hidden = !got.may_set && !got.locked; setUp = got.set_up; maySet = got.may_set || got.locked; rewind = got.rewind || 0;
     groups($("group"), channels);
     if (playing) playing = channels.find(c => c.id === playing.id) || playing;
     if (!channels.length && got.reading) setTimeout(load, 1500);

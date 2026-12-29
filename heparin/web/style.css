@@ -807,3 +807,11 @@ main.category ~ .toast, .mine ~ .toast { bottom: 84px; }
 #state:empty { display: none; }
 @media (max-width: 900px) { .tvguide { --who: 150px; } .who .logo { display: none; } .ruler { flex-wrap: wrap; gap: 8px 0; } .ruler .row { flex: 1 0 100%; padding: 8px 8px 0; background: var(--page); color: var(--text); } .ruler .row select { flex: 0 1 220px; } .ticks { margin-left: var(--who); } .ruler { gap: 0; background: var(--page); } .ticks { background: var(--ruler); padding: 6px 0; margin-top: 8px; } }
 @media (max-width: 560px) { .tvguide { --who: 104px; } .who { padding: 0 6px; font-size: var(--small); } .airs button { padding: 0 7px; } .ticks span { padding-left: 5px; font-size: var(--small); } .about-show img { width: 76px; } #does { justify-content: stretch; } #does > * { flex: 1 1 40%; justify-content: center; } }
+
+/* The password, on a page that's closed without it */
+.door { display: grid; gap: 8px; width: min(100%, 56ch); }
+.door > label { font-weight: 600; }
+.door .withbutton { flex-wrap: nowrap; }
+.door .withbutton input { flex: 1; min-width: 0; margin: 0; }
+.door [role=status]:empty { display: none; }
+.win .door { padding: 0; border: 0; box-shadow: none; background: none; }

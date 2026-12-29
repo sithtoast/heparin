@@ -1,0 +1,114 @@
+/// Who may see and change the settings from another computer: whoever knows the password that the program was started with.
+/// Without one nobody can, only the computer that it runs on.
+namespace heparin.door
+
+/// So many wrong passwords in a row, and it takes none for a while.
+const TRIES: u64 = 5
+const PAUSE: u64 = 30
+/// How long a browser stays signed in, in seconds, unless the program ends before.
+pub const STAYS: u64 = 30 * 86400
+/// More browsers than this aren't signed in at once: the oldest goes.
+const MOST: u64 = 50
+const NAME: str = "heparin_key"
+
+struct Key { mark: [u8; 32], until: u64 }
+
+pub struct Door {
+    /// Only what comes of the password is kept.
+    lock: Option<[u8; 32]> = .None,
+    keys: Vec<Key> = [],
+    wrong: u64 = 0,
+    shut_until: u64 = 0,
+}
+
+pub fn door(password: str) -> Door { Door { lock: if password == "" { .None } else { .Some(std.crypto.sha256(std.bytes.of_str(password))) } } }
+
+pub fn Door.has_lock(d: Door) -> bool { d.lock.is_some() }
+
+/// What comes of trying a password.
+@derive(Eq)
+pub enum Answer { Yes, No, Wait, Never }
+
+/// `now` counts seconds. `key` is something nobody can guess: the browser gets it if the password is right.
+pub fn Door.knock(mut d: Door, password: str, key: str, now: u64) -> Answer {
+    let .Some(lock) = d.lock else { return .Never }
+    if now < d.shut_until { return .Wait }
+    // It takes as long for a password that's nearly right as for any other.
+    if !std.crypto.ed_key_equal(std.crypto.sha256(std.bytes.of_str(password)), lock) {
+        d.wrong += 1
+        if d.wrong >= TRIES { d.wrong = 0; d.shut_until = now + PAUSE }
+        return .No
+    }
+    // Without a key that can't be guessed nobody gets in.
+    if key.len() < 32 { return .Never }
+    d.wrong = 0
+    let keys: Vec<Key> = []
+    for i in 0..d.keys.len() { if d.keys[i].until > now && d.keys.len() - i < MOST { keys.push(Key { mark: d.keys[i].mark, until: d.keys[i].until }) } }
+    keys.push(Key { mark: std.crypto.sha256(std.bytes.of_str(key)), until: now + STAYS })
+    d.keys = move keys
+    .Yes
+}
+
+fn Door.find(d: Door, cookies: str, now: u64) -> Option<u64> {
+    let key = key_in(cookies)
+    if key == "" { return .None }
+    let mark = std.crypto.sha256(std.bytes.of_str(key))
+    for i in 0..d.keys.len() { if d.keys[i].until > now && std.crypto.ed_key_equal(d.keys[i].mark, mark) { return .Some(i) } }
+    .None
+}
+
+/// Whether the browser that sent these cookies is signed in.
+pub fn Door.knows(d: Door, cookies: str, now: u64) -> bool { d.lock.is_some() && d.find(cookies, now).is_some() }
+
+/// Signs that browser out.
+pub fn Door.forget(mut d: Door, cookies: str, now: u64) {
+    let .Some(at) = d.find(cookies, now) else { return }
+    let keys: Vec<Key> = []
+    for i in 0..d.keys.len() { if i != at { keys.push(Key { mark: d.keys[i].mark, until: d.keys[i].until }) } }
+    d.keys = move keys
+}
+
+fn key_in(cookies: str) -> str {
+    for one in cookies.split(";") {
+        let c = one.trim()
+        if c.starts_with("$NAME=") { return c[NAME.len() + 1..].clone() }
+    }
+    ""
+}
+
+/// The line that gives a browser its key, or takes it away. Scripts can't read it, and other sites can't use it.
+pub fn cookie(key: str) -> str { "Set-Cookie: $NAME=$key; Path=/; HttpOnly; SameSite=Strict; Max-Age=${if key == "" { 0 } else { STAYS }}\r\n" }
+
+test "only the right password opens it" {
+    let key = "0123456789abcdef0123456789abcdef"
+    let d = door("open sesame")
+    assert d.has_lock() && !d.knows("heparin_key=$key", 100)
+    assert d.knock("open", key, 100) == .No && !d.knows("heparin_key=$key", 100)
+    assert d.knock("", key, 100) == .No
+    assert d.knock("open sesame", "", 100) == .Never
+    assert d.knock("open sesame", key, 100) == .Yes
+    assert d.knows("a=b; heparin_key=$key", 100) && !d.knows("a=b", 100) && !d.knows("heparin_key=", 100) && !d.knows("heparin_key=${key}0", 100)
+    assert !d.knows("heparin_key=$key", 100 + STAYS)
+    d.forget("heparin_key=$key", 100)
+    assert !d.knows("heparin_key=$key", 100)
+}
+
+test "without a password nobody gets in" {
+    let key = "0123456789abcdef0123456789abcdef"
+    let d = door("")
+    assert !d.has_lock() && d.knock("", key, 1) == .Never && !d.knows("heparin_key=$key", 1)
+}
+
+test "guessing takes long" {
+    let key = "0123456789abcdef0123456789abcdef"
+    let d = door("right")
+    for i in 0..5 { assert d.knock("wrong $i", key, 10) == .No }
+    assert d.knock("right", key, 11) == .Wait && d.knock("right", key, 39) == .Wait
+    assert d.knock("right", key, 40) == .Yes
+}
+
+test "not too many at once" {
+    let d = door("right")
+    for i in 0..60 { assert d.knock("right", "0123456789abcdef0123456789abcdef$i", 10) == .Yes }
+    assert d.keys.len() == 50 && d.knows("heparin_key=0123456789abcdef0123456789abcdef59", 10) && !d.knows("heparin_key=0123456789abcdef0123456789abcdef9", 10)
+}

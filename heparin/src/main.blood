@@ -1,7 +1,7 @@
 namespace heparin
 
 /// Also in `package.blood` and in the app's project. `test/settings_test.py` says when they differ.
-pub const VERSION: str = "0.23.0"
+pub const VERSION: str = "0.24.0"
 
 /// The version, and when this program was built, which tells apart builds of the same version.
 pub fn version(program: str) -> str needs { std.sys.Fs, std.sys.Clock } {
@@ -175,13 +175,21 @@ pub fn main() -> u8 needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.
             return 0
         }
         if refresh {
-            std.sys.Stdio.write_out(std.json.encode(heparin.refresh.run(settings, folder(path), args[0] == "_refresh", std.sys.Env.var_non_empty("HOME") ?? "")))?
+            std.sys.Stdio.write_out(std.json.encode(heparin.refresh.run(followed(settings, converts(), 0), folder(path), args[0] == "_refresh", std.sys.Env.var_non_empty("HOME") ?? "")))?
             return 0
         }
         // Only for this user: the addresses in it often have a password.
         std.sys.Fs.create_dir_mode(folder(path), 448) ?? ()
         if !(std.sys.Fs.exists(folder(path)) ?? false) { std.sys.Stdio.eprintln("heparin: can't make the folder ${folder(path)}"); return 1 }
-        heparin.front.run(path, settings, std.sys.Env.var_non_empty("HOME") ?? "")?
+        let port: u64 = 0
+        if std.sys.Env.var_non_empty("HEPARIN_PORT") is .Some(p) {
+            port = std.num.parse_u64(p) ?? 0
+            if port == 0 || port > 65535 { std.sys.Stdio.eprintln("heparin: HEPARIN_PORT must be from 1 to 65535"); return 2 }
+        }
+        heparin.front.run(path, settings, Start {
+            home: std.sys.Env.var_non_empty("HOME") ?? "", password: std.sys.Env.var_non_empty("HEPARIN_PASSWORD") ?? "",
+            recordings: std.sys.Env.var_non_empty("HEPARIN_RECORDINGS") ?? "", port,
+        })?
         0
     } catch {
         Wrong { why } => { std.sys.Stdio.eprintln("heparin: $why"); 2 },

@@ -57,11 +57,11 @@
         <option value="clean">Clean</option>
       </select>
       <p id="lookhelp">For full screen in the browser and the app on Apple TV. Satellite box, Web on TV and Early recorder are like what stood under TVs around 2000, Hot Dog Stand has the loudest colors of Windows 3.1, and Clean is plain text. The guide channel has a look of its own, further down. Players that are open take a few minutes to change.</p>
-      <label class="check"><input type="checkbox" id="convert" aria-describedby="converthelp"> Convert video for players</label>
-      <p id="converthelp">For players that show stripes or can't play some channels. This doesn't matter for the Watch page, which converts what it needs.</p>
-      <label for="mbit">Megabits a second when converting</label>
-      <input id="mbit" type="number" min="0" max="200" step="1" required aria-describedby="mbithelp">
-      <p id="mbithelp">0 picks it by the size of the picture.</p>
+      <label class="check" data-needs="converts"><input type="checkbox" id="convert" aria-describedby="converthelp"> Convert video for players</label>
+      <p id="converthelp" data-needs="converts">For players that show stripes or can't play some channels. This doesn't matter for the Watch page, which converts what it needs.</p>
+      <label for="mbit" data-needs="converts">Megabits a second when converting</label>
+      <input id="mbit" data-needs="converts" type="number" min="0" max="200" step="1" required aria-describedby="mbithelp">
+      <p id="mbithelp" data-needs="converts">0 picks it by the size of the picture.</p>
       </div>
     </section>
     <section class="win">
@@ -79,7 +79,7 @@
       <p id="themehelp">For all of these pages, on every device that opens them. You see it here at once, and it stays once you save. What's on over the picture and the guide channel each have a look of their own.</p>
       </div>
     </section>
-    <section class="win">
+    <section class="win" data-needs="converts">
       <div class="wbar"><h2>Guide channel</h2></div>
       <div class="wbody">
       <label class="check"><input type="checkbox" id="guide_channel" aria-describedby="guidechannelhelp"> Show a channel with what's on</label>
@@ -114,18 +114,19 @@
       <label for="after">Minutes more after it</label>
       <input id="after" type="number" min="0" max="180" step="1" required aria-describedby="afterhelp">
       <p id="afterhelp">For shows from the guide, which often begin or end a little off.</p>
-      <label class="check"><input type="checkbox" id="stay_awake" aria-describedby="awakehelp"> Keep this Mac awake for recordings</label>
-      <p id="awakehelp">While it records, and when something is planned in the next 24 hours. The display may still turn off. Closing a laptop's lid puts it to sleep anyway.</p>
+      <label class="check" data-needs="mac"><input type="checkbox" id="stay_awake" aria-describedby="awakehelp"> Keep this Mac awake for recordings</label>
+      <p id="awakehelp" data-needs="mac">While it records, and when something is planned in the next 24 hours. The display may still turn off. Closing a laptop's lid puts it to sleep anyway.</p>
       </div>
     </section>
     <section class="win">
       <div class="wbar"><h2>Other devices at home</h2></div>
       <div class="wbody">
-      <label class="check"><input type="checkbox" id="network" aria-describedby="networkhelp"> Let them watch</label>
-      <p id="networkhelp">There's no password: everyone on your network can watch.</p>
+      <label class="check" data-needs="port"><input type="checkbox" id="network" aria-describedby="networkhelp"> Let them watch</label>
+      <p id="networkhelp">Everyone on your network can watch, without a password.</p>
       <p id="where" hidden></p>
       <label class="check"><input type="checkbox" id="manage"> Let them change channels and recordings</label>
-      <p>That covers the Channels and Recordings pages. Settings stay on this computer.</p>
+      <p id="settingshelp">That covers the Channels and Recordings pages. Settings stay on this computer.</p>
+      <button type="button" id="leave" hidden>Sign out in this browser</button>
       </div>
     </section>
     <details class="win">
@@ -136,9 +137,9 @@
       <p id="groupshelp">One on each line, written as in the playlist. The others are left out completely. To only hide groups, use the Channels page.<span id="groupsmore" hidden> This is for the first playlist.</span></p>
       <label for="hours">Hours between reading playlists and guides</label>
       <input id="hours" type="number" min="1" max="720" step="1" required>
-      <label for="port">Port</label>
-      <input id="port" type="number" min="1" max="65535" step="1" required aria-describedby="porthelp">
-      <p id="porthelp">The number at the end of this program's address. When you change it, players need the new address.</p>
+      <label for="port" data-needs="port">Port</label>
+      <input id="port" data-needs="port" type="number" min="1" max="65535" step="1" required aria-describedby="porthelp">
+      <p id="porthelp" data-needs="port">The number at the end of this program's address. When you change it, players need the new address.</p>
       </div>
     </details>
     <section class="win">

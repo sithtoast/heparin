@@ -275,11 +275,11 @@ pub const SETTINGS: str = r##"<!DOCTYPE html>
         <option value="clean">Clean</option>
       </select>
       <p id="lookhelp">For full screen in the browser and the app on Apple TV. Satellite box, Web on TV and Early recorder are like what stood under TVs around 2000, Hot Dog Stand has the loudest colors of Windows 3.1, and Clean is plain text. The guide channel has a look of its own, further down. Players that are open take a few minutes to change.</p>
-      <label class="check"><input type="checkbox" id="convert" aria-describedby="converthelp"> Convert video for players</label>
-      <p id="converthelp">For players that show stripes or can't play some channels. This doesn't matter for the Watch page, which converts what it needs.</p>
-      <label for="mbit">Megabits a second when converting</label>
-      <input id="mbit" type="number" min="0" max="200" step="1" required aria-describedby="mbithelp">
-      <p id="mbithelp">0 picks it by the size of the picture.</p>
+      <label class="check" data-needs="converts"><input type="checkbox" id="convert" aria-describedby="converthelp"> Convert video for players</label>
+      <p id="converthelp" data-needs="converts">For players that show stripes or can't play some channels. This doesn't matter for the Watch page, which converts what it needs.</p>
+      <label for="mbit" data-needs="converts">Megabits a second when converting</label>
+      <input id="mbit" data-needs="converts" type="number" min="0" max="200" step="1" required aria-describedby="mbithelp">
+      <p id="mbithelp" data-needs="converts">0 picks it by the size of the picture.</p>
       </div>
     </section>
     <section class="win">
@@ -297,7 +297,7 @@ pub const SETTINGS: str = r##"<!DOCTYPE html>
       <p id="themehelp">For all of these pages, on every device that opens them. You see it here at once, and it stays once you save. What's on over the picture and the guide channel each have a look of their own.</p>
       </div>
     </section>
-    <section class="win">
+    <section class="win" data-needs="converts">
       <div class="wbar"><h2>Guide channel</h2></div>
       <div class="wbody">
       <label class="check"><input type="checkbox" id="guide_channel" aria-describedby="guidechannelhelp"> Show a channel with what's on</label>
@@ -332,18 +332,19 @@ pub const SETTINGS: str = r##"<!DOCTYPE html>
       <label for="after">Minutes more after it</label>
       <input id="after" type="number" min="0" max="180" step="1" required aria-describedby="afterhelp">
       <p id="afterhelp">For shows from the guide, which often begin or end a little off.</p>
-      <label class="check"><input type="checkbox" id="stay_awake" aria-describedby="awakehelp"> Keep this Mac awake for recordings</label>
-      <p id="awakehelp">While it records, and when something is planned in the next 24 hours. The display may still turn off. Closing a laptop's lid puts it to sleep anyway.</p>
+      <label class="check" data-needs="mac"><input type="checkbox" id="stay_awake" aria-describedby="awakehelp"> Keep this Mac awake for recordings</label>
+      <p id="awakehelp" data-needs="mac">While it records, and when something is planned in the next 24 hours. The display may still turn off. Closing a laptop's lid puts it to sleep anyway.</p>
       </div>
     </section>
     <section class="win">
       <div class="wbar"><h2>Other devices at home</h2></div>
       <div class="wbody">
-      <label class="check"><input type="checkbox" id="network" aria-describedby="networkhelp"> Let them watch</label>
-      <p id="networkhelp">There's no password: everyone on your network can watch.</p>
+      <label class="check" data-needs="port"><input type="checkbox" id="network" aria-describedby="networkhelp"> Let them watch</label>
+      <p id="networkhelp">Everyone on your network can watch, without a password.</p>
       <p id="where" hidden></p>
       <label class="check"><input type="checkbox" id="manage"> Let them change channels and recordings</label>
-      <p>That covers the Channels and Recordings pages. Settings stay on this computer.</p>
+      <p id="settingshelp">That covers the Channels and Recordings pages. Settings stay on this computer.</p>
+      <button type="button" id="leave" hidden>Sign out in this browser</button>
       </div>
     </section>
     <details class="win">
@@ -354,9 +355,9 @@ pub const SETTINGS: str = r##"<!DOCTYPE html>
       <p id="groupshelp">One on each line, written as in the playlist. The others are left out completely. To only hide groups, use the Channels page.<span id="groupsmore" hidden> This is for the first playlist.</span></p>
       <label for="hours">Hours between reading playlists and guides</label>
       <input id="hours" type="number" min="1" max="720" step="1" required>
-      <label for="port">Port</label>
-      <input id="port" type="number" min="1" max="65535" step="1" required aria-describedby="porthelp">
-      <p id="porthelp">The number at the end of this program's address. When you change it, players need the new address.</p>
+      <label for="port" data-needs="port">Port</label>
+      <input id="port" data-needs="port" type="number" min="1" max="65535" step="1" required aria-describedby="porthelp">
+      <p id="porthelp" data-needs="port">The number at the end of this program's address. When you change it, players need the new address.</p>
       </div>
     </details>
     <section class="win">
@@ -672,7 +673,7 @@ async function load() {
   let got;
   try {
     const r = await fetch("/api/ideas");
-    if (r.status === 403) { $("locked").hidden = false; return; }
+    if (r.status === 403) { closed($("locked")); return; }
     if (!r.ok) throw new Error(`the server said ${r.status}`);
     got = await r.json();
   } catch (e) { $("all").hidden = false; $("count").textContent = `Your films and shows can't be loaded: ${e.message}`; setTimeout(load, 5000); return; }
@@ -1075,7 +1076,7 @@ async function plans() {
   const was = shelf && JSON.stringify([shelf.planned, shelf.rules, shelf.tapes.map(t => [t.id, t.state])]);
   try { shelf = await get("/api/recordings"); } catch {}
   if (shelf) {
-    $("manage").hidden = !shelf.may_change; $("settings").hidden = $("mine").hidden = $("log").hidden = !shelf.may_set;
+    $("manage").hidden = !shelf.may_change && !shelf.locked; $("settings").hidden = $("mine").hidden = $("log").hidden = !shelf.may_set && !shelf.locked;
     if (was !== JSON.stringify([shelf.planned, shelf.rules, shelf.tapes.map(t => [t.id, t.state])])) { sift(); if (open && $("show").open) tell(); }
   }
   plans.timer = setTimeout(() => document.hidden ? (plans.late = true) : plans(), shelf && shelf.looking ? 2000 : 15000);
@@ -1257,6 +1258,24 @@ function toast(text, wrong) {
 async function send(path, what) {
   const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(what) });
   if (!r.ok) throw new Error((await r.text()).trim() || `the server said ${r.status}`);
+}
+
+/** For a page that's closed to this browser: a field for the password if there is one. Otherwise `box` keeps its text. */
+async function closed(box) {
+  box.hidden = false;
+  let door; try { door = await get("/api/door"); } catch { return; }
+  if (!door.locked) {
+    if (door.contained) box.textContent = "This page needs a password. Choose one as HEPARIN_PASSWORD where the container is set up, and start it again.";
+    return;
+  }
+  const field = make("input", { type: "password", id: "password", autocomplete: "current-password", required: "" }), says = make("p", { role: "status" }), go = make("button", { class: "main", text: "Open" });
+  const form = make("form", { class: "locked win door" }, make("label", { for: "password", text: "Password" }), make("div", { class: "withbutton" }, field, go), make("p", { text: "It was chosen where Heparin was set up. This browser stays signed in for 30 days, or until Heparin is started again." }), says);
+  form.addEventListener("submit", async e => {
+    e.preventDefault(); go.disabled = true; says.textContent = "";
+    try { await send("/api/enter", { password: field.value }); location.reload(); }
+    catch (e) { says.textContent = e.message[0].toUpperCase() + e.message.slice(1) + "."; go.disabled = false; field.select(); }
+  });
+  box.replaceWith(form); field.focus();
 }
 
 /** Reads what describes the stream (`moov`): the name that browsers have for its kinds of video and sound. */
@@ -1481,10 +1500,16 @@ class Player {
 
   /** While nothing plays, says how the channel is doing. */
   listen(turn) {
-    const id = this.id;
+    const id = this.id; let known = false;
     return setInterval(async () => {
-      if (turn !== this.turn || this.video.readyState > 2) return;
-      try { const s = await get(`/api/state/${id}`); if (turn === this.turn && this.video.readyState <= 2 && s.trouble) this.say(`The source has trouble: ${s.trouble}. Trying again\u2026`); } catch {}
+      const plays = this.video.readyState > 2;
+      if (turn !== this.turn || (plays && known)) return;
+      try {
+        const s = await get(`/api/state/${id}`); if (turn !== this.turn) return;
+        known = plays;
+        if (s.stuck) { this.note(true, "can't play here, as it would need to be converted"); this.end(); this.say("Heparin can\u2019t convert this channel for browsers on this kind of computer yet. Other players can play it, with the playlist from the Channels page."); return; }
+        if (s.mute && this.mute !== id) { this.mute = id; toast("This channel\u2019s sound can\u2019t be converted for browsers here yet, so it plays without sound. Other players have it."); }
+        if (turn === this.turn && this.video.readyState <= 2 && s.trouble) this.say(`The source has trouble: ${s.trouble}. Trying again\u2026`); } catch {}
     }, 1500);
   }
 
@@ -1912,7 +1937,7 @@ async function load() {
   try {
     const got = await get("/api/channels");
     channels = got.channels; for (const c of channels) c.plain = plain(c.name);
-    $("manage").hidden = $("record").hidden = !got.may_change; $("settings").hidden = $("mine").hidden = $("log").hidden = !got.may_set; setUp = got.set_up; maySet = got.may_set; rewind = got.rewind || 0;
+    $("record").hidden = !got.may_change; $("manage").hidden = !got.may_change && !got.locked; $("settings").hidden = $("mine").hidden = $("log").hidden = !got.may_set && !got.locked; setUp = got.set_up; maySet = got.may_set || got.locked; rewind = got.rewind || 0;
     groups($("group"), channels);
     if (playing) playing = channels.find(c => c.id === playing.id) || playing;
     if (!channels.length && got.reading) setTimeout(load, 1500);
@@ -2103,8 +2128,8 @@ function showGroups() {
 async function load() {
   let got;
   try { got = await get("/api/channels?all"); } catch (e) { toast(`The channels can't be loaded: ${e.message}`, true); setTimeout(load, 5000); return; }
-  $("locked").hidden = got.may_change; $("work").hidden = !got.may_change;
-  $("settings").hidden = $("mine").hidden = $("log").hidden = !got.may_set;
+  $("work").hidden = !got.may_change; if (!got.may_change) closed($("locked"));
+  $("settings").hidden = $("mine").hidden = $("log").hidden = !got.may_set && !got.locked;
   if (!got.may_change) return;
   setUp = got.set_up; channels = got.channels; version = got.version; hiddenGroups = new Set(got.hidden_groups);
   byId = new Map(channels.map(c => [c.id, c]));
@@ -2479,7 +2504,7 @@ async function load() {
   let got;
   try {
     const r = await fetch("/api/settings");
-    if (r.status === 403) { $("locked").hidden = false; return; }
+    if (r.status === 403) { closed($("locked")); return; }
     if (!r.ok) throw new Error(`the server said ${r.status}`);
     got = await r.json();
   } catch (e) { $("form").hidden = false; say(`The settings can't be loaded: ${e.message}`, true); setTimeout(load, 5000); return; }
@@ -2487,10 +2512,16 @@ async function load() {
   mark = got.mark; $("file").textContent = got.file; $("version").textContent = got.version;
   $("notes").hidden = !got.wrong;
   if (got.wrong) $("notes").replaceChildren(make("li", { text: `The file has a mistake: ${got.wrong}. These are the settings from before; saving puts them in its place.` }));
+  // What doesn't matter here isn't shown, but the file keeps it.
+  const has = { converts: got.converts, mac: got.on_mac, port: !got.contained };
+  for (const e of document.querySelectorAll("[data-needs]")) e.hidden = !has[e.dataset.needs];
+  if (got.vault) { $("recordings").placeholder = got.vault; $("recordingshelp").textContent = "Leave it empty for the usual one. Recordings that are there already stay where they are."; }
+  $("leave").hidden = got.near || !got.locked;
+  $("settingshelp").textContent = got.locked ? "That covers the Channels and Recordings pages. For Settings, they need the password." : "That covers the Channels and Recordings pages. Settings stay on this computer.";
   $("where").hidden = !(got.addresses || []).length;
   $("where").replaceChildren(document.createTextNode("In a browser on a phone, tablet or TV, open "), ...(got.addresses || []).flatMap((a, i) => [i ? document.createTextNode(" or ") : null, make("code", { text: a })]).filter(Boolean), document.createTextNode(". Other players take the playlist from the Channels page."));
   kept = got.settings; fill(kept); say("");
-  if (!kept.playlist && !kept.more_playlists.length && !kept.folders.length) { $("result").textContent = "Put in your playlist to get your channels, or make channels of your own films under My channels."; $("playlist").focus(); } else follow();
+  if (!kept.playlist && !kept.more_playlists.length && !kept.folders.length) { $("result").textContent = `Put in your playlist to get your channels${got.converts ? ", or make channels of your own films under My channels" : ""}.`; $("playlist").focus(); } else follow();
 }
 
 /** Says what came of reading the playlist, and while it's at it. */
@@ -2539,6 +2570,7 @@ $("add").addEventListener("click", () => {
   const box = another({ name: "", playlist: "", guides: [], groups: [], streams: 0, tag: "" });
   $("more").append(box); changed(); box.querySelector("input").focus();
 });
+$("leave").addEventListener("click", async () => { try { await send("/api/enter", {}); kept = null; location.href = "/"; } catch (e) { say(e.message, true); } });
 window.addEventListener("beforeunload", e => { if (dirty()) e.preventDefault(); });
 load();
 "##
@@ -2913,13 +2945,14 @@ async function load() {
   let got;
   try {
     const r = await fetch("/api/settings");
-    if (r.status === 403) { $("locked").hidden = false; return; }
+    if (r.status === 403) { closed($("locked")); return; }
     if (!r.ok) throw new Error(`the server said ${r.status}`);
     got = await r.json();
   } catch (e) { $("form").hidden = false; $("savebar").hidden = false; $("save").hidden = $("undo").hidden = true; say(`Your channels can't be loaded: ${e.message}`, true); setTimeout(load, 5000); return; }
   mark = got.mark; kept = got.settings; ids = got.own;
   $("save").hidden = $("undo").hidden = false; $("form").hidden = false; $("notes").hidden = !got.wrong;
   if (got.wrong) $("notes").replaceChildren(make("li", { text: `The settings file has a mistake: ${got.wrong}. These are the settings from before; saving puts them in its place.` }));
+  if (!got.converts) { $("notes").hidden = false; $("notes").append(make("li", { text: "Heparin can\u2019t make channels of your own films on this kind of computer yet, as that needs video to be converted. What you set up here is kept, but such channels don\u2019t show up." })); }
   fill(kept);
   const at = /^#channel=(\d+)$/.exec(location.hash), card = at && folders().find(c => c.number === +at[1]);
   if (card) { history.replaceState(null, "", "/mine"); card.open(true); card.scrollIntoView({ block: "start" }); }
@@ -3095,7 +3128,11 @@ function draw() {
 async function more() {
   try {
     const r = await fetch(`/api/log?from=${size}`);
-    if (r.status === 403) { $("says").textContent = "The log can only be seen on the computer that this program runs on, at an address that starts with http://127.0.0.1."; return; }
+    if (r.status === 403) {
+      $("search").closest(".row").hidden = true;
+      $("says").textContent = "The log can only be seen on the computer that this program runs on, at an address that starts with http://127.0.0.1.";
+      closed($("says")); return;
+    }
     if (!r.ok) throw new Error();
     const from = Number(r.headers.get("X-From")), bytes = await r.arrayBuffer(), got = new TextDecoder().decode(bytes).split("\n").slice(0, -1);
     // Without the beginning, the first line isn't whole.
@@ -3145,7 +3182,7 @@ const first = s => s && s[0].toUpperCase() + s.slice(1);
 
 function draw() {
   const may = shelf.may_change, now = shelf.now, tapes = shelf.tapes;
-  $("new").hidden = !may; $("manage").hidden = !may; $("settings").hidden = $("mine").hidden = $("log").hidden = !shelf.may_set;
+  $("new").hidden = !may; $("manage").hidden = !may && !shelf.locked; $("settings").hidden = $("mine").hidden = $("log").hidden = !shelf.may_set && !shelf.locked;
   const free = shelf.free_mb, room = $("room");
   room.textContent = free === null ? "" : `${big(free * 1048576)} free${shelf.keep_free ? `. Recording stops at ${shelf.keep_free} GB` : ""}`;
   const tight = free !== null && free < (shelf.keep_free + 5) * 1024;
@@ -4271,6 +4308,14 @@ main.category ~ .toast, .mine ~ .toast { bottom: 84px; }
 #state:empty { display: none; }
 @media (max-width: 900px) { .tvguide { --who: 150px; } .who .logo { display: none; } .ruler { flex-wrap: wrap; gap: 8px 0; } .ruler .row { flex: 1 0 100%; padding: 8px 8px 0; background: var(--page); color: var(--text); } .ruler .row select { flex: 0 1 220px; } .ticks { margin-left: var(--who); } .ruler { gap: 0; background: var(--page); } .ticks { background: var(--ruler); padding: 6px 0; margin-top: 8px; } }
 @media (max-width: 560px) { .tvguide { --who: 104px; } .who { padding: 0 6px; font-size: var(--small); } .airs button { padding: 0 7px; } .ticks span { padding-left: 5px; font-size: var(--small); } .about-show img { width: 76px; } #does { justify-content: stretch; } #does > * { flex: 1 1 40%; justify-content: center; } }
+
+/* The password, on a page that's closed without it */
+.door { display: grid; gap: 8px; width: min(100%, 56ch); }
+.door > label { font-weight: 600; }
+.door .withbutton { flex-wrap: nowrap; }
+.door .withbutton input { flex: 1; min-width: 0; margin: 0; }
+.door [role=status]:empty { display: none; }
+.win .door { padding: 0; border: 0; box-shadow: none; background: none; }
 "##
 
 pub const MANIFEST: str = r##"{ "name": "Heparin", "short_name": "Heparin", "start_url": "/", "display": "standalone", "background_color": "#0055aa", "theme_color": "#ffffff", "icons": [{ "src": "/icon.png", "sizes": "180x180", "type": "image/png" }] }
