@@ -210,7 +210,7 @@ Under **More folders** a channel gets others besides its first, so with a folder
 **My channels** also suggests channels: your shows and films by genre, by network, by decade, by both genre and decade, and by the collections you made in Plex. **Make channel** puts one on at once. **Open** shows a category on a page of its own, with the pictures from Plex:
 
 - **Tags narrow it down.** In Children, press Animation, and only what has both is left. You can also search, and see only shows, films, or what's yours.
-- **Kinds of files.** Lists for video, sound and file show only what's in VC-1, say, and how much of it there is. A channel made of that shows only those kinds, so of a show only the episodes that fit. What's only in folders here, and shows that others share, are counted below, as Plex doesn't say of what kind they are.
+- **Kinds of files.** Lists for video, sound and file show only what's in VC-1, say, and how much of it there is. A channel made of that shows only those kinds, so of a show only the episodes that fit, and of a film with several files the one that fits. What's only in folders here, and shows that others share, are counted below, as Plex doesn't say of what kind they are.
 - **Make a channel** or **Add to a channel** takes all that's there, or only what you tick.
 - **Tags** adds tags of your own to some titles, or takes away what doesn't fit. A press on a picture does that for one title. **Add something to** puts a title, or a folder on this computer, into the category. A tag on a folder counts for all that's in it. Your tags stay in Heparin's settings, so nothing changes in Plex.
 

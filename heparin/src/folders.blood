@@ -164,6 +164,7 @@ pub struct State {
     left: u64 = 0,
     /// How many are of a kind that the channel doesn't show. They're in none of the other numbers.
     apart: u64 = 0,
+    others_are: Vec<Reason> = [],
     /// Those that can't be shown, with why, though not all if there are many.
     out: Vec<str> = [],
     outs: u64 = 0,
@@ -565,7 +566,7 @@ fn scan(path: str, single: str, front: str, mut told: Map<str, Told>, mut been: 
         for x in files { if x.why == REFUSED && !plexes[from].refused.contains(heparin.plex.part_of(x.lent, x.at)) { again = true } }
         // Up to 0.13.0 nothing was kept of what's told about them.
         if again || !is_recent(files, now) || !told.contains("$front${files[0].path}") {
-            let .Some(all) = plexes[from].files(whole, front, mut told, mut state.others) else { return .None }
+            let .Some(all) = plexes[from].files(whole, front, kinds, mut told, mut state.others) else { return .None }
             files = all
             for i in 0..files.len() { files[i].looked = now }
             files.sort_by { a, b => sorting(a.path).cmp(sorting(b.path)) }
@@ -581,7 +582,7 @@ fn scan(path: str, single: str, front: str, mut told: Map<str, Told>, mut been: 
     }
     let found: Vec<File> = []
     let there = if heparin.plex.is_far(path) {
-        if plexes[0].files(whole, front, mut told, mut state.others) is .Some(all) { found = all; true } else { false }
+        if plexes[0].files(whole, front, kinds, mut told, mut state.others) is .Some(all) { found = all; true } else { false }
     } else if single != "" {
         try { let s = std.sys.Fs.stat(std.sys.Fs.resolve("$path/$single")?)?; if s.kind == .File { found.push(File { path: single.clone(), size: s.len, changed: s.modified.ns / 1000000000 }) }; s.kind == .File } catch { std.sys.IoError { .. } => false }
     } else { try { let s = std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?; let _ = been.insert("${s.dev}/${s.inode}"); collect(path, "", 8, mut been, mut found, mut state.others)?; true } catch { std.sys.IoError { .. } => false } }
@@ -725,7 +726,14 @@ pub fn renew(folder: str, f: heparin.Folder, home: str, until: u64, mut plexes: 
         // One that can't be opened could be of any kind, and whoever looks for it wants to know why it isn't there.
         p.files[i].apart = !x.fits(f.kinds, x.looked > 0 && x.why != "")
         // Not looked at yet isn't the same as of another kind.
-        if !x.fits(f.kinds, true) || (p.files[i].apart && x.looked > 0) { state.apart += 1; continue }
+        if !x.fits(f.kinds, true) || (p.files[i].apart && x.looked > 0) {
+            state.apart += 1
+            let what = x.kinds()
+            let k: u64 = 0
+            while k < state.others_are.len() && state.others_are[k].why != what { k += 1 }
+            if k < state.others_are.len() { state.others_are[k].n += 1 } else if k < 30 { state.others_are.push(Reason { why: what, n: 1 }) }
+            continue
+        }
         state.all += 1
         if p.files[i].apart { continue }
         if x.why != "" {

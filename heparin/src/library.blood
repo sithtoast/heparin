@@ -2,6 +2,10 @@
 /// say about genres, years and networks. Nothing about them goes to any other place.
 namespace heparin.folders
 
+/// One of the files of a film: what a channel has to be given to show it, and its kinds.
+@derive(std.Json)
+pub struct Version { path: str, kinds: Vec<str> = [] }
+
 /// A film or a show.
 @derive(std.Json)
 pub struct Title {
@@ -24,8 +28,10 @@ pub struct Title {
     about: str = "",
     /// Tags from the user.
     own: Vec<str> = [],
-    /// The kinds of its files, as far as Plex or their names say them: those of all episodes for a show.
+    /// The kinds of a show's files, as far as Plex says them.
     kinds: Vec<str> = [],
+    /// The files of a film, as it can be there more than once, each of another kind.
+    versions: Vec<Version> = [],
 }
 
 /// Some that would make a channel. `kind` is `genre`, `list`, `network`, `years`, `both` for a genre of some years, or `tag` for one
@@ -33,7 +39,7 @@ pub struct Title {
 @derive(std.Json)
 pub struct Idea { name: str, kind: str, show: bool, titles: Vec<u64> }
 
-/// What came of it, for the page. Before `form` 2 there were no pictures, and before 3 no kinds of files.
+/// What came of it, for the page. Before `form` 2 there were no pictures, and before 4 no versions of films.
 @derive(std.Json)
 pub struct Library { at: u64 = 0, form: u64 = 1, titles: Vec<Title> = [], ideas: Vec<Idea> = [], notes: Vec<str> = [] }
 
@@ -368,7 +374,7 @@ fn Plex.fetch_films(mut p: Plex, keys: Vec<str>) needs { std.sys.Process } {
 }
 
 /// The files of a show, or a film, and what's told about them, with `front` before their names. Nothing if Plex can't say that now.
-fn Plex.files(mut p: Plex, path: str, front: str, mut told: Map<str, Told>, mut others: u64) -> Option<Vec<File>> needs { std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+fn Plex.files(mut p: Plex, path: str, front: str, kinds: Vec<str>, mut told: Map<str, Told>, mut others: u64) -> Option<Vec<File>> needs { std.sys.Process, std.sys.Clock, std.sys.Stdio } {
     let .Some(x) = heparin.plex.place(path) else { return .None }
     if !p.is_there() || x.server != (if p.mark == "" { p.id.clone() } else { p.mark.clone() }) { return .None }
     let out: Vec<File> = []
@@ -384,7 +390,7 @@ fn Plex.files(mut p: Plex, path: str, front: str, mut told: Map<str, Told>, mut 
     let been = Set.new<str>()
     for m in found {
         let lent = p.mark != ""
-        let .Some(one) = (if lent { m.lent() } else { m.version() }) else { others += 1; continue }
+        let .Some(one) = (if lent { m.only(kinds).lent() } else { m.only(kinds).version() }) else { others += 1; continue }
         let f = one.pieces[0].clone()
         // A film stays what it's called in the settings.
         let name = if x.show { m.name(f.file, true) } else { x.name.clone() }
@@ -454,7 +460,7 @@ fn Plex.titles(p: Plex, s: heparin.plex.Shelf, mut meter: Meter, mut notes: Vec<
         if !s.show { if file is .Some(f) { t.plex = heparin.plex.Place { server: server.clone(), show: false, key: m.key.clone(), name: m.name(f.file, false) }.path() } }
         // Going through all their episodes would be a lot to ask of someone else's server.
         if s.show && lent { t.plex = t.place(server, m.key) }
-        if !s.show { t.put_kinds(m, lent) }
+        if !s.show { t.put_versions(m, lent) }
         places.insert(m.key.clone(), out.len())
         out.push(t)
     }
@@ -476,17 +482,31 @@ fn Plex.titles(p: Plex, s: heparin.plex.Shelf, mut meter: Meter, mut notes: Vec<
     if s.show && !lent {
         for m in p.all("$at/all?type=4&excludeElements=Genre,Director,Writer,Role,Image,UltraBlurColors&excludeFields=summary,tagline", mut meter, second, 1000, "Reading $name: episodes")? {
             let .Some(i) = places.lookup(m.of) else { continue }
-            out[i].put_kinds(m, false)
+            if m.version() is .Some(x) { for k in x.kinds() { put(mut out[i].kinds, k) } }
             if out[i].plex == "" && m.file().is_some() { out[i].plex = out[i].place(server, m.of) }
             for x in m.media { for f in x.pieces { if f.file != "" { put(mut out[i].paths, show_folder(f.file.replace("\\", "/"))) } } }
         }
     }
     out
 }
-/// Adds the kinds of the file that would be shown.
-fn Title.put_kinds(mut t: Title, m: Meta, lent: bool) {
-    let .Some(x) = (if lent { m.lent() } else { m.version() }) else { return }
-    for k in [video_of(x.pictures), sound_of(x.sound), holder_of(x.pieces[0].file)] { put(mut t.kinds, k) }
+fn Media.kinds(m: Media) -> Vec<str> {
+    let out: Vec<str> = []
+    for k in [video_of(m.pictures), sound_of(m.sound), holder_of(m.pieces[0].file)] { put(mut out, k) }
+    out
+}
+/// Adds the files of a film that can be shown, by where Plex sees them. Of what others share it's only the one that would be.
+fn Title.put_versions(mut t: Title, m: Meta, lent: bool) {
+    if lent { if m.lent() is .Some(x) { t.versions.push(Version { path: t.plex.clone(), kinds: x.kinds() }) }; return }
+    for x in m.media {
+        if x.pieces.len() != 1 || x.blind() != "" || !x.pieces[0].key.starts_with("/library/parts/") || !among(FILMS, ending(x.pieces[0].file)) { continue }
+        t.versions.push(Version { path: x.pieces[0].file.replace("\\", "/"), kinds: x.kinds() })
+    }
+}
+/// The same with where they can be had here: at the same place, or else from Plex.
+fn Title.found(t: Title, there: Set<str>) -> Vec<Version> {
+    let out: Vec<Version> = []
+    for v in t.versions { let path = if there.contains(v.path) { v.path.clone() } else { t.plex.clone() }; if path != "" { out.push(Version { path, kinds: v.kinds.clone() }) } }
+    out
 }
 /// Where a show is on a server.
 fn Title.place(t: Title, server: str, key: str) -> str { heparin.plex.Place { server: server.clone(), show: true, key: key.clone(), name: heparin.plex.named(if t.year > 0 { "${t.name} (${t.year})" } else { t.name.clone() }) }.path() }
@@ -519,7 +539,17 @@ fn merge(mut here: Vec<Title>, theirs: Vec<Title>, there: Set<str>) -> u64 {
         if at is .Some(i) {
             for g in t.genres { put_genre(mut here[i].genres, g) }
             for g in t.lists { put(mut here[i].lists, g) }
-            for g in t.kinds { put(mut here[i].kinds, g) }
+            // What others have says nothing about the user's own files, which are the ones that are shown.
+            if t.by == "" {
+                if here[i].kinds.len() == 0 { here[i].kinds = t.kinds.clone() }
+                if !t.show {
+                    let own = here[i].paths[0].clone()
+                    let new = t.found(there)
+                    // Plex may see the file of a folder here at another place.
+                    if here[i].versions.len() == 0 { for k in 0..new.len() { if k < t.versions.len() && !heparin.plex.is_far(own) && heparin.m3u.lower(last(t.versions[k].path)) == heparin.m3u.lower(last(own)) { new[k].path = own.clone(); break } } }
+                    for v in new { here[i].versions.push(v.clone()) }
+                }
+            }
             if here[i].year == 0 { here[i].year = t.year }
             if here[i].network == "" { here[i].network = t.network.clone() }
             here[i].name = t.name.clone()
@@ -536,6 +566,7 @@ fn merge(mut here: Vec<Title>, theirs: Vec<Title>, there: Set<str>) -> u64 {
         for k in keys(t) { if !known.contains(k) { known.insert(k.clone(), here.len()) } }
         // One film can be there in several versions.
         own.paths = if t.show { paths } else { [paths[0].clone()] }
+        own.versions = t.found(there)
         here.push(own)
     }
     missing
@@ -651,7 +682,7 @@ fn count(n: u64, one: str, more: str) -> str { if n == 1 { "1 $one" } else { "$n
 /// Looks at everything and writes `ideas.json`. `home` stands for `~`.
 pub fn find_ideas(s: heparin.Settings, folder: str, home: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
     let begun = std.sys.Clock.now()
-    let l = Library { at: (std.sys.Clock.wall().ns / 1000000000).to_u64(), form: 3 }
+    let l = Library { at: (std.sys.Clock.wall().ns / 1000000000).to_u64(), form: 4 }
     let been = Set.new<str>()
     // Ads aren't films.
     for f in s.folders { if f.trailers != "" { try { let s = std.sys.Fs.stat(std.sys.Fs.resolve(heparin.at_home_in(home, f.trailers))?)?; let _ = been.insert("${s.dev}/${s.inode}") } catch { std.sys.IoError { .. } => () } } }
@@ -687,7 +718,13 @@ pub fn find_ideas(s: heparin.Settings, folder: str, home: str) -> str needs { st
         missing += merge(mut l.titles, theirs, Set.new<str>())
     }
     // A film that Plex doesn't know still has an ending.
-    for i in 0..l.titles.len() { if !l.titles[i].show && l.titles[i].kinds.len() == 0 && l.titles[i].paths.len() > 0 { let k = holder_of(l.titles[i].paths[0]); put(mut l.titles[i].kinds, k) } }
+    for i in 0..l.titles.len() {
+        if l.titles[i].show || l.titles[i].paths.len() == 0 { continue }
+        let path = l.titles[i].paths[0].clone()
+        let known = false
+        for v in l.titles[i].versions { if v.path == path { known = true } }
+        if !known && !heparin.plex.is_far(path) { l.titles[i].versions.push(Version { path: path.clone(), kinds: [holder_of(path)] }) }
+    }
     let (from, lent): (u64, u64) = (0, 0)
     for i in 0..l.titles.len() {
         if l.titles[i].paths.len() == 0 { continue }

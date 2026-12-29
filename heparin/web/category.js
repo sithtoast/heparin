@@ -18,7 +18,7 @@ const nameOf = () => tags.map((t, k) => k && !/^\d/.test(tags[k - 1]) ? `& ${t}`
 const kindsNow = () => Object.keys(FILE_KINDS).map(x => $(x).value).filter(Boolean);
 /** Offers the kinds that there are, with how many titles have each. */
 function drawKinds() {
-  const n = new Map(); for (const t of titles) for (const k of t.kinds) n.set(k, (n.get(k) || 0) + 1);
+  const n = new Map(); for (const t of titles) for (const k of new Set(filesOf(t).flatMap(v => v.kinds))) n.set(k, (n.get(k) || 0) + 1);
   for (const [x, all] of Object.entries({ video: "Any video", sound: "Any sound", file: "Any file" })) {
     const e = $(x), was = e.value, some = FILE_KINDS[x].filter(k => n.has(k) || k === was);
     e.replaceChildren(make("option", { value: "", text: all }), ...some.map(k => make("option", { value: k, text: `${kindText(k)}: ${(n.get(k) || 0).toLocaleString()}` })));
@@ -32,10 +32,10 @@ const meant = () => ticked.size ? titles.filter(t => ticked.has(t)) : found;
 function draw() {
   const q = plain($("search").value.trim()), kind = $("kind").value, whose = $("whose").value, sort = $("sort").value;
   const kinds = kindsNow(), some = titles.filter(t => (kind === "all" || t.show === (kind === "shows")) && (!whose || !!t.by === (whose === "shared")) && tags.every(x => tagsOf(t).has(low(x))));
-  const fits = some.filter(t => kinds.every(k => t.kinds.includes(k)));
+  const fits = some.filter(t => isOf(t, kinds));
   // Of what's only in folders, and of others' shows, no more than a film's ending is known here.
-  const may = (t, k) => t.kinds.includes(k) || !Object.values(FILE_KINDS).find(all => all.includes(k)).some(x => t.kinds.includes(x));
-  const unsure = kinds.length ? some.filter(t => !kinds.every(k => t.kinds.includes(k)) && kinds.every(k => may(t, k)) && (!q || plain(t.name).includes(q))).length : 0;
+  const may = (v, k) => v.kinds.includes(k) || !Object.values(FILE_KINDS).find(all => all.includes(k)).some(x => v.kinds.includes(x));
+  const unsure = kinds.length ? some.filter(t => !isOf(t, kinds) && (!filesOf(t).length || filesOf(t).some(v => kinds.every(k => may(v, k)))) && (!q || plain(t.name).includes(q))).length : 0;
   $("unsure").hidden = !unsure;
   $("unsure").textContent = `Of ${words(unsure, "more title", "more titles")} the kind isn\u2019t known yet, as Plex doesn\u2019t say it here. A channel can still pick the right files out of ${unsure === 1 ? "it" : "them"}: My channels, Edit, Kinds of files.`;
   found = q ? fits.filter(t => plain(t.name).includes(q)) : fits;
@@ -155,7 +155,7 @@ $("addto").addEventListener("click", async () => {
   const m = meant(), which = make("select", {}, ...settings.folders.map(f => make("option", { value: f.number, text: `${f.number} ${f.name}` })));
   ask("Add to a channel", "Add", [make("p", { text: `${nouns(m)} will be shown there, too.${kindsNow().length && m.some(t => t.show) ? " Of shows, that\u2019s all episodes of any kind, unless the channel itself is limited to some." : ""}` }), field("whichchannel", "Channel", which)], async () => {
     let n = 0, name = "";
-    await change(s => { const f = s.folders.find(f => f.number === +which.value); if (!f) throw new Error("that channel isn't there any more"); name = f.name; const has = new Set([f.path, ...f.more]), add = [...new Set(m.flatMap(t => t.paths))].filter(p => !has.has(p)); n = add.length; f.more.push(...add); if (f.more.length > 1000) throw new Error("a channel can't have more than 1001 folders and films"); });
+    await change(s => { const f = s.folders.find(f => f.number === +which.value); if (!f) throw new Error("that channel isn't there any more"); name = f.name; const has = new Set([f.path, ...f.more]), add = [...new Set(m.flatMap(t => pathsOf(t, kindsNow())))].filter(p => !has.has(p)); n = add.length; f.more.push(...add); if (f.more.length > 1000) throw new Error("a channel can't have more than 1001 folders and films"); });
     ticked.clear(); draw(); return n ? `${words(n, "title is", "titles are")} new on ${name}.` : `${name} has all of them already.`;
   });
 });

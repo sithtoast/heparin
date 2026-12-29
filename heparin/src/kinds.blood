@@ -30,7 +30,21 @@ fn is_one(x: str, sort: Vec<str>, kinds: Vec<str>) -> bool {
 /// Whether a file is of the right kinds: one of the kinds of video, if there are any, and the same for the sound and the file.
 /// What isn't known counts as `unsure`.
 fn File.fits(f: File, kinds: Vec<str>, unsure: bool) -> bool {
-    is_one(holder_of(f.path), HOLDERS, kinds) && ((unsure && f.video == "") || is_one(f.video, VIDEOS, kinds)) && ((unsure && f.sound == "") || is_one(f.sound, SOUNDS, kinds))
+    is_one(f.holder(), HOLDERS, kinds) && ((unsure && f.video == "") || is_one(f.video, VIDEOS, kinds)) && ((unsure && f.sound == "") || is_one(f.sound, SOUNDS, kinds))
+}
+
+/// What holds it. A film from Plex keeps its name when another version of it is taken, so where it is there says more.
+fn File.holder(f: File) -> str { let k = holder_of(f.at); if k == "" { holder_of(f.path) } else { k } }
+/// Its kinds in words, as far as they're known.
+fn File.kinds(f: File) -> str { let some: Vec<str> = []; for k in [f.video.clone(), f.sound.clone(), f.holder()] { if k != "" { some.push(k.clone()) } }; std.text.join(some, ", ") }
+
+/// Of several versions of a film, those of the right kinds, or all if none is.
+fn Meta.only(m: Meta, kinds: Vec<str>) -> Meta {
+    if kinds.len() == 0 || m.media.len() < 2 { return m.clone() }
+    let out = m.clone()
+    out.media = []
+    for x in m.media { if x.pieces.len() == 1 { if (File { path: x.pieces[0].file.clone(), video: video_of(x.pictures), sound: sound_of(x.sound) }).fits(kinds, false) { out.media.push(x.clone()) } } }
+    if out.media.len() == 0 { m.clone() } else { out }
 }
 
 /// Whether it can be on the channel.

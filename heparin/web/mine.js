@@ -151,7 +151,7 @@ function films(card, f, busy) {
   if (f.films) text.push(`${n(f.films)} ${f.films === 1 ? "film or episode" : "films and episodes"}, ${hours ? `${n(hours)} ${hours === 1 ? "hour" : "hours"}` : `${Math.max(1, Math.round(f.seconds / 60))} min`}.`);
   if (f.left) text.push(f.films ? `It's on already, while ${n(f.left)} ${f.left === 1 ? "is" : "are"} still being checked.` : `${n(f.left)} to look at.`);
   if (f.why) text.push(f.why[0].toUpperCase() + f.why.slice(1) + ".");
-  if (f.apart) text.push(`${n(f.apart)} of other kinds ${f.apart === 1 ? "is" : "are"} left out.`);
+  if (f.apart) text.push(`${n(f.apart)} of other kinds ${f.apart === 1 ? "is" : "are"} left out${f.others_are.length < 4 ? `: ${f.others_are.map(x => f.apart > 1 ? `${n(x.n)} in ${x.why}` : x.why).join("; ")}` : ""}.`);
   if (f.others) text.push(`${n(f.others)} of a kind that can't be read, such as AVI or TS.`);
   if (f.extras) text.push(`${n(f.extras)} ${f.extras === 1 ? "ad or trailer" : "ads and trailers"}.`);
   text.push(...f.notes);
@@ -438,7 +438,7 @@ async function ideas(first) {
   } catch { ideas.timer = setTimeout(ideas, 5000); return; }
   if (was && library.busy) drawProgress(); else { drawIdeas(); for (const c of folders()) c.retag(); }
   if (library.busy) ideas.timer = setTimeout(ideas, 500);
-  else if (first && (kept.library.length || kept.plex || kept.shared.length) && (!library.found || library.found.at < Date.now() / 1000 - 86400 || library.found.form < 3)) seek();
+  else if (first && (kept.library.length || kept.plex || kept.shared.length) && (!library.found || library.found.at < Date.now() / 1000 - 86400 || library.found.form < 4)) seek();
 }
 async function seek() {
   $("seek").disabled = true;

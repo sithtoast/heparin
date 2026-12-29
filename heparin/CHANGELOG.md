@@ -2,6 +2,11 @@
 
 What's new in each version of Heparin and its app, newest first. Both have the same number.
 
+## 0.33.1 (2026-12-29)
+
+- Fixed: a film that's there more than once, in two Plex libraries or in several versions, was listed with the kinds of all its files, but the channel got only the first of them. A channel for VC-1 could so say that nothing in it is of the right kind. Now it gets the file that fits. Channels that say so have to be made again once.
+- New: a channel says what kinds of files it leaves out.
+
 ## 0.33.0 (2026-12-29)
 
 - New: a channel can show only some kinds of files, such as those in VC-1, with DTS sound, or in MKV. That's handy for trying out what your video chip can do. The page with all films and shows has lists for the kinds of video, sound and file, and a channel that you make there keeps to what you chose, also within a show. For channels that you have already it's under **My channels > Edit > Kinds of files**. With Plex, the lists appear after Heparin has looked through your films again, which it does once by itself when you open My channels.

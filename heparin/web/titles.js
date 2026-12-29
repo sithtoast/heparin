@@ -46,8 +46,14 @@ function poster(t) {
   return box;
 }
 
+/** The files that a title's kinds are known of, and all those of a show in one. */
+const filesOf = t => t.show ? [{ path: "", kinds: t.kinds }] : t.versions;
+const isOf = (t, kinds) => !kinds.length || filesOf(t).some(v => kinds.every(k => v.kinds.includes(k)));
+/** Where a title is, or of a film with several files, the one of the right kinds. */
+const pathsOf = (t, kinds) => { const v = kinds.length && !t.show && t.versions.find(v => kinds.every(k => v.kinds.includes(k))); return v ? [v.path] : t.paths; };
+
 /** A channel made of titles. Shows take turns, as nobody wants all of one first. Films come in any order. */
 function channelOf(titles, name, kinds = []) {
-  const paths = [...new Set(titles.flatMap(t => t.paths))].slice(0, 1001), shows = titles.filter(t => t.show).length;
+  const paths = [...new Set(titles.flatMap(t => pathsOf(t, kinds)))].slice(0, 1001), shows = titles.filter(t => t.show).length;
   return { ...FRESH, path: paths[0], more: paths.slice(1), name, turns: shows > 0, shuffle: shows === 0, kinds };
 }

@@ -21,12 +21,24 @@ def film(x): subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
 with ThreadPoolExecutor(4) as p: list(p.map(film, FILES.items()))
 
 # Plex has the same ones in another place, as numbers.
-CODE = {"mpeg4": "mpeg4", "libx264": "h264", "libvpx-vp9": "vp9"}; parts = {}; read = []
+# FFmpeg can't make VC-1, so the test of the films does, as copies of Blu-rays have it.
+VC1 = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../films/test/vc1_test.py"))
+def vc1(path):
+    code = open(VC1).read(); m = {"__file__": VC1, "__name__": "vc1"}; exec(compile(code[:code.index("def one(")], VC1, "exec"), m); shutil.rmtree(m["D"], ignore_errors=True)
+    p, k = m["packets"](open(os.path.join(os.path.dirname(VC1), "../../angiogram/test/vc1/whole8.vc1"), "rb").read()); m["mkv"](path, p, k, True, False)
+CODE = {"mpeg4": "mpeg4", "libx264": "h264", "libvpx-vp9": "vp9"}; parts = {}; read = []; twice = False
 def media(k, n):
     how = FILES[n]; parts[str(k)] = f"{F}/{n}"
     return [{"id": k, "duration": 12000, "videoCodec": CODE[how[1]], "audioCodec": how[-1].replace("lib", ""), "Part": [{"key": f"/library/parts/{k}/17/file.{n.rsplit('.')[-1]}", "file": f"/data/{n}", "size": os.path.getsize(f"{F}/{n}")}]}]
 films = [{"ratingKey": str(k), "title": n.split(".")[0], "year": 1990 + k, "Media": media(k, n)} for k, n in enumerate(["Old.mp4", "New.mkv", "Web.webm"], 1)]
 episodes = [{"ratingKey": str(10 + k), "grandparentRatingKey": "9", "grandparentTitle": "Show", "parentIndex": 1, "index": k, "title": f"Part {k}", "Media": media(10 + k, n)} for k, n in enumerate(list(FILES)[3:], 1)]
+# Some films are there twice: in another library, or in two versions, the second of which is another kind of file, too.
+again = [{"ratingKey": "21", "title": "New", "year": 1992, "Media": media(21, "Old.mp4")}, {"ratingKey": "22", "title": "Both", "year": 1980, "Media": media(22, "New.mkv") + media(23, "Old.mp4")}]
+for f in again:
+    for m in f["Media"]: m["Part"][0]["file"] = f"/data/more/{f['title']} {m['id']}.{m['Part'][0]['file'].rsplit('.')[-1]}"
+# These are at the same place here.
+here = [{"ratingKey": "31", "title": "Near", "year": 1970, "Media": media(31, "New.mkv") + media(32, "Old.mp4")}]; N = os.path.realpath(tempfile.mkdtemp(prefix="heparin-near-", dir="/tmp"))
+for m, n in zip(here[0]["Media"], ["New.mkv", "Old.mp4"]): m["Part"][0]["file"] = shutil.copy(f"{F}/{n}", f"{N}/Near (1970) {n}")
 class Plex(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def log_message(self, *a): pass
@@ -45,11 +57,12 @@ class Plex(BaseHTTPRequestHandler):
             if not r: return self.say(200, d)
             a, b = int(r[1]), min(int(r[2] or len(d) - 1), len(d) - 1)
             return self.say(416, b"") if a >= len(d) else self.say(206, d[a:b + 1], Content_Range=f"bytes {a}-{b}/{len(d)}")
-        elif p == "/library/sections": box = {"Directory": [{"key": "1", "type": "movie", "title": "Films"}, {"key": "2", "type": "show", "title": "TV"}]}
+        elif p == "/library/sections": box = {"Directory": [{"key": "1", "type": "movie", "title": "Films"}, {"key": "2", "type": "show", "title": "TV"}, *([{"key": "3", "type": "movie", "title": "More films"}] if twice else [])]}
         elif p == "/library/sections/1/all": found = films
+        elif p == "/library/sections/3/all": found = again + here
         elif p == "/library/sections/2/all": found = episodes if q.get("type") == "4" else [{"ratingKey": "9", "title": "Show", "year": 1999}]
         elif p.endswith("/allLeaves"): found = episodes
-        elif p.startswith("/library/metadata/"): found = [f for f in films if f["ratingKey"] in p.split("/")[3].split(",")]
+        elif p.startswith("/library/metadata/"): found = [f for f in films + again + here if f["ratingKey"] in p.split("/")[3].split(",")]
         else: return self.say(404, b"")
         if found is not None: a = int(q.get("X-Plex-Container-Start", 0)); box = {"totalSize": len(found), "Metadata": found[a:a + 50]}
         self.say(200, {"MediaContainer": box})
@@ -88,6 +101,10 @@ try:
     settings(folders=[{**one, "kinds": ["VC-1"]}]); ok = wait(lambda: not s.status()["refreshing"] and of(0).get("films") == 0, 30); check(ok and "of the kinds" in of(0)["why"] and of(0)["apart"] == 6, "with none it says so", of(0).get("why"))
     code, why = settings(folders=[{**one, "kinds": ["AVI"]}]); check(code == 400 and "AVI" in why, "a kind that isn't known is refused", why)
 
+    os.makedirs(D + "/disc"); vc1(D + "/disc/Disc.mkv"); shutil.copy(F + "/New.mkv", D + "/disc/New.mkv"); settings(folders=[{**one, "path": D + "/disc", "kinds": ["VC-1"]}]); r = shows(0, ["Disc.mkv"])
+    check(r[0] and r[1]["apart"] == 1, "a file in VC-1 is known as that", r[1:])
+    v_ = Viewer(s, s.ids()["Test"], 5, D + "/v.ts"); v_.join(); check(os.path.getsize(D + "/v.ts") > 20000, "and shown", os.path.getsize(D + "/v.ts"))
+
     # A plan from before says nothing about kinds, and a damaged file can't.
     settings(folders=[one]); shows(0, names("")); path = f"{D}/tv-data/{got()['own'][0]}.json"; s.p.terminate(); s.p.wait(20)
     p = json.load(open(path)); [f.pop(k) for f in p["files"] for k in ("video", "sound", "apart")]; p["way"].pop("kinds"); json.dump(p, open(path, "w")); open(F + "/Rubbish.mkv", "wb").write(os.urandom(5000))
@@ -99,19 +116,28 @@ try:
 
     # From Plex. It's all known at once there, and what isn't shown isn't even asked for.
     code, why = settings(folders=[], plex=f"http://127.0.0.1:{plex.server_port}", plex_token=TOKEN); post("/api/ideas", {})
-    lib = lambda: json.loads(s.get("/api/ideas")[1]); wait(lambda: not lib()["busy"] and lib()["found"] and lib()["found"]["titles"]); lib = lib()["found"]; t = {x["name"]: x for x in lib["titles"]}
-    check(lib["form"] == 3 and sorted(t["Old"]["kinds"]) == ["AC-3", "MP4", "MPEG-4"] and set(t["Show"]["kinds"]) == {"H.264", "AAC", "MKV", "MPEG-4", "AC-3", "MP4"} and t["Web"]["kinds"] == ["VP9", "Opus", "WebM"], "Plex says what titles are", {k: x["kinds"] for k, x in t.items()})
+    lib = lambda: json.loads(s.get("/api/ideas")[1]); wait(lambda: not lib()["busy"] and lib()["found"] and lib()["found"]["titles"]); lib = lib()["found"]; t = {x["name"]: x for x in lib["titles"]}; kinds = lambda x: x["kinds"] if x["show"] else [v["kinds"] for v in x["versions"]]
+    check(lib["form"] == 4 and kinds(t["Old"]) == [["MPEG-4", "AC-3", "MP4"]] and set(t["Show"]["kinds"]) == {"H.264", "AAC", "MKV", "MPEG-4", "AC-3", "MP4"} and kinds(t["Web"]) == [["VP9", "Opus", "WebM"]], "Plex says what titles are", {k: kinds(x) for k, x in t.items()})
     os.makedirs(D + "/more/Alone"); shutil.copy(F + "/New.mkv", D + "/more/Alone (1970).mkv"); shutil.copy(F + "/New.mkv", D + "/more/Alone/Alone S01E01.mkv")
     n = lib["at"]; settings(library=[D + "/more"]); time.sleep(1.1); post("/api/ideas", {}); more = lambda: json.loads(s.get("/api/ideas")[1]); wait(lambda: not more()["busy"] and more()["found"]["at"] > n)
-    x = {(x["name"], x["show"]): x["kinds"] for x in more()["found"]["titles"]}; check(x.get(("Alone", False)) == ["MKV"] and x.get(("Alone", True)) == [], "of what's only in folders, a film's ending is known", x); settings(library=[])
+    x = {(x["name"], x["show"]): kinds(x) for x in more()["found"]["titles"]}; check(x.get(("Alone", False)) == [["MKV"]] and x.get(("Alone", True)) == [], "of what's only in folders, a film's ending is known", x); settings(library=[])
     paths = [x["paths"][0] for x in t.values()]; read.clear()
     settings(folders=[{"path": paths[0], "more": paths[1:], "name": "Test", "number": 901, "kinds": ["MPEG-4"]}])
     ok = wait(lambda: not s.status()["refreshing"] and of(0).get("films") == 2 and of(0)["left"] == 0, 40); p, on = plan(0)
     check(ok and of(0)["apart"] == 4 and len(on) == 2 and set(read) == {"1", "12"}, "a channel of them reads only those of its kind", (on, sorted(set(read)), of(0).get("apart")))
     settings(folders=[{**got()["settings"]["folders"][0], "kinds": ["H.264"]}]); ok = wait(lambda: not s.status()["refreshing"] and of(0).get("films") == 3 and of(0)["left"] == 0, 40)
     check(ok and len(plan(0)[1]) == 3 and "3" not in read, "and others once that's changed", plan(0)[1])
+    # What's there twice counts as both, and a channel gets the one that fits. The page does the same as this with `versions`.
+    twice = True; settings(folders=[]); n = more()["found"]["at"]; time.sleep(1.1); post("/api/ideas", {}); wait(lambda: not more()["busy"] and more()["found"]["at"] > n); t = {x["name"]: x for x in more()["found"]["titles"]}
+    mpeg4 = {n: [v["path"] for v in t[n]["versions"] if "MPEG-4" in v["kinds"]] for n in ("New", "Both", "Near", "Old")}
+    check(all(len(x) == 1 for x in mpeg4.values()) and "film/21/" in mpeg4["New"][0] and "film/2/" in t["New"]["paths"][0] and mpeg4["Near"] == [N + "/Near (1970) Old.mp4"], "each version is known with where it is", mpeg4)
+    paths = [x[0] for x in mpeg4.values()]; read.clear(); settings(folders=[{"path": paths[0], "more": paths[1:], "name": "Test", "number": 901, "kinds": ["MPEG-4", "MP4"]}])
+    ok = wait(lambda: not s.status()["refreshing"] and of(0).get("films") == 4 and of(0)["left"] == 0, 40)
+    check(ok and of(0)["apart"] == 0 and set(read) == {"1", "21", "23"}, "and it's the one that's shown", (of(0).get("films"), of(0).get("apart"), sorted(set(read)), plan(0)[1]))
+    settings(folders=[{**got()["settings"]["folders"][0], "kinds": ["VC-1"]}]); wait(lambda: not s.status()["refreshing"] and of(0).get("apart") == 4, 30)
+    check(of(0)["others_are"] and all("MPEG-4" in x["why"] or "H.264" in x["why"] for x in of(0)["others_are"]), "what's left out is said", of(0).get("others_are"))
     if "stay" in sys.argv: print("http://127.0.0.1:%d/mine" % s.port, flush=True); time.sleep(3600)
 finally:
     if s: s.p.terminate(); s.p.wait(20)
-    plex.shutdown(); shutil.rmtree(D, ignore_errors=True)
+    plex.shutdown(); shutil.rmtree(D, ignore_errors=True); shutil.rmtree(N, ignore_errors=True)
 print("PASS" if not bad else f"FAIL: {bad}"); sys.exit(bool(bad))
