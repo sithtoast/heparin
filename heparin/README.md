@@ -257,7 +257,7 @@ Some tests reach the program at this computer's address at home. When a firewall
 
 ## Versions
 
-`heparin/build/heparin --version` says which version it is and when it was built. The Settings page and the first line of each start in the log say so too. The version is in `package.blood`, in `src/main.blood` and in the app's project, and has to be the same in all three. Each finished change gets a new one and a tag in Git.
+`heparin/build/heparin --version` says which version it is and when it was built. The Settings page and the first line of each start in the log say so too. The version is in `package.blood`, in `src/main.blood` and in the app's project, and has to be the same in all three. Each finished change gets a new one, a tag in Git, and its place at the top of [the changelog](CHANGELOG.md).
 
 ## Changing the pages
 

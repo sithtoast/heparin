@@ -1,0 +1,102 @@
+# Changes
+
+What's new in each version of Heparin and its app, newest first. Both have the same number.
+
+## 0.16.0 (2026-12-28)
+
+- New: **Hot Dog Stand**, a fourth look for what's on over the picture, in the red, yellow and black of Windows 3.1. It's in the browser and the Apple TV app, and is chosen on the Settings page.
+
+## 0.15.2 (2026-12-28)
+
+- Changed: the Amiga window with what's on is centered.
+
+## 0.15.1 (2026-12-28)
+
+- New: **Info**, or the `i` key, brings up what's on in full screen, with what it's about, and puts it away again. On Apple TV, **What's on** in the player's bar does it.
+- Changed: what's on takes less room. By itself it leaves out what it's about, and it waits while the controls are there.
+- Changed: the controls take one row in full screen, where they fit.
+- Fixed: the controls stayed over the picture after a click on one of them.
+
+## 0.15.0 (2026-12-28)
+
+- New: three looks for what's on over the picture, chosen on the Settings page: **Amiga**, like the guide channel, **Satellite box** and **Clean**.
+
+## 0.14.0 (2026-12-28)
+
+- New: the name and number of the episode, what it's about, its date, rating, genres and a picture, from Plex, `.nfo` files and your provider's guide. They're on the Watch page, in the app and in the guide for other players.
+- New: in full screen and on Apple TV, they're shown over the picture when something begins.
+
+## 0.13.0 (2026-12-28)
+
+- New: channels from files show VC-1. Files that were left out for it are looked at again.
+- Fixed: damaged MPEG-4 could crash the program that reads it.
+
+## 0.12.0 (2026-12-28)
+
+- New: channels from files show MPEG-4 (DivX and Xvid). Files that were left out for it are looked at again.
+
+## 0.11.2 (2026-12-28)
+
+- New: channels from files play MP2 sound. Files that were left out for it are looked at again.
+- Fixed: MP2 sound with a low bit rate was decoded wrongly.
+
+## 0.11.1 (2026-12-28)
+
+- Changed: the sound decoders are packages of their own, `korotkoff` and `korotkoff_lgpl`. Nothing sounds different.
+
+## 0.11.0 (2026-12-28)
+
+- New: a page for each category, with Plex's posters, filters by tag, tags of your own, and folders that you add by hand.
+- New: programming blocks of several shows in an order of their own, with several episodes in a row.
+- Changed: scans start where you ask for them, and each channel is saved by itself.
+- Changed: the page says why files are left out, and a slow Plex server no longer counts against a file.
+- Fixed: when someone else's server couldn't send a file, the guide named a show that wasn't the one playing.
+
+## 0.10.0 (2026-12-28)
+
+- New: libraries that others share with you on Plex, once you pick them. What's shared is never recorded, and plays on one channel at a time.
+- New: bars that show how far looking for titles is, and looking at the files of each channel.
+
+## 0.9.0 (2026-12-28)
+
+- New: sign in with Plex, on Plex's own page. Your servers are found by themselves.
+- New: what isn't on this computer plays straight from your Plex server.
+
+## 0.8.0 (2026-12-28)
+
+- New: the page **My channels**, with what's coming up on all of them and the set times of the week.
+- New: suggestions for channels by genre, network, decade and collection.
+- New: channels of single films, and shows that take turns.
+
+## 0.7.0 (2026-12-28)
+
+- New: channels from folders can have several folders, set times, marathons and round starting times.
+- New: ads and trailers between films and during them, and a logo in the corner.
+- New: the guide channel has a live picture.
+- Fixed: the guide channel left out the channels from folders.
+
+## 0.6.0 (2026-12-28)
+
+- New: a folder with films or episodes is a channel that shows them round the clock.
+
+## 0.5.1 (2026-12-27)
+
+- Changed: the guide channel looks like an Amiga from 1987.
+
+## 0.5.0 (2026-12-27)
+
+- New: a guide channel that shows what's on, as on old cable TV. It can play your own music.
+
+## 0.4.0 (2026-12-27)
+
+The first version with a number.
+
+- New: pause and go back in live TV.
+- New: an app for iPhone, iPad and Apple TV.
+
+## Before that (2026-12-26 to 2026-12-27)
+
+- The program was called `station`, and then got the name Heparin.
+- Recording by time and from the guide.
+- Pages to watch, choose channels, change settings and read the log.
+- Your provider's playlist and guide, with every channel kept going through outages.

@@ -95,6 +95,7 @@ try:
     said = json.loads(s.get("/status")[1])["version"]; same = read("package.blood", r'version: "([^"]+)"') | read("apple/Heparin.xcodeproj/project.pbxproj", r"MARKETING_VERSION = ([^;]+);")
     shown = json.loads(ask("/api/settings")[1])["version"]; line = subprocess.run([HEPARIN, "--version"], capture_output=True, text=True).stdout.strip()
     check(same == {said} and re.fullmatch(re.escape(said) + r", built \d{4}-\d\d-\d\d \d\d:\d\d", shown) and line == "heparin " + shown and shown in open(f"{D}/tv-data/log.txt").read(), "the version is the same everywhere", (same, shown, line))
+    top = re.search(r"^## (\S+) \(\d{4}-\d\d-\d\d\)\n\n- ", open(f"{here}/CHANGELOG.md").read(), re.M); check(top and top[1] == said, "the changelog begins with this version", top and top[1])
     check(not [f for f in os.listdir(D) if f.startswith("tv.json.")], "nothing is left lying around")
 finally: s.p.terminate(); s.p.wait(); shutil.rmtree(D, ignore_errors=True)
 print(("PASS" if own else "PASS, but some was skipped") if not bad else f"FAIL: {bad}"); sys.exit(bool(bad))
