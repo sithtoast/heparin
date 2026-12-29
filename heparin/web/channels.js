@@ -1,7 +1,7 @@
 "use strict";
 let channels = [], byId = new Map(), soon = {}, stations = null, shown = [], names = [], hiddenGroups = new Set(), version = 0;
 const chosen = new Set();
-let setUp = true;
+let setUp = true, sources = new Map();
 let last = -1, dragged = null;
 
 /** Makes a change and shows what came of it. */
@@ -23,7 +23,7 @@ const list = new Rows($("list"), 56, c => {
       onkeydown: e => { if (e.key === "Enter") e.target.blur(); if (e.key === "Escape") { e.target.value = c.number; e.target.blur(); } },
       onchange: e => { const n = e.target.value.trim(); if (n !== c.number) change("/api/move", { id: c.id, number: n }, `${c.name} is now number ${n}`); } }),
     logo(c),
-    make("span", { class: "words" }, make("span", { class: "name", text: c.name }), make("span", { class: "on", text: [c.group, c.was && `was ${c.was}`].filter(Boolean).join(" \u00b7 ") })),
+    make("span", { class: "words" }, make("span", { class: "name", text: c.name }), make("span", { class: "on", text: [c.group, c.from && sources.get(c.from), c.was && `was ${c.was}`].filter(Boolean).join(" \u00b7 ") })),
     make("span", { class: "guide" + (c.guide ? "" : " lacks"), text: c.guide ? (on ? on[2] : c.hidden ? "" : "In the guide, nothing listed now") : "No guide" }),
     c.backups && make("span", { class: "tag", text: c.backups.length === 1 ? "1 backup" : `${c.backups.length} backups` }),
     make("button", { "data-part": "hide", text: c.hidden ? "Show" : "Hide", "aria-label": `${c.hidden ? "Show" : "Hide"} ${c.name}`, onclick: () => change("/api/edit", { ids: [c.id], hidden: !c.hidden }) }),
@@ -57,8 +57,8 @@ function tell() {
 }
 
 function sift() {
-  const q = plain($("search").value.trim()), g = $("group").value, w = $("which").value;
-  shown = channels.filter(c => (!g || c.group === g) && (w === "all" || (w === "hidden") === !!c.hidden) && (w !== "noguide" || !c.guide) && (!q || c.plain.includes(q) || c.number === q));
+  const q = plain($("search").value.trim()), g = $("group").value, w = $("which").value, p = $("source").hidden ? "all" : $("source").value;
+  shown = channels.filter(c => (!g || c.group === g) && (p === "all" || (!c.id.startsWith("own-") && c.id !== "heparin-guide" && (c.from || "") === p)) && (w === "all" || (w === "hidden") === !!c.hidden) && (w !== "noguide" || !c.guide) && (!q || c.plain.includes(q) || c.number === q));
   // What can't be seen shouldn't be changed along with the rest.
   const there = new Set(shown.map(c => c.id));
   for (const id of chosen) if (!there.has(id)) chosen.delete(id);
@@ -90,6 +90,10 @@ async function load() {
   byId = new Map(channels.map(c => [c.id, c]));
   for (const c of channels) c.plain = plain(c.was ? `${c.name} ${c.was}` : c.name);
   names = groups($("group"), channels);
+  sources = new Map(got.playlists);
+  const at = $("source").value;
+  $("source").replaceChildren(make("option", { value: "all", text: "All playlists" }), ...got.playlists.map(([tag, name]) => make("option", { value: tag, text: name })));
+  $("source").value = sources.has(at) && !$("source").hidden ? at : "all"; $("source").hidden = sources.size < 2;
   const on = channels.filter(c => !c.hidden), without = on.filter(c => !c.guide).length;
   $("counts").textContent = `${many(on.length)} shown, ${(channels.length - on.length).toLocaleString()} hidden` + (without ? `, ${without.toLocaleString()} without a guide` : "");
   $("refresh").disabled = got.reading; $("refresh").textContent = got.reading ? "Reading\u2026" : "Read again";
@@ -125,7 +129,7 @@ function findBackups() {
   const q = plain($("bsearch").value.trim()), own = core(open_.was || open_.name);
   const free = c => c.id !== open_.id && !backups.includes(c.id);
   const some = q ? channels.filter(c => free(c) && c.plain.includes(q)).slice(0, 30) : channels.filter(c => free(c) && own && core(c.was || c.name) === own).slice(0, 5);
-  $("bfound").replaceChildren(...some.map(c => make("li", {}, make("button", { type: "button", onclick: () => { backups.push(c.id); $("bsearch").value = ""; drawBackups(); } }, make("span", { text: `Add ${c.name}` }), make("small", { text: [q ? "" : "Same name", c.group, c.hidden && "hidden"].filter(Boolean).join(" \u00b7 ") })))));
+  $("bfound").replaceChildren(...some.map(c => make("li", {}, make("button", { type: "button", onclick: () => { backups.push(c.id); $("bsearch").value = ""; drawBackups(); } }, make("span", { text: `Add ${c.name}` }), make("small", { text: [q ? "" : "Same name", c.group, c.from && sources.get(c.from), c.hidden && "hidden"].filter(Boolean).join(" \u00b7 ") })))));
   if (q && !some.length) $("bfound").replaceChildren(make("li", { text: "No channel matches." }));
 }
 function drawBackups() {
@@ -169,6 +173,7 @@ async function together(path, what, done) { if (await change(path, what, done)) 
 $("search").addEventListener("input", sift);
 $("group").addEventListener("change", sift);
 $("which").addEventListener("change", sift);
+$("source").addEventListener("change", sift);
 $("every").addEventListener("change", e => { chosen.clear(); if (e.target.checked) for (const c of shown) chosen.add(c.id); list.again(); tell(); });
 $("hide").addEventListener("click", () => together("/api/edit", { ids: ids(), hidden: true }, `${many(chosen.size)} hidden`));
 $("show").addEventListener("click", () => together("/api/edit", { ids: ids(), hidden: false }, `${many(chosen.size)} shown`));

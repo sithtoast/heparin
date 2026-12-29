@@ -29,10 +29,12 @@
       <p id="playlisthelp">The M3U address from your provider, or the path of a file on this computer.</p>
       <label for="guides">TV guide</label>
       <textarea id="guides" rows="2" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="guideshelp"></textarea>
-      <p id="guideshelp">XMLTV addresses or files, one on each line. Leave it empty to use the guide that the playlist names.</p>
+      <p id="guideshelp">XMLTV addresses or files, one on each line. They can be packed, as <code>.xml.gz</code>. Leave it empty to use the guide that the playlist names.</p>
       <label for="streams">Channels at the same time</label>
       <input id="streams" type="number" min="0" max="1000" step="1" required aria-describedby="streamshelp">
       <p id="streamshelp">How many your provider allows. 0 means no limit.</p>
+      <div id="more" class="more"></div>
+      <button type="button" id="add">Add another playlist</button>
       <p class="found-now" id="result" role="status"></p>
       </div>
     </section>
@@ -131,8 +133,8 @@
       <div class="wbody">
       <label for="groups">Only these groups of the playlist</label>
       <textarea id="groups" rows="2" autocomplete="off" spellcheck="false" aria-describedby="groupshelp"></textarea>
-      <p id="groupshelp">One on each line, written as in the playlist. The others are left out completely. To only hide groups, use the Channels page.</p>
-      <label for="hours">Hours between reading the playlist and guide</label>
+      <p id="groupshelp">One on each line, written as in the playlist. The others are left out completely. To only hide groups, use the Channels page.<span id="groupsmore" hidden> This is for the first playlist.</span></p>
+      <label for="hours">Hours between reading playlists and guides</label>
       <input id="hours" type="number" min="1" max="720" step="1" required>
       <label for="port">Port</label>
       <input id="port" type="number" min="1" max="65535" step="1" required aria-describedby="porthelp">

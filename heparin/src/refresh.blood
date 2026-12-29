@@ -26,6 +26,9 @@ pub struct Report {
 
 const PIECE: u64 = 1048576
 
+/// A guide: where it is, what to call it, and the tags of the playlists that it's for.
+struct Wanted { from: str, what: str, tags: Vec<str> }
+
 fn is_address(s: str) -> bool { s.starts_with("http://") || s.starts_with("https://") }
 
 /// Fetches `from` into the file `to`, with two more tries for what may be over soon. Says what went wrong, or nothing.
@@ -145,7 +148,8 @@ fn get(from: str, what: str, folder: str, guide: bool, fresh: bool, mut notes: V
         return ""
     }
     let kept = "$folder/${heparin.lineup.mark(from)}.raw"
-    if !fresh && (std.sys.Fs.exists(kept) ?? false) { return kept }
+    // Asking again for what couldn't be had would only hold up everything else.
+    if !fresh { return if std.sys.Fs.exists(kept) ?? false { kept } else { "" } }
     // Another one may still be at it, from before this program was started again.
     let new = "$kept.${std.sys.Process.pid()}"
     let trouble = fetch(from, new)
@@ -269,23 +273,42 @@ fn save_shows(folder: str, days: Map<str, std.bytes.Bytes>) needs { std.sys.Fs, 
 pub fn run(s: heparin.Settings, folder: str, fresh: bool, home: str) -> Report needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
     let r = Report {}
     let own = s.folders.len() > 0
-    if s.playlist == "" && !own { r.notes.push("there's no playlist in the settings yet"); return r }
+    let lists = s.playlists()
+    if lists.len() == 0 && !own { r.notes.push("there's no playlist in the settings yet"); return r }
     if fresh { clean(folder) }
     // With folders there's something to show without the provider, too.
-    let source = if s.playlist == "" { "" } else { get(s.playlist, "the playlist", folder, false, fresh, mut r.notes) }
-    if source == "" && !own { return r }
-    let list = if source == "" { heparin.m3u.parse("") } else { heparin.m3u.parse(read(source)) }
-    if source != "" && list.entries.len() == 0 { r.notes.push("the playlist: it has no channels that can be played"); if !own { return r } }
-    r.films = list.films
-    r.others = list.others
-
-    let from = if s.guides.len() > 0 { s.guides.clone() } else { list.guides.clone() }
-    let guides: Vec<str> = []
-    for i in 0..from.len() {
-        let file = get(from[i], if from.len() == 1 { "the guide" } else { "guide ${i + 1}" }, folder, true, fresh, mut r.notes)
-        if file != "" { guides.push(file) }
+    let sources: Vec<heparin.lineup.Source> = []
+    let wanted_guides: Vec<Wanted> = []
+    // Without a playlist there can still be guides, as before there were several.
+    if s.playlist == "" { for g in s.guides { wanted_guides.push(Wanted { from: g.clone(), what: "", tags: [""] }) } }
+    let found: u64 = 0
+    for p in lists {
+        let what = if lists.len() == 1 { "the playlist" } else if p.tag == "" { "the first playlist" } else { "the playlist ${p.name}" }
+        let source = get(p.playlist, what, folder, false, fresh, mut r.notes)
+        let list = heparin.m3u.parse(if source == "" { "" } else { read(source) })
+        if source != "" && list.entries.len() == 0 { r.notes.push("$what: it has no channels that can be played") }
+        r.films += list.films
+        r.others += list.others
+        found += list.entries.len()
+        let from = if p.guides.len() > 0 { p.guides.clone() } else { list.guides.clone() }
+        for i in 0..from.len() {
+            let known = false
+            for w in mut wanted_guides { if w.from == from[i] { known = true; if !w.tags.contains(p.tag) { w.tags.push(p.tag.clone()) } } }
+            if known { continue }
+            let of = if lists.len() == 1 { "" } else if p.tag == "" { " of the first playlist" } else { " of ${p.name}" }
+            wanted_guides.push(Wanted { from: from[i].clone(), what: "${if from.len() == 1 { "the guide" } else { "guide ${i + 1}" }}$of", tags: [p.tag.clone()] })
+        }
+        // The others go on without it, and it keeps the channels that it had.
+        sources.push(heparin.lineup.Source { tag: p.tag.clone(), missing: list.entries.len() == 0, entries: list.entries.clone(), groups: p.groups.clone() })
     }
-    if from.len() == 0 && s.playlist != "" { r.notes.push(NO_GUIDE.clone()) }
+    if found == 0 && !own { return r }
+    for i in 0..wanted_guides.len() { if wanted_guides[i].what == "" { wanted_guides[i].what = if s.guides.len() == 1 { "the guide" } else { "guide ${i + 1}" } } }
+    let guides: Vec<Wanted> = []
+    for w in wanted_guides {
+        let file = get(w.from, w.what, folder, true, fresh, mut r.notes)
+        if file != "" { guides.push(Wanted { from: file, ..w.clone() }) }
+    }
+    if wanted_guides.len() == 0 && lists.len() > 0 { r.notes.push(NO_GUIDE.clone()) }
     let plans: Vec<heparin.folders.Plan> = []
     let until = std.sys.Clock.now() + heparin.folders.LOOK * 1000000
     let plexes = heparin.folders.plexes_of(s)
@@ -302,29 +325,40 @@ pub fn run(s: heparin.Settings, folder: str, fresh: bool, home: str) -> Report n
 
     let made = try {
         // First the channels in the guides, to find those in the playlist.
-        let finder = heparin.guide.Finder.new()
+        let finder = heparin.guide.Guides.new()
+        let listed = Set.new<str>()
         // And their names, for the page to search in.
         let stations = std.bytes.Bytes.new()
         stations.push_str("[")
         for g in guides {
-            let p = Pieces.open(g)?
+            let p = Pieces.open(g.from)?
             let scan = heparin.guide.Scan.new()
             while p.more(mut scan) {
                 loop {
                     let .Some(f) = scan.next() else { break }
                     if f.kind == .Channel {
                         let d = scan.carry.view_range(f.start, f.end)
-                        let id = heparin.guide.attribute(d, "id")
                         let names = heparin.guide.names(d)
-                        if id != "" { stations.push_str("${if stations.len() == 1 { "" } else { ",\n" }}[${std.json.encode(id)},${std.json.encode(if names.len() > 0 { names[0].clone() } else { id.clone() })}]") }
-                        finder.add(heparin.guide.Station { id, names })
+                        let id = finder.add(g.tags, heparin.guide.Station { id: heparin.guide.attribute(d, "id"), names: names.clone() })
+                        if id != "" && listed.insert(id.clone()) { stations.push_str("${if stations.len() == 1 { "" } else { ",\n" }}[${std.json.encode(id)},${std.json.encode(if names.len() > 0 { names[0].clone() } else { id.clone() })}]") }
                     }
                     continue
                 }
             }
         }
-        let l = heparin.lineup.build(list.entries, s.groups, finder, load(folder))
-        if l.channels.len() == 0 && list.entries.len() > 0 { r.notes.push("no channel is in one of the `groups` in the settings"); if !own { return r } }
+        for i in 0..sources.len() {
+            let known: Vec<str> = []
+            for e in sources[i].entries { known.push(finder.find(sources[i].tag, e.guide, e.name)) }
+            sources[i].guides = move known
+        }
+        let l = heparin.lineup.build(sources, load(folder))
+        for i in 0..sources.len() {
+            if sources[i].missing { continue }
+            let some = false
+            for c in l.channels { if c.from == sources[i].tag { some = true; break } }
+            if !some { r.notes.push(if lists.len() == 1 { "no channel is in one of the `groups` in the settings" } else { "${if sources[i].tag == "" { "the first playlist" } else { "the playlist ${lists[i].name}" }}: no channel is in one of its groups in the settings" }) }
+        }
+        if l.channels.len() == 0 && !own { return r }
         for f in s.folders { stations.push_str("${if stations.len() == 1 { "" } else { ",\n" }}[${std.json.encode(heparin.folders.guide(f))},${std.json.encode(f.name)}]") }
         if s.guide_channel { stations.push_str("${if stations.len() == 1 { "" } else { ",\n" }}[${std.json.encode(heparin.board.GUIDE)},\"Guide\"]") }
         stations.push_str("]\n")
@@ -365,17 +399,19 @@ pub fn run(s: heparin.Settings, folder: str, fresh: bool, home: str) -> Report n
             let done = Set.new<str>()
             for g in guides {
                 let here = Set.new<str>()
-                let p = Pieces.open(g)?
+                let p = Pieces.open(g.from)?
                 let scan = heparin.guide.Scan.new()
                 let some = std.bytes.Bytes.new()
                 while p.more(mut scan) {
                     loop {
                         let .Some(f) = scan.next() else { break }
                         let d = scan.carry.view_range(f.start, f.end)
-                        let id = heparin.guide.attribute(d, if f.kind == .Channel { "id" } else { "channel" })
+                        let which_one = if f.kind == .Channel { "id" } else { "channel" }
+                        let said = heparin.guide.attribute(d, which_one)
+                        let id = finder.id_of(g.tags[0], said)
                         let use_it = wanted.contains(id) && if f.kind == .Channel { named.insert(id.clone()) } else { !done.contains(id) }
                         if use_it {
-                            some.push_bytes(d)
+                            if id == said { some.push_bytes(d) } else { some.push_bytes(heparin.guide.with_attribute(d, which_one, id)) }
                             some.push_byte(10)
                             if f.kind == .Programme {
                                 r.programmes += 1
@@ -486,6 +522,20 @@ test "a packed guide that's much bigger unpacked" {
     text.push_str("</tv>\n")
     let packed = std.compress.gzip.compress(text)
     assert packed.len() < PIECE && text.len() > PIECE * 5
+    // Some guides are several packed files, one after the other.
+    let twice: Vec<u8> = []
+    for part in ["<tv>\n<programme channel=\"0\"></programme>\n", "<programme channel=\"1\"></programme>\n</tv>\n"] { let b = std.compress.gzip.compress(std.bytes.of_str(part)); for c in b { twice.push(c) } }
+    let both = Pieces.of(move twice)
+    let seen = heparin.guide.Scan.new()
+    let programmes: u64 = 0
+    while both.more(mut seen) {
+        loop {
+            let .Some(_) = seen.next() else { break }
+            programmes += 1
+            continue
+        }
+    }
+    assert programmes == 2 && seen.whole && !both.broken
     for cut in [0u64, 10, packed.len() / 2] {
         let some: Vec<u8> = []
         for c in packed[..packed.len() - cut] { some.push(c) }

@@ -70,6 +70,8 @@ pub struct Item {
     why: str = "",
     /// There are more at the same time than the provider allows.
     clash: bool = false,
+    /// How many its provider allows at once, or 0 if there's no limit.
+    allowed: u64 = 0,
 }
 
 /// A recording: being made, or finished in one way or another.
@@ -160,7 +162,9 @@ pub fn wrong_single(s: Single, now: i64) -> str {
 }
 
 /// What the plan needs to know of the channels: what's in the playlist, by its id, and which one stands for a channel of the guide.
-pub struct Known { names: Map<str, str>, guides: Map<str, str>, by_guide: Map<str, Vec<str>> }
+pub struct Known { names: Map<str, str>, guides: Map<str, str>, by_guide: Map<str, Vec<str>>,
+    /// Channels of other playlists than the first, by the playlist's tag, and how many each of those can have at once.
+    from: Map<str, str>, limits: Map<str, u64> }
 
 /// How the times of the guide are widened, in seconds, and how many channels can come at once (0: any number).
 @derive(Copy)
@@ -245,7 +249,7 @@ pub fn Book.items(b: Book, coming: [Airing], known: Known, ways: Ways, now: i64)
         // The same at the same time elsewhere.
         for m in 0..n { if out[m].rule == out[n].rule && out[m].why == "" && out[m].from == out[n].from && out[n].why == "" { out[n].why = "same" } }
     }
-    clashes(mut out, ways.streams)
+    clashes(mut out, known, ways.streams)
     out
 }
 
@@ -261,14 +265,17 @@ pub fn spare(mut items: Vec<Item>, lent: Map<str, Vec<(i64, i64)>>) {
     }
 }
 
-/// Marks those that come when all the streams that the provider allows are taken by earlier ones.
-fn clashes(mut items: Vec<Item>, streams: u64) {
-    if streams == 0 { return }
+/// Marks those that come when all the streams that their provider allows are taken by earlier ones.
+fn clashes(mut items: Vec<Item>, known: Known, first: u64) {
     for n in 0..items.len() {
+        let from = known.from.lookup(items[n].channel) ?? ""
+        let streams = if from == "" { first } else { known.limits.lookup(from) ?? 0 }
+        items[n].allowed = streams
+        if streams == 0 { continue }
         // Channels that are made here take none.
         if items[n].why != "" || heparin.folders.is_made(items[n].channel) { continue }
         let others = Set.new<str>()
-        for m in 0..n { if items[m].why == "" && !items[m].clash && items[m].ends > items[n].begins && items[m].channel != items[n].channel && !heparin.folders.is_made(items[m].channel) { others.insert(items[m].channel.clone()) } }
+        for m in 0..n { if items[m].why == "" && !items[m].clash && items[m].ends > items[n].begins && items[m].channel != items[n].channel && !heparin.folders.is_made(items[m].channel) && (known.from.lookup(items[m].channel) ?? "") == from { others.insert(items[m].channel.clone()) } }
         if others.len() >= streams { items[n].clash = true }
     }
 }
@@ -300,7 +307,7 @@ pub fn place(t: Tape, at: std.time.DateTime) -> str {
 }
 
 fn some_channels() -> Known {
-    let k = Known { names: Map.new<str, str>(), guides: Map.new<str, str>(), by_guide: Map.new<str, Vec<str>>() }
+    let k = Known { names: Map.new<str, str>(), guides: Map.new<str, str>(), by_guide: Map.new<str, Vec<str>>(), from: Map.new<str, str>(), limits: Map.new<str, u64>() }
     for (id, guide) in [("a", "one.tv"), ("b", "two.tv"), ("c", "one.tv")] { k.names.insert(id.clone(), "Channel $id"); k.guides.insert(id.clone(), guide.clone()) }
     k.by_guide.insert("one.tv", ["a", "c"])
     k.by_guide.insert("two.tv", ["b"])
@@ -343,6 +350,12 @@ test "more at once than the provider allows" {
         let b = Book { singles: [one(1, "a", 10), one(2, "b", 11), one(3, "a", 11), one(4, "c", 11), one(5, "b", 13)] }
         assert said(b.items([], some_channels(), Ways { before: 0, after: 0, streams: 2 }, 0)) == "a10 b11 a11 c11! b13"
         assert said(b.items([], some_channels(), Ways { before: 0, after: 0, streams: 1 }, 0)) == "a10 b11! a11 c11! b13"
+        // Each provider has its own limit.
+        let k = some_channels()
+        for id in ["b", "c"] { k.from.insert(id.clone(), "2") }
+        assert said(b.items([], k, Ways { before: 0, after: 0, streams: 1 }, 0)) == "a10 b11 a11 c11 b13"
+        k.limits.insert("2", 1)
+        assert said(b.items([], k, Ways { before: 0, after: 0, streams: 0 }, 0)) == "a10 b11 a11 c11! b13"
     }
 }
 

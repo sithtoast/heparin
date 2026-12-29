@@ -129,7 +129,7 @@ function tell() {
   const over = s[1] <= t, shared = p.item && p.item.why === "shared", planned = p.item && !p.item.why, does = [];
   if (over) says.push("It's over.");
   else if (p.tape) says.push("It's being recorded.");
-  else if (planned) says.push(p.item.clash ? `It will be recorded, but that's more at once than your provider allows (${shelf.streams}). It starts as soon as a channel is free.` : "It will be recorded.");
+  else if (planned) says.push(p.item.clash ? `It will be recorded, but that's more at once than your provider allows (${p.item.allowed}). It starts as soon as a channel is free.` : "It will be recorded.");
   else if (shared) says.push("It's shared with you, so it can only be watched.");
   else if (p.part) says.push(`It will be recorded with ${p.part.title || p.part.name}, ${time(p.part.from)} to ${time(p.part.to)}.`);
   else if (p.item) says.push({ skipped: "You took this one out.", had: "It's recorded already, or comes earlier.", again: "It's a repeat, so it's left out.", same: "It's recorded from another channel." }[p.item.why] || "");

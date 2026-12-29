@@ -1,7 +1,7 @@
 /// The channels as players get them.
 namespace heparin.lineup
 
-@derive(std.Json)
+@derive(std.Json, Eq)
 pub struct Channel {
     /// Stays the same as long as the provider doesn't rename the channel, even when its address changes.
     id: str,
@@ -12,6 +12,8 @@ pub struct Channel {
     /// What the guide calls it, or nothing.
     guide: str = "",
     url: str,
+    /// The tag of the playlist that it's from, which is empty for the first one.
+    from: str = "",
 }
 
 /// The number that a channel got, for when it comes back.
@@ -46,42 +48,63 @@ pub fn is_number(s: str) -> bool {
     dots < 2
 }
 
+/// The channels of one playlist, each with what the guide calls it. `groups` leaves out all others, unless it's empty.
+pub struct Source { tag: str = "", entries: Vec<heparin.m3u.Entry>, groups: Vec<str> = [], guides: Vec<str> = [], missing: bool = false }
+
 /// Gives each channel an id and a number. A number comes from the playlist, else it's the one from last time, else the
-/// next that's free. `groups` leaves out all others, unless it's empty.
-pub fn build(entries: [heparin.m3u.Entry], groups: [str], finder: heparin.guide.Finder, old: Lineup) -> Lineup {
+/// next that's free. The first playlist has the first choice, and none takes a number that a channel of another one had.
+///
+/// A playlist that's `missing` just now has the channels that it had the last time.
+pub fn build(sources: [Source], old: Lineup) -> Lineup {
     let had = Map.new<str, str>()
-    for k in old.kept { had.insert(k.id.clone(), k.number.clone()) }
-    let seen = Map.new<str, u64>()
-    let used = Set.new<str>()
-    let channels: Vec<Channel> = []
-    for e in entries {
-        let wanted = groups.len() == 0
-        for g in groups { if relay.same_word(g, e.group) { wanted = true } }
-        if !wanted { continue }
-        let key = "${e.name}\n${e.guide}"
-        let times = (seen.lookup(key) ?? 0) + 1
-        seen.insert(key.clone(), times)
-        let id = mark(if times == 1 { key } else { "$key\n$times" })
-        let number = if is_number(e.number) && used.insert(e.number.clone()) { e.number.clone() } else { "" }
-        let guide = finder.find(e.guide, e.name)
-        channels.push(Channel { id, number, name: e.name.clone(), logo: e.logo.clone(), group: e.group.clone(), guide, url: e.url.clone() })
-    }
-    for c in mut channels {
-        if c.number == "" && had.lookup(c.id) is .Some(n) { if used.insert(n.clone()) { c.number = n } }
-    }
     // A new channel doesn't get the number of one that may come back.
-    for k in old.kept { used.insert(k.number.clone()) }
+    let reserved = Set.new<str>()
+    for k in old.kept { had.insert(k.id.clone(), k.number.clone()); reserved.insert(k.number.clone()) }
+    let used = Set.new<str>()
     let next: u64 = 1
-    for c in mut channels {
-        while c.number == "" {
-            if used.insert("$next") { c.number = "$next" }
-            next += 1
+    let channels: Vec<Channel> = []
+    for s in sources {
+        let some = if s.missing { [] } else { listed(s) }
+        if s.missing { for c in old.channels { if c.from == s.tag { some.push(Channel { number: if used.contains(c.number) { "" } else { c.number.clone() }, ..c.clone() }) } } }
+        for c in mut some {
+            if c.number == "" { continue }
+            let others = s.tag != "" && reserved.contains(c.number) && (had.lookup(c.id) ?? "") != c.number
+            if others || !used.insert(c.number.clone()) { c.number = "" }
         }
-        had.insert(c.id.clone(), c.number.clone())
+        for c in mut some {
+            if c.number == "" && had.lookup(c.id) is .Some(n) { if used.insert(n.clone()) { c.number = n } }
+        }
+        for c in mut some {
+            while c.number == "" {
+                if !reserved.contains("$next") && used.insert("$next") { c.number = "$next" }
+                next += 1
+            }
+            had.insert(c.id.clone(), c.number.clone())
+        }
+        for c in some { channels.push(c.clone()) }
     }
     let kept: Vec<Kept> = []
     had.for_each() { id, number => kept.push(Kept { id: id.clone(), number: number.clone() }) }
     Lineup { channels, kept }
+}
+
+/// Those that are in one of the groups, with the numbers that the playlist gives them.
+fn listed(s: Source) -> Vec<Channel> {
+    let seen = Map.new<str, u64>()
+    let channels: Vec<Channel> = []
+    for i in 0..s.entries.len() {
+        let e = s.entries[i].clone()
+        let wanted = s.groups.len() == 0
+        for g in s.groups { if relay.same_word(g, e.group) { wanted = true } }
+        if !wanted { continue }
+        // The same channel of two playlists is two channels.
+        let key = "${if s.tag == "" { "" } else { "${s.tag}\n" }}${e.name}\n${e.guide}"
+        let times = (seen.lookup(key) ?? 0) + 1
+        seen.insert(key.clone(), times)
+        let id = mark(if times == 1 { key } else { "$key\n$times" })
+        channels.push(Channel { id, number: if is_number(e.number) { e.number.clone() } else { "" }, name: e.name.clone(), logo: e.logo.clone(), group: e.group.clone(), guide: if i < s.guides.len() { s.guides[i].clone() } else { "" }, url: e.url.clone(), from: s.tag.clone() })
+    }
+    channels
 }
 
 fn put(mut out: std.bytes.Bytes, key: str, value: str) {
@@ -108,17 +131,38 @@ pub fn playlist(l: Lineup, base: str, hls: bool = false) -> str {
 fn entry(name: str, number: str, url: str) -> heparin.m3u.Entry { heparin.m3u.Entry { name: name.clone(), number: number.clone(), url: url.clone() } }
 
 test "numbers and ids stay" {
-    let f = heparin.guide.Finder.new()
-    let first = build([entry("A", "", "http://x/1"), entry("B", "7", "http://x/2"), entry("C", "", "http://x/3"), entry("A", "7", "http://x/4")], [], f, Lineup {})
+    let first = build([Source { entries: [entry("A", "", "http://x/1"), entry("B", "7", "http://x/2"), entry("C", "", "http://x/3"), entry("A", "7", "http://x/4")] }], Lineup {})
     assert first.channels.len() == 4
     assert first.channels[0].number == "1" && first.channels[1].number == "7" && first.channels[2].number == "2" && first.channels[3].number == "3"
     assert first.channels[0].id != first.channels[3].id
     // B is gone for now, the addresses have changed, and there's a new one in front.
-    let second = build([entry("New", "", "http://y/9"), entry("C", "", "http://y/3"), entry("A", "", "http://y/1")], [], f, first)
+    let second = build([Source { entries: [entry("New", "", "http://y/9"), entry("C", "", "http://y/3"), entry("A", "", "http://y/1")] }], first)
     assert second.channels[0].number == "4" && second.channels[1].number == "2" && second.channels[2].number == "1"
     assert second.channels[2].id == first.channels[0].id && second.channels[2].url == "http://y/1"
-    let third = build([entry("B", "", "http://y/2")], [], f, second)
+    let third = build([Source { entries: [entry("B", "", "http://y/2")] }], second)
     assert third.channels[0].number == "7"
+}
+
+test "a second playlist takes nothing from the first" {
+    let one = Source { entries: [entry("A", "", "http://x/1"), entry("B", "", "http://x/2")] }
+    let alone = build([one.clone()], Lineup {})
+    // It has the same channels, and numbers that are taken.
+    let two = Source { tag: "2", entries: [entry("A", "1", "http://y/1"), entry("B", "50", "http://y/2"), entry("C", "2", "http://y/3")] }
+    let both = build([one.clone(), two.clone()], alone)
+    assert both.channels.len() == 5 && both.channels[0] == alone.channels[0] && both.channels[1] == alone.channels[1]
+    assert both.channels[2].id != both.channels[0].id && both.channels[2].from == "2" && both.channels[3].number == "50"
+    assert both.channels[2].number == "3" && both.channels[4].number == "4"
+    // The same when both are new.
+    let new = build([one.clone(), two.clone()], Lineup {})
+    for i in 0..5 { assert new.channels[i] == both.channels[i] }
+    // While the first is missing, both keep what they had. When it's taken out, its numbers wait for it.
+    let missing = build([Source { missing: true, entries: [] }, two.clone()], both)
+    for i in 0..5 { assert missing.channels[i] == both.channels[i] }
+    let less = build([two.clone()], both)
+    assert less.channels.len() == 3 && less.channels[0].number == "3" && less.channels[2].number == "4"
+    assert build([one.clone(), two.clone()], less).channels[0].number == "1"
+    // Only what's in its own groups.
+    assert build([one.clone(), Source { groups: ["News"], ..two.clone() }], alone).channels.len() == 2
 }
 
 test "the playlist for players" {

@@ -2,6 +2,13 @@
 
 What's new in each version of Heparin and its app, newest first. Both have the same number.
 
+## 0.19.0 (2026-12-29)
+
+- New: several playlists at once, also from different providers. **Settings > Channels > Add another playlist** gives each one a name, its own guide, its own groups, and how many channels its provider allows at the same time. Channels and numbers of the first one stay as they are.
+- New: with several playlists, the Channels page can show the channels of one of them, and says which one a channel is from. The same channel of another playlist can be a backup, under **Edit**.
+- When a playlist can't be read, the others go on, and it keeps the channels that it had.
+- Guides packed as `.xml.gz` worked before, but Settings didn't say so. Now it does.
+
 ## 0.18.0 (2026-12-29)
 
 - New: the pages look like an Amiga's desktop. Everything is in windows, and the Watch page has one with a clock. Long texts, such as what a show is about and the help in Settings, are in a plainer font.

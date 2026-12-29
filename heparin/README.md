@@ -44,14 +44,15 @@ Players get changes of channels when they next load the playlist. These are kept
 
 ## Settings
 
-They're in [`tv.json`](tv.json). The Settings page changes them, or you can do it by hand and start the program again. The page doesn't overwrite what was changed by hand while it was open. Only `playlist` or `folders` is needed.
+They're in [`tv.json`](tv.json). The Settings page changes them, or you can do it by hand and start the program again. The page doesn't overwrite what was changed by hand while it was open. Only `playlist`, `more_playlists` or `folders` is needed.
 
 | | |
 |---|---|
 | `playlist` | An address, or a file |
-| `guides` | A list of addresses or files, also packed with gzip. Without any, those that the playlist names |
+| `guides` | A list of addresses or files, also packed with gzip (`.xml.gz`). Without any, those that the playlist names |
 | `groups` | Only these groups of the playlist. Without any, all of them |
 | `streams` | How many channels your provider allows at once. 0 means no limit |
+| `more_playlists` | [More playlists](#several-playlists), each with `name` and `playlist`, and `guides`, `groups` and `streams` of its own. `tag` tells its channels from those of the others: the page fills it in, and it should stay |
 | `cushion` | Seconds of stream that hide an outage. Normally 4. Players are that far behind live, and a channel that nobody else watches takes that long to begin, unless the provider sends its first seconds faster. Channels that come in lumps get more by themselves, up to 20 |
 | `convert`, `mbit` | `true` turns the video into H.264 with whole pictures, at that many megabits a second |
 | `port` | Normally 8090 |
@@ -207,6 +208,16 @@ On Apple TV, going past the edge of the guide with the remote leads to earlier o
 - Channels keep their number and address, also when the provider moves them.
 - When something can't be read, or isn't complete, the last good one is used.
 
+## Several playlists
+
+**Settings > Channels > Add another playlist** adds one, from the same provider or another.
+
+- Each has its own limit of channels at the same time, for watching and recording.
+- A channel is looked for in the guide of its own playlist first, and then in the others. If two guides have the same id for different channels, the later one's gets its playlist's tag added, as in `5~2`.
+- The same channel in two playlists is two channels. One can be the backup of the other: **Channels > Edit**. While a backup is used, it still counts for the playlist of the channel it stands in for.
+- New channels never take a number that another playlist's channel has. Groups with the same name are one group.
+- If one can't be read, the others go on, and it keeps the channels that it had.
+
 ## Channels that come in lumps
 
 Some channels send several seconds at once, and then nothing for as long. The program sends them on evenly, stays further behind live for them, and keeps in `pace.json`, next to `edits.json`, how much each one needs. Only the first time that a channel is played may it stand still for a moment, until its way of sending is known.
@@ -257,6 +268,7 @@ Without a story of its own, an episode gets that of its show. Other players get 
 | `about_test.py` | What's told about shows, by a guide, `.nfo` files and a made-up Plex server, that it gets to the pages, other players and nobody else, the setting for its look, and the pages' themes |
 | `trouble_test.py` | Limits, channels that don't work, a provider that's gone, and a crash |
 | `live_test.py [keep, room, tight or taped]` | Going back in live TV, streams for phones, a full disk, making room for other channels, and recordings for phones |
+| `lists_test.py` | Several playlists: numbers, guides with the same ids, packed guides, a limit for each provider, and one that's away |
 | `log_test.py` | What the log says about breaks, and what must not be in it |
 | `lumps_test.py` | Channels that send several seconds at once and then pause |
 | `pages_test.py` | Changes and who may make them, streams for browsers, backups, and 20,000 channels |

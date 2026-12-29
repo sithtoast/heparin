@@ -6,10 +6,31 @@ let kept = null, mark = "";
 
 const lines = text => text.split("\n").map(s => s.trim()).filter(Boolean);
 
+/** The fields for one more playlist. */
+function another(p) {
+  const n = another.count = (another.count || 0) + 1, area = (v, id) => { const t = make("textarea", { id, rows: Math.min(8, Math.max(2, v.length + 1)), autocomplete: "off", autocapitalize: "none", spellcheck: "false", "aria-describedby": `${id}help` }); t.value = v.join("\n"); return t; };
+  const name = make("input", { id: `name${n}`, autocomplete: "off", maxlength: 100, value: p.name, placeholder: "Such as the provider's name" });
+  const from = make("input", { id: `from${n}`, autocomplete: "off", autocapitalize: "none", spellcheck: "false", inputmode: "url", required: "", value: p.playlist });
+  const guides = area(p.guides, `guides${n}`), groups = area(p.groups, `groups${n}`);
+  const streams = make("input", { id: `streams${n}`, type: "number", min: 0, max: 1000, step: 1, required: "", value: p.streams, "aria-describedby": `streams${n}help` });
+  const title = make("legend", { text: p.name || "Another playlist" });
+  name.addEventListener("input", () => { title.textContent = name.value.trim() || "Another playlist"; });
+  const box = make("fieldset", { class: "folder" }, title,
+    make("label", { for: name.id, text: "Name" }), name,
+    make("label", { for: from.id, text: "Playlist" }), from,
+    make("label", { for: guides.id, text: "TV guide" }), guides, make("p", { id: `${guides.id}help`, text: "Leave it empty to use the guide that this playlist names. What isn't in it is looked for in the other guides." }),
+    make("label", { for: streams.id, text: "Channels at the same time" }), streams, make("p", { id: `${streams.id}help`, text: "Counted for this playlist alone. 0 means no limit." }),
+    make("label", { for: groups.id, text: "Only these groups" }), groups, make("p", { id: `${groups.id}help`, text: "One on each line. Leave it empty for all of them." }),
+    make("button", { type: "button", text: "Remove this playlist", onclick: () => { box.remove(); changed(); $("add").focus(); } }));
+  box.what = () => ({ ...p, name: name.value.trim(), playlist: from.value.trim(), guides: lines(guides.value), groups: lines(groups.value), streams: streams.valueAsNumber });
+  return box;
+}
+
 /** What's in the fields. */
 function read() {
   // What has a page of its own stays as it is.
   const s = { ...kept, playlist: $("playlist").value.trim(), recordings: $("recordings").value.trim(), guide_music: $("guide_music").value.trim(), look: $("look").value, guide_look: $("guide_look").value, theme: $("theme").value };
+  s.more_playlists = [...$("more").children].map(b => b.what());
   for (const [k, id] of Object.entries(lists)) s[k] = lines($(id).value);
   for (const [k, id] of Object.entries(numbers)) s[k] = $(id).valueAsNumber;
   for (const [k, id] of Object.entries(checks)) s[k] = $(id).checked;
@@ -17,6 +38,7 @@ function read() {
 }
 function fill(s) {
   $("playlist").value = s.playlist; $("recordings").value = s.recordings; $("guide_music").value = s.guide_music; $("look").value = s.look; $("guide_look").value = s.guide_look; $("theme").value = s.theme;
+  $("more").replaceChildren(...s.more_playlists.map(another));
   for (const [k, id] of Object.entries(lists)) { $(id).value = s[k].join("\n"); $(id).rows = Math.min(8, Math.max(2, s[k].length + 1)); }
   for (const [k, id] of Object.entries(numbers)) $(id).value = s[k];
   for (const [k, id] of Object.entries(checks)) $(id).checked = s[k];
@@ -29,6 +51,7 @@ function changed() {
   const d = dirty();
   if (kept) dress($("theme").value);
   $("save").disabled = $("undo").disabled = !d;
+  $("groupsmore").hidden = !$("more").children.length;
   $("manage").disabled = !$("network").checked; $("guide_music").disabled = $("guide_picture").disabled = $("guide_look").disabled = !$("guide_channel").checked;
   if (d) say("");
 }
@@ -49,7 +72,7 @@ async function load() {
   $("where").hidden = !(got.addresses || []).length;
   $("where").replaceChildren(document.createTextNode("In a browser on a phone, tablet or TV, open "), ...(got.addresses || []).flatMap((a, i) => [i ? document.createTextNode(" or ") : null, make("code", { text: a })]).filter(Boolean), document.createTextNode(". Other players take the playlist from the Channels page."));
   kept = got.settings; fill(kept); say("");
-  if (!kept.playlist && !kept.folders.length) { $("result").textContent = "Put in your playlist to get your channels, or make channels of your own films under My channels."; $("playlist").focus(); } else follow();
+  if (!kept.playlist && !kept.more_playlists.length && !kept.folders.length) { $("result").textContent = "Put in your playlist to get your channels, or make channels of your own films under My channels."; $("playlist").focus(); } else follow();
 }
 
 /** Says what came of reading the playlist, and while it's at it. */
@@ -58,7 +81,7 @@ async function follow() {
   let s;
   try { s = await get("/status"); } catch { follow.timer = setTimeout(follow, 2000); return; }
   const r = s.refresh, box = $("result"), n = x => x.toLocaleString();
-  if (s.refreshing) box.replaceChildren(document.createTextNode(kept.playlist ? "Reading the playlist and the guide\u2026" : "Looking at the folders\u2026"));
+  if (s.refreshing) box.replaceChildren(document.createTextNode(kept.playlist || kept.more_playlists.length ? "Reading playlists and guides\u2026" : "Looking at the folders\u2026"));
   else {
     const all = [];
     if (r.ok) all.push(make("span", { text: `${n(r.channels + r.hidden)} channels, ${n(r.with_guide)} of the ${n(r.channels)} shown have a guide. ` }), make("a", { href: "/channels", text: "Choose channels" }));
@@ -94,5 +117,9 @@ async function save() {
 $("form").addEventListener("input", changed);
 $("form").addEventListener("submit", e => { e.preventDefault(); if (dirty()) save(); });
 $("undo").addEventListener("click", () => fill(kept));
+$("add").addEventListener("click", () => {
+  const box = another({ name: "", playlist: "", guides: [], groups: [], streams: 0, tag: "" });
+  $("more").append(box); changed(); box.querySelector("input").focus();
+});
 window.addEventListener("beforeunload", e => { if (dirty()) e.preventDefault(); });
 load();

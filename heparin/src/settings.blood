@@ -57,10 +57,26 @@ pub struct Folder {
     tag: str = "",
 }
 
+/// One more playlist, with what goes with it.
+@derive(std.Json)
+pub struct Playlist {
+    name: str = "",
+    /// An address, or a file on this computer.
+    playlist: str = "",
+    /// As in the settings, for this one.
+    guides: Vec<str> = [],
+    groups: Vec<str> = [],
+    streams: u64 = 0,
+    /// What tells its channels from those of the others. It stays when the name or the address changes.
+    tag: str = "",
+}
+
 @derive(std.Json)
 pub struct Settings {
     /// An address, or a file on this computer. Without one there are no channels yet.
     playlist: str = "",
+    /// More of them, perhaps from other providers. What's below about guides, groups and streams is about the first one.
+    more_playlists: Vec<Playlist> = [],
     /// The same for guides. Without any, those that the playlist names.
     guides: Vec<str> = [],
     /// Only these groups of the playlist, or all of them.
@@ -119,6 +135,41 @@ pub struct Settings {
 
 pub struct Wrong { why: str }
 
+/// All playlists, the first one with an empty tag.
+pub fn Settings.playlists(s: Settings) -> Vec<Playlist> {
+    let out: Vec<Playlist> = []
+    if s.playlist != "" { out.push(Playlist { playlist: s.playlist.clone(), guides: s.guides.clone(), groups: s.groups.clone(), streams: s.streams }) }
+    for i in 0..s.more_playlists.len() {
+        let p = s.more_playlists[i].clone()
+        // One that was put into the file by hand.
+        if p.tag == "" { p.tag = "${i + 2}" }
+        if p.name == "" { p.name = "Playlist ${i + 2}" }
+        out.push(p)
+    }
+    out
+}
+
+/// What reading the playlists goes by. With anything else, they don't have to be read again.
+pub fn Settings.reading(s: Settings) -> str {
+    let all = s.playlists()
+    for p in mut all { p.streams = 0; p.name = "" }
+    "${std.json.encode(s.guides)}${std.json.encode(all)}"
+}
+
+/// Gives playlists without one a name and a tag that no other has.
+pub fn Settings.name_playlists(mut s: Settings) {
+    let used = Set.new<str>()
+    for p in s.more_playlists { if p.tag != "" { used.insert(p.tag.clone()) } }
+    for i in 0..s.more_playlists.len() {
+        if s.more_playlists[i].tag == "" {
+            let n = i + 2
+            while !used.insert("$n") { n += 1 }
+            s.more_playlists[i].tag = "$n"
+        }
+        if s.more_playlists[i].name == "" { s.more_playlists[i].name = "Playlist ${i + 2}" }
+    }
+}
+
 pub fn read_settings(path: str) -> Settings needs { std.sys.Fs } fails { Wrong } {
     let text = try { std.sys.Fs.read_text(path)? } catch {
         std.sys.IoError { .. } => fail Wrong { why: "can't read $path" },
@@ -149,6 +200,16 @@ pub fn wrong(s: Settings) -> str {
     if !is_theme(s.look) { return "`look` is `amiga`, `satellite`, `hotdog`, `web`, `recorder` or `clean`" }
     if !is_look(s.guide_look) { return "`guide_look` is `amiga`, `satellite`, `hotdog`, `web` or `recorder`" }
     if !is_theme(s.theme) { return "`theme` is `amiga`, `satellite`, `hotdog`, `web`, `recorder` or `clean`" }
+    if s.more_playlists.len() > 20 { return "there can't be more than 20 `more_playlists`" }
+    let tags = Set.new<str>()
+    for p in s.playlists() {
+        if p.tag == "" { continue }
+        if p.playlist == "" { return "${p.name} needs an address or a file" }
+        if p.name.len() > 100 { return "the name of a playlist can't have more than 100 letters" }
+        for b in std.bytes.of_str(p.tag) { if !(b >= 48 && b <= 57) && !(b >= 97 && b <= 122) { return "the `tag` of ${p.name} can only have small letters and digits" } }
+        if p.tag.len() > 40 { return "the `tag` of ${p.name} is too long" }
+        if !tags.insert(p.tag.clone()) { return "two playlists have the `tag` ${p.tag}" }
+    }
     if s.library.len() > 100 { return "there can't be more than 100 folders in `library`" }
     for p in s.library { if !p.starts_with("/") && !p.starts_with("~/") { return "each folder with films and shows has to be a whole path that begins with / or ~/" } }
     if s.plex != "" && !s.plex.starts_with("http://") && !s.plex.starts_with("https://") { return "the address of Plex has to start with http:// or https://" }
@@ -211,11 +272,14 @@ fn rows(v: Vec<str>) -> str { let out: Vec<str> = []; for x in v { out.push(std.
 /// The settings as they're written into the file, a line for each.
 pub fn settings_text(s: Settings) -> str {
     let (folders, shared, tags): (Vec<str>, Vec<str>, Vec<str>) = ([], [], [])
+    let lists: Vec<str> = []
+    for x in s.more_playlists { lists.push(std.json.encode(x)) }
     for x in s.tags { tags.push(std.json.encode(x)) }
     for x in s.folders { folders.push(std.json.encode(x)) }
     for x in s.shared { shared.push(std.json.encode(x)) }
     let lines: Vec<str> = [
         "\"playlist\": ${std.json.encode(s.playlist)}", "\"guides\": ${rows(s.guides)}", "\"groups\": ${rows(s.groups)}",
+        "\"more_playlists\": ${listed(lists)}",
         "\"streams\": ${s.streams}", "\"cushion\": ${s.cushion}", "\"rewind\": ${s.rewind}", "\"convert\": ${s.convert}", "\"mbit\": ${s.mbit}",
         "\"port\": ${s.port}", "\"network\": ${s.network}", "\"manage_from_network\": ${s.manage_from_network}", "\"refresh_hours\": ${s.refresh_hours}",
         "\"recordings\": ${std.json.encode(s.recordings)}", "\"before\": ${s.before}", "\"after\": ${s.after}", "\"keep_free\": ${s.keep_free}", "\"stay_awake\": ${s.stay_awake}",
@@ -259,9 +323,31 @@ test "settings" {
 }
 
 test "settings come back as they were written" {
-    let s = Settings { playlist: "http://a/b?c=\"d\"\\", guides: ["/x y.xml", "http://é"], port: 81, network: false, streams: 3, convert: true, mbit: 5, manage_from_network: true, refresh_hours: 9, cushion: 0, rewind: 7, recordings: "~/My \"TV\"", before: 0, after: 9, keep_free: 0, stay_awake: false, guide_channel: false, guide_music: "/M \"1\"", look: "satellite", guide_look: "hotdog", theme: "recorder", folders: [Folder { path: "/a \"b\"", name: "Films", shuffle: true, number: 901 }], library: ["~/TV"], plex: "http://a:32400", plex_token: "a-B_9", shared: [heparin.plex.Friend { id: "ff11", name: "Attic \"2\"", by: "é", base: "https://b:1", token: "t", libraries: [heparin.plex.Shelf { key: "1", title: "TV", show: true }] }], tags: [Tagged { path: "/a/b", add: ["x \"y\""], not: ["Kids"] }] }
+    let s = Settings { playlist: "http://a/b?c=\"d\"\\", guides: ["/x y.xml", "http://é"], more_playlists: [Playlist { name: "Two \"2\"", playlist: "/a b.m3u", guides: ["/g.xml.gz"], groups: ["é"], streams: 4, tag: "2" }], port: 81, network: false, streams: 3, convert: true, mbit: 5, manage_from_network: true, refresh_hours: 9, cushion: 0, rewind: 7, recordings: "~/My \"TV\"", before: 0, after: 9, keep_free: 0, stay_awake: false, guide_channel: false, guide_music: "/M \"1\"", look: "satellite", guide_look: "hotdog", theme: "recorder", folders: [Folder { path: "/a \"b\"", name: "Films", shuffle: true, number: 901 }], library: ["~/TV"], plex: "http://a:32400", plex_token: "a-B_9", shared: [heparin.plex.Friend { id: "ff11", name: "Attic \"2\"", by: "é", base: "https://b:1", token: "t", libraries: [heparin.plex.Shelf { key: "1", title: "TV", show: true }] }], tags: [Tagged { path: "/a/b", add: ["x \"y\""], not: ["Kids"] }] }
     let text = settings_text(s)
     assert std.json.encode(std.json.decode<Settings>(text)?) == std.json.encode(s)
-    assert text.lines().len() == 42
+    assert text.lines().len() == 45
     assert wrong(s) == "" && wrong(Settings { port: 0 }) != "" && wrong(Settings { port: 70000 }) != "" && wrong(Settings { refresh_hours: 0 }) != "" && wrong(Settings { cushion: 61 }) != "" && wrong(Settings { rewind: 721 }) != "" && wrong(Settings { recordings: "films" }) != "" && wrong(Settings { after: 181 }) != "" && wrong(Settings { guide_music: "songs" }) != "" && wrong(Settings { look: "Amiga" }) != "" && wrong(Settings { guide_look: "clean" }) != "" && wrong(Settings { theme: "pink" }) != "" && wrong(Settings { theme: "clean" }) == "" && wrong(Settings { look: "clean", guide_look: "web" }) == "" && wrong(Settings { library: ["TV"] }) != "" && wrong(Settings { plex: "a:1" }) != "" && wrong(Settings { plex_token: "a\"\nurl" }) != ""
+}
+
+test "more playlists" {
+    // By hand, with only what's needed.
+    let s = std.json.decode<Settings>("{\"playlist\": \"/a\", \"more_playlists\": [{\"playlist\": \"/b\"}, {\"playlist\": \"/c\", \"name\": \"Three\", \"streams\": 2}]}")?
+    let all = s.playlists()
+    assert wrong(s) == "" && all.len() == 3 && all[0].tag == "" && all[1].tag == "2" && all[1].name == "Playlist 2" && all[2].tag == "3" && all[2].streams == 2
+    // Naming them leaves them what they are, and one that's gone leaves its tag to the next.
+    s.name_playlists()
+    assert s.more_playlists[0].tag == "2" && s.more_playlists[1].tag == "3" && s.more_playlists[0].name == "Playlist 2"
+    s.more_playlists = [s.more_playlists[1].clone(), Playlist { playlist: "/d" }]
+    s.name_playlists()
+    assert s.more_playlists[0].tag == "3" && s.more_playlists[1].tag == "4" && s.more_playlists[1].name == "Playlist 3"
+    let was = s.reading()
+    s.more_playlists[0].streams = 9
+    s.more_playlists[0].name = "x"
+    assert s.reading() == was
+    s.more_playlists[0].guides = ["/g"]
+    assert s.reading() != was
+    assert wrong(Settings { more_playlists: [Playlist { name: "x" }] }) != "" && wrong(Settings { more_playlists: [Playlist { playlist: "/a", tag: "3" }, Playlist { playlist: "/b" }] }) != "" && wrong(Settings { more_playlists: [Playlist { playlist: "/a", tag: "A" }] }) != ""
+    // Without a first one, the others still count.
+    assert (Settings { more_playlists: [Playlist { playlist: "/a" }] }).playlists().len() == 1
 }

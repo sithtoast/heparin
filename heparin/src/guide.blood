@@ -164,6 +164,23 @@ fn numbered(name: str) -> str {
 
 /// The value of an attribute in the tag that `d` begins with.
 pub fn attribute(d: [u8], name: str) -> str {
+    let .Some((from, to)) = value_of(d, name) else { return "" }
+    plain(text_of(d[from..to]))
+}
+
+/// `d` with another value for that attribute, if it has one.
+pub fn with_attribute(d: [u8], name: str, value: str) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(d.len() + value.len())
+    if value_of(d, name) is .Some((from, to)) {
+        out.push_bytes(d[..from])
+        out.push_str(written(value).replace("'", "&apos;"))
+        out.push_bytes(d[to..])
+    } else { out.push_bytes(d) }
+    out
+}
+
+/// Where the value of an attribute is, without its quotes.
+fn value_of(d: [u8], name: str) -> Option<(u64, u64)> {
     let end = tag_end(d, 0) ?? d.len()
     let i: u64 = 0
     let from: u64 = 0
@@ -174,7 +191,7 @@ pub fn attribute(d: [u8], name: str) -> str {
             // Before the quote: the name, `=`, and perhaps spaces.
             let stop = i
             while stop > from && (d[stop - 1] <= 32 || d[stop - 1] == 61) { stop -= 1 }
-            if stop - from == name.len() && begins(d, from, name) { return plain(text_of(d[i + 1..close])) }
+            if stop - from == name.len() && begins(d, from, name) { return .Some((i + 1, close)) }
             i = close + 1
             from = i
         } else {
@@ -182,7 +199,7 @@ pub fn attribute(d: [u8], name: str) -> str {
             if c <= 32 && (from + 1 == i || d[i - 2] != 61) && !(i < end && (d[i] == 61 || d[i] <= 32)) { from = i }
         }
     }
-    ""
+    .None
 }
 
 /// The names of a channel in a guide.
@@ -440,6 +457,89 @@ pub fn Finder.find(f: Finder, id: str, name: str) -> str {
     }
     if f.names.lookup(bare(name)) is .Some(g) { return g }
     f.rough.lookup(barest(name)) ?? ""
+}
+
+/// Whether an id is only a number, which other guides may have for something else.
+fn is_count(id: str) -> bool { for c in std.bytes.of_str(id) { if c < 48 || c > 57 { return false } }; id != "" }
+
+/// The channels in the guides of all playlists. Each playlist looks in its own guides first.
+pub struct Guides {
+    /// The playlists that have guides, by their tags.
+    tags: Vec<str>,
+    finders: Vec<Finder>,
+    /// Which playlist's guide had an id first, and the names there.
+    first: Map<str, (str, Vec<str>)>,
+    /// Two guides can have the same id for different channels. The later one then goes by another: `tag`, a line break and the
+    /// id lead to that.
+    others: Map<str, str>,
+}
+
+pub fn Guides.new() -> Guides { Guides { tags: [], finders: [], first: Map.new<str, (str, Vec<str>)>(), others: Map.new<str, str>() } }
+
+/// Adds a channel from a guide that these playlists have. Returns the id that it goes by.
+pub fn Guides.add(mut g: Guides, tags: [str], s: Station) -> str {
+    if s.id == "" || tags.len() == 0 { return "" }
+    let id = g.id_of(tags[0], s.id)
+    let names: Vec<str> = []
+    for n in s.names { let b = bare(n); if b != "" { names.push(b) } }
+    let had = false
+    let other = false
+    if g.first.get_view(s.id) is .Some(f) {
+        had = true
+        if f.0 != tags[0] {
+            let same = false
+            for i in 0..f.1.len() { if names.contains(f.1[i]) { same = true } }
+            // Without names there's only the id to go by.
+            other = !same && ((names.len() > 0 && f.1.len() > 0) || is_count(s.id))
+        }
+    }
+    if !had { g.first.insert(s.id.clone(), (tags[0].clone(), move names)) }
+    if other && id == s.id {
+        id = "${s.id}~${tags[0]}"
+        for t in tags { g.others.insert("$t\n${s.id}", id.clone()) }
+    }
+    for t in tags {
+        let at: Option<u64> = .None
+        for i in 0..g.tags.len() { if g.tags[i] == t { at = .Some(i) } }
+        if at.is_none() { g.tags.push(t.clone()); g.finders.push(Finder.new()) }
+        let i = at ?? g.tags.len() - 1
+        g.finders[i].add(s)
+    }
+    id
+}
+
+/// What an id in a guide of this playlist goes by.
+pub fn Guides.id_of(g: Guides, tag: str, id: str) -> str {
+    if g.others.len() == 0 { return id.clone() }
+    g.others.lookup("$tag\n$id") ?? id.clone()
+}
+
+/// What a channel of this playlist goes by in the guides, or nothing.
+pub fn Guides.find(g: Guides, tag: str, id: str, name: str) -> str {
+    for i in 0..g.tags.len() { if g.tags[i] == tag { let found = g.finders[i].find(id, name); if found != "" { return g.id_of(tag, found) } } }
+    for i in 0..g.tags.len() {
+        if g.tags[i] == tag { continue }
+        let found = g.finders[i].find(if is_count(id) { "" } else { id.clone() }, name)
+        if found != "" { return g.id_of(g.tags[i], found) }
+    }
+    ""
+}
+
+test "guides of several playlists" {
+    let g = Guides.new()
+    assert g.add([""], Station { id: "5", names: ["News"] }) == "5" && g.add([""], Station { id: "one.uk", names: ["One"] }) == "one.uk"
+    // The same number for something else, the same channel, and one that only this guide has.
+    assert g.add(["2", "3"], Station { id: "5", names: ["Sport"] }) == "5~2" && g.add(["2", "3"], Station { id: "one.uk", names: ["ONE", "1"] }) == "one.uk" && g.add(["2", "3"], Station { id: "6", names: ["Films"] }) == "6"
+    assert g.find("", "5", "News") == "5" && g.find("2", "5", "Sport") == "5~2" && g.find("3", "5", "x") == "5~2" && g.id_of("2", "5") == "5~2" && g.id_of("", "5") == "5" && g.id_of("2", "6") == "6"
+    // What its own guides don't have can be in those of others, but not by a number.
+    assert g.find("", "gone", "Films HD") == "6" && g.find("", "6", "Something") == "" && g.find("4", "ONE.UK", "x") == "one.uk" && g.find("4", "5", "Sport") == "5~2"
+}
+
+test "another value for an attribute" {
+    let d = std.bytes.of_str("<programme start=\"1\" channel = '5' stop=\"2\"><title channel=\"5\">x</title></programme>")
+    let out = with_attribute(d, "channel", "a&\"'~2")
+    assert attribute(out.view_of(), "channel") == "a&\"'~2" && attribute(out.view_of(), "stop") == "2" && attribute(out.view_of(), "start") == "1"
+    assert (with_attribute(d, "gone", "x").to_str() ?? "").len() == d.len()
 }
 
 test "a guide in pieces" {

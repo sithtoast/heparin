@@ -134,10 +134,12 @@ fn Front.open_shelf(mut f: Front) needs { std.sys.Fs, std.sys.Stdio } fails { st
 }
 
 fn Front.known(f: Front) -> heparin.plan.Known {
-    let k = heparin.plan.Known { names: Map.new<str, str>(), guides: Map.new<str, str>(), by_guide: Map.new<str, Vec<str>>() }
+    let k = heparin.plan.Known { names: Map.new<str, str>(), guides: Map.new<str, str>(), by_guide: Map.new<str, Vec<str>>(), from: Map.new<str, str>(), limits: Map.new<str, u64>() }
+    for p in f.settings.playlists() { if p.tag != "" { k.limits.insert(p.tag.clone(), p.streams) } }
     for i in 0..f.rows.len() {
         let c = f.rows[i].now
         k.names.insert(c.id.clone(), c.name.clone())
+        if c.from != "" { k.from.insert(c.id.clone(), c.from.clone()) }
         if c.guide == "" { continue }
         k.guides.insert(c.id.clone(), c.guide.clone())
         if f.rows[i].hidden { continue }
