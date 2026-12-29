@@ -1,1 +1,1 @@
-{ "name": "Heparin", "short_name": "Heparin", "start_url": "/", "display": "standalone", "background_color": "#101216", "theme_color": "#101216", "icons": [{ "src": "/icon.png", "sizes": "180x180", "type": "image/png" }] }
+{ "name": "Heparin", "short_name": "Heparin", "start_url": "/", "display": "standalone", "background_color": "#0055aa", "theme_color": "#ffffff", "icons": [{ "src": "/icon.png", "sizes": "180x180", "type": "image/png" }] }

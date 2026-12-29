@@ -23,6 +23,16 @@ async function get(path) {
   return r.json();
 }
 
+/** How the pages look. The program writes the theme into each page, so it's there from the start. */
+function dress(theme) {
+  document.documentElement.dataset.theme = theme;
+  let m = document.querySelector("meta[name=theme-color]"); if (!m) { m = make("meta", { name: "theme-color" }); document.head.append(m); }
+  m.content = getComputedStyle(document.querySelector(".top")).backgroundColor;
+}
+dress(document.documentElement.dataset.theme);
+// The corner of a window that's in front closes it. It comes last, so that a form begins with its first field.
+for (const d of document.querySelectorAll("dialog")) d.append(make("button", { type: "button", class: "shut", "aria-label": "Close", onclick: () => d.close() }));
+
 const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const time = t => clock.format(new Date(t * 1000));
 

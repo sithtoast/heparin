@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="amiga">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -12,31 +12,35 @@
 </head>
 <body class="manage">
 <header class="top">
-  <span class="brand">Heparin</span>
+  <span class="brand" aria-hidden="true">Heparin</span>
   <nav aria-label="Pages"><a href="/">Watch</a><a href="/guide">Guide</a><a href="/recordings">Recordings</a><a href="/channels" aria-current="page">Channels</a><a href="/mine" id="mine" hidden>My channels</a><a href="/settings" id="settings" hidden>Settings</a><a href="/log" id="log" hidden>Log</a></nav>
 </header>
-<main>
-  <p class="locked" id="locked" hidden>Channels can only be changed on the computer that this program runs on. To allow it from here as well, turn on “Let them change channels” in the settings on that computer.</p>
+<main class="choosing">
+  <p class="locked win" id="locked" hidden>Channels can only be changed on the computer that this program runs on. To allow it from here as well, turn on “Let them change channels” in the settings on that computer.</p>
   <div id="work" hidden>
-    <div class="head">
-      <div>
-        <h1>Channels</h1>
-        <p class="counts" id="counts"></p>
-      </div>
-      <button id="refresh">Read again</button>
-    </div>
-    <ul class="notes" id="notes" hidden></ul>
+    <ul class="notes win" id="notes" hidden></ul>
+    <div class="beside">
+    <section class="win" aria-labelledby="playershead">
+    <div class="wbar"><h2 id="playershead">For players</h2></div>
     <dl class="addresses">
       <div><dt>Playlist for players</dt><dd><code id="playlist"></code><button data-copy="playlist">Copy</button></dd></div>
       <div><dt>Playlist that can pause and go back (HLS)</dt><dd><code id="hls"></code><button data-copy="hls">Copy</button></dd></div>
       <div><dt>Guide for players</dt><dd><code id="guide"></code><button data-copy="guide">Copy</button></dd></div>
     </dl>
+    </section>
+    <section class="win" aria-labelledby="groupshead">
+    <div class="wbar"><h2 id="groupshead">Groups</h2></div>
     <details class="groups" id="groups">
-      <summary>Groups <span id="groupcount"></span></summary>
+      <summary>Choose groups <span id="groupcount"></span></summary>
       <p>A hidden group also hides channels that are added to it later.</p>
       <div class="row"><button id="allgroups">Show all groups</button><button id="nogroups">Hide all groups</button></div>
       <ul id="grouplist"></ul>
     </details>
+    </section>
+    </div>
+    <section class="win all">
+    <div class="wbar"><h1>Channels</h1></div>
+    <div class="head"><p class="counts" id="counts"></p><button id="refresh">Read again</button></div>
     <div class="bar">
       <input id="search" type="search" placeholder="Search channels" aria-label="Search channels" autocomplete="off">
       <select id="group" aria-label="Group"></select>
@@ -57,11 +61,12 @@
       </span>
     </div>
     <div class="list" id="list"></div>
+    </section>
   </div>
 </main>
 <dialog id="edit" aria-labelledby="edittitle">
+  <div class="wbar"><h2 id="edittitle"></h2></div>
   <form method="dialog" id="form">
-    <h2 id="edittitle"></h2>
     <label>Name <input id="ename" maxlength="200" autocomplete="off"></label>
     <label>Group <input id="egroup" maxlength="200" list="allgroupnames" autocomplete="off"></label>
     <datalist id="allgroupnames"></datalist>

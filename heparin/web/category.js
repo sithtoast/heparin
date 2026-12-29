@@ -62,7 +62,8 @@ function acts() {
 /** Shows a window with some fields. `done` does the work when its button is pressed, and says what to tell. */
 function ask(title, button, inside, done) {
   const wrong = make("p", { class: "wrong", role: "alert" }), ok = button && make("button", { class: "main", text: button });
-  $("oneform").replaceChildren(make("h2", { id: "onename", text: title }), ...inside, wrong, make("div", { class: "buttons" }, make("button", { type: "button", text: button ? "Cancel" : "Close", onclick: () => $("one").close() }), ok));
+  $("onename").textContent = title;
+  $("oneform").replaceChildren(...inside, wrong, make("div", { class: "buttons" }, make("button", { type: "button", text: button ? "Cancel" : "Close", onclick: () => $("one").close() }), ok));
   $("oneform").onsubmit = async e => {
     e.preventDefault(); if (!ok || ok.disabled) return;
     ok.disabled = true; wrong.textContent = "";

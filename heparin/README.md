@@ -19,9 +19,11 @@ To try the pages without a provider, `python3 heparin/test/demo.py` makes up som
 
 ## The pages
 
+They look like an Amiga's desktop, with everything in windows and long texts in a plainer font. **Settings > These pages** has other themes (`theme`): Hot Dog Stand, Satellite box, Web on TV, Early recorder, and Clean, which is plain and goes by the device's light or dark mode. The theme is for all pages on every device. [What's on over the picture](#what-it-says-about-shows) and the [guide channel](#the-guide-channel) have looks of their own.
+
 **Watch** plays any channel in the browser, with what's on now and next. Video that browsers can't play (MPEG-2, HEVC, interlaced) is converted, and so is sound other than AAC; the rest stays as it is. It reconnects by itself. You can pause live TV and [go back in it](#pausing-and-going-back).
 
-Below the picture it says [which episode is on](#what-it-says-about-shows). In full screen a small panel says it over the picture for some seconds when something begins. **Info** or the `i` key brings it up at any time, with what it's about, and puts it away again.
+The buttons are below the picture, or over it in full screen and on a phone. Below that it says [which episode is on](#what-it-says-about-shows). In full screen a small panel says it over the picture for some seconds when something begins. **Info** or the `i` key brings it up at any time, with what it's about, and puts it away again.
 
 **Guide** has all channels by time, up to two weeks ahead as far as your guide goes. Choose a show to read what it's about, and to record it or every episode. What's planned has a ring, and what's being recorded a dot. The arrow keys go from show to show, and the search finds what's on in the next hours.
 
@@ -65,6 +67,7 @@ They're in [`tv.json`](tv.json). The Settings page changes them, or you can do i
 | `guide_music` | A folder with MP3 files to play on it. Without one it's silent |
 | `guide_picture` | `false` leaves out the live picture on it |
 | `look` | How [what's on](#what-it-says-about-shows) is shown over the picture: `amiga`, `satellite`, `hotdog`, `web`, `recorder` or `clean` |
+| `theme` | How these pages look: `amiga`, `satellite`, `hotdog`, `web`, `recorder` or `clean` |
 | `folders` | Folders with films that are [channels](#channels-from-folders), each with `path`, `name`, `number`, `shuffle` for no particular order, and `turns` for shows that take turns, with `run` episodes of each in a row. With both, the turns come in another order each round. Also `more` folders, `slots` with [blocks](#channels-from-folders) (`show`, or `name` and `shows` with their own `order` and `run`; `days`, `start` and `length` in minutes, `only`), `every` for round starting times, `trailers` for the folder with ads, `breaks` and `break_length` in minutes, `logo`, and `corner` to show that in the picture |
 | `library` | Folders with your films and shows, to look for [suggestions](#suggestions) |
 | `plex`, `plex_token` | The address of your Plex server, and what it lets Heparin in with. [Signing in](#plex) fills them in |
@@ -251,7 +254,7 @@ Without a story of its own, an episode gets that of its show. Other players get 
 | `schedule_test.py [plan, play or guide]` | Times for shows, blocks, marathons, ads between and inside films, logos, and the live picture in the guide |
 | `library_test.py` | Suggestions from folders, `.nfo` files and a made-up Plex server, pictures, tags of your own, shows that take turns, and channels of single films |
 | `plex_test.py [play, drop, share, away, slow or refused]` | Signing in with a made-up plex.tv, films from a made-up server, where the token must not be, and a server that drops out. Then what someone else shares: only what's chosen, one at a time, never recorded, and what happens when it's slow, away, somewhere else, or can't send a file. Also that a slow server is never blamed on a film |
-| `about_test.py` | What's told about shows, by a guide, `.nfo` files and a made-up Plex server, that it gets to the pages, other players and nobody else, and the setting for its look |
+| `about_test.py` | What's told about shows, by a guide, `.nfo` files and a made-up Plex server, that it gets to the pages, other players and nobody else, the setting for its look, and the pages' themes |
 | `trouble_test.py` | Limits, channels that don't work, a provider that's gone, and a crash |
 | `live_test.py [keep, room, tight or taped]` | Going back in live TV, streams for phones, a full disk, making room for other channels, and recordings for phones |
 | `log_test.py` | What the log says about breaks, and what must not be in it |
@@ -269,4 +272,4 @@ Some tests reach the program at this computer's address at home. When a firewall
 
 ## Changing the pages
 
-They're in `web`. `python3 heparin/web/pack.py` puts them into `src/web.blood`, and then it needs building again. It also makes `letters.ttf` for the pages and the app from the guide channel's letters in `src/letters.blood`, by way of `web/letters.py`. `apple/icon.swift` draws the icon.
+They're in `web`. `python3 heparin/web/pack.py` puts them into `src/web.blood`, and then it needs building again. It also makes `letters.ttf` for the pages and the app from the guide channel's letters in `src/letters.blood`, by way of `web/letters.py`. The themes are at the top of `web/style.css`, each a list of colors, fonts and widths. `apple/icon.swift` draws the icon.

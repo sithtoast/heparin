@@ -74,9 +74,9 @@ try:
     check(post("/api/edit", {"ids": [ID], "name": "What's on"})[0] == 200 and post("/api/move", {"id": ID, "number": "99"})[0] == 200 and list(s.ids())[-1] == "What's on", "its name and number can be changed", list(s.ids()))
     check(settings(guide_channel=False)[0] == 200 and "What's on" not in s.ids() and wait(lambda: b"heparin.guide" not in s.get("/guide.xml")[1]), "it can be turned off")
     check(settings(guide_channel=True, guide_music="")[0] == 200 and "What's on" in s.ids() and wait(lambda: b"heparin.guide" in s.get("/guide.xml")[1]), "and on again, as it was")
-    # Each look, while someone watches.
-    v = Viewer(s, G, 26, D + "/l.ts"); time.sleep(3)
-    for k in ("hotdog", "satellite", "web", "recorder"): check(settings(guide_look=k)[0] == 200, "the look " + k); time.sleep(4)
+    # Each look, while someone watches. The channel reads the setting every 5 seconds, so a look that's gone sooner may not show.
+    v = Viewer(s, G, 32, D + "/l.ts"); time.sleep(3)
+    for k in ("hotdog", "satellite", "web", "recorder"): check(settings(guide_look=k)[0] == 200, "the look " + k); time.sleep(5.5)
     v.join(); f = look(D + "/l.ts"); mean = lambda x: sum(x[::97]) / (len(x) / 97); bars = [mean(part(x, 0, 6, W, 20)) for x in f[::30]]; kinds = [bars[0]]
     for b in bars:
         if abs(b - kinds[-1]) > 2.5: kinds.append(b)

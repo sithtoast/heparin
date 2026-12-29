@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="amiga">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -12,16 +12,18 @@
 </head>
 <body class="manage">
 <header class="top">
-  <span class="brand">Heparin</span>
+  <span class="brand" aria-hidden="true">Heparin</span>
   <nav aria-label="Pages"><a href="/">Watch</a><a href="/guide">Guide</a><a href="/recordings">Recordings</a><a href="/channels">Channels</a><a href="/mine">My channels</a><a href="/settings" aria-current="page">Settings</a><a href="/log">Log</a></nav>
 </header>
 <main class="narrow">
-  <p class="locked" id="locked" hidden>Settings can only be seen and changed on the computer that this program runs on, at an address that starts with <code>http://127.0.0.1</code>. They hold your provider's address, which often has your password in it.</p>
+  <p class="locked win" id="locked" hidden>Settings can only be seen and changed on the computer that this program runs on, at an address that starts with <code>http://127.0.0.1</code>. They hold your provider's address, which often has your password in it.</p>
   <form id="form" class="settings" hidden novalidate>
-    <h1>Settings</h1>
-    <ul class="notes" id="notes" hidden></ul>
-    <section>
-      <h2>Channels</h2>
+    <h1 class="unseen">Settings</h1>
+    <ul class="notes win" id="notes" hidden></ul>
+    <div class="panes">
+    <section class="win">
+      <div class="wbar"><h2>Channels</h2></div>
+      <div class="wbody">
       <label for="playlist">Playlist</label>
       <input id="playlist" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="url" aria-describedby="playlisthelp">
       <p id="playlisthelp">The M3U address from your provider, or the path of a file on this computer.</p>
@@ -32,9 +34,11 @@
       <input id="streams" type="number" min="0" max="1000" step="1" required aria-describedby="streamshelp">
       <p id="streamshelp">How many your provider allows. 0 means no limit.</p>
       <p class="found-now" id="result" role="status"></p>
+      </div>
     </section>
-    <section>
-      <h2>Watching</h2>
+    <section class="win">
+      <div class="wbar"><h2>Watching</h2></div>
+      <div class="wbody">
       <label for="cushion">Delay in seconds</label>
       <input id="cushion" type="number" min="0" max="60" step="1" required aria-describedby="cushionhelp">
       <p id="cushionhelp">Hides dropouts of up to about this long. You're that much further behind live, and channels take that long to start. Channels that come unevenly get more by themselves, up to 20 seconds.</p>
@@ -56,9 +60,26 @@
       <label for="mbit">Megabits a second when converting</label>
       <input id="mbit" type="number" min="0" max="200" step="1" required aria-describedby="mbithelp">
       <p id="mbithelp">0 picks it by the size of the picture.</p>
+      </div>
     </section>
-    <section>
-      <h2>Guide channel</h2>
+    <section class="win">
+      <div class="wbar"><h2>These pages</h2></div>
+      <div class="wbody">
+      <label for="theme">Theme</label>
+      <select id="theme" aria-describedby="themehelp">
+        <option value="amiga">Amiga</option>
+        <option value="hotdog">Hot Dog Stand</option>
+        <option value="satellite">Satellite box</option>
+        <option value="web">Web on TV</option>
+        <option value="recorder">Early recorder</option>
+        <option value="clean">Clean</option>
+      </select>
+      <p id="themehelp">For all of these pages, on every device that opens them. You see it here at once, and it stays once you save. What's on over the picture and the guide channel each have a look of their own.</p>
+      </div>
+    </section>
+    <section class="win">
+      <div class="wbar"><h2>Guide channel</h2></div>
+      <div class="wbody">
       <label class="check"><input type="checkbox" id="guide_channel" aria-describedby="guidechannelhelp"> Show a channel with what's on</label>
       <p id="guidechannelhelp">All your channels go by with what they show, as on old cable TV. This computer makes it, so it doesn't count as one of your provider's. Its name and number can be changed on the Channels page.</p>
       <label for="guide_look">Its look</label>
@@ -75,9 +96,11 @@
       <label for="guide_music">Folder with music for it</label>
       <input id="guide_music" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="No music" aria-describedby="guidemusichelp">
       <p id="guidemusichelp">MP3 files in it and in the folders inside it are played in no particular order. Leave it empty for silence.</p>
+      </div>
     </section>
-    <section>
-      <h2>Recording</h2>
+    <section class="win">
+      <div class="wbar"><h2>Recording</h2></div>
+      <div class="wbody">
       <label for="recordings">Folder</label>
       <input id="recordings" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="~/Movies/TV recordings" aria-describedby="recordingshelp">
       <p id="recordingshelp">Leave it empty for the usual one. Another disk works too, for example <code>/Volumes/My disk/TV</code>. Recordings that are there already stay where they are.</p>
@@ -91,18 +114,21 @@
       <p id="afterhelp">For shows from the guide, which often begin or end a little off.</p>
       <label class="check"><input type="checkbox" id="stay_awake" aria-describedby="awakehelp"> Keep this Mac awake for recordings</label>
       <p id="awakehelp">While it records, and when something is planned in the next 24 hours. The display may still turn off. Closing a laptop's lid puts it to sleep anyway.</p>
+      </div>
     </section>
-    <section>
-      <h2>Other devices at home</h2>
+    <section class="win">
+      <div class="wbar"><h2>Other devices at home</h2></div>
+      <div class="wbody">
       <label class="check"><input type="checkbox" id="network" aria-describedby="networkhelp"> Let them watch</label>
       <p id="networkhelp">There's no password: everyone on your network can watch.</p>
       <p id="where" hidden></p>
       <label class="check"><input type="checkbox" id="manage"> Let them change channels and recordings</label>
       <p>That covers the Channels and Recordings pages. Settings stay on this computer.</p>
+      </div>
     </section>
-    <details>
-      <summary>More</summary>
-      <div>
+    <details class="win">
+      <summary class="wbar"><h2>More</h2></summary>
+      <div class="wbody">
       <label for="groups">Only these groups of the playlist</label>
       <textarea id="groups" rows="2" autocomplete="off" spellcheck="false" aria-describedby="groupshelp"></textarea>
       <p id="groupshelp">One on each line, written as in the playlist. The others are left out completely. To only hide groups, use the Channels page.</p>
@@ -113,8 +139,12 @@
       <p id="porthelp">The number at the end of this program's address. When you change it, players need the new address.</p>
       </div>
     </details>
-    <p class="file">Kept in <code id="file"></code><br>Heparin <span id="version"></span></p>
-    <div class="save">
+    <section class="win">
+      <div class="wbar"><h2>About</h2></div>
+      <p class="wbody file">Heparin <span id="version"></span><br>Settings are kept in <code id="file"></code></p>
+    </section>
+    </div>
+    <div class="save win">
       <p id="says" role="status"></p>
       <button type="button" id="undo" disabled>Undo</button>
       <button type="submit" class="main" id="save" disabled>Save</button>

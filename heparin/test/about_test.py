@@ -1,7 +1,7 @@
 """Tests what's told about shows: by a provider's guide, by `.nfo` files, and by a made-up Plex server. All of it has to get to the
 pages, to the guide for other players, and to who may see its pictures. It needs FFmpeg. With `stay` it goes on, to look at the pages
 and the app; HOME_TOO=1 lets other devices at home in."""
-import datetime, json, os, shutil, signal, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
+import datetime, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
 import xml.etree.ElementTree as X
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from provider import Heparin, at_home
@@ -112,13 +112,18 @@ try:
         g = json.loads(s.get("/api/settings")[1]); post("/api/settings", {"mark": g["mark"], "settings": {**g["settings"], "look": "hotdog"}})
         check(wait(lambda: chosen() == "hotdog", 10), "Hot Dog Stand", chosen())
         g = json.loads(s.get("/api/settings")[1])
-        for bad_one in ({"look": "pink"}, {"guide_look": "clean"}):
+        for bad_one in ({"look": "pink"}, {"guide_look": "clean"}, {"theme": "pink"}):
             try: post("/api/settings", {"mark": g["mark"], "settings": {**g["settings"], **bad_one}}); no = False
             except urllib.error.HTTPError as e: no = e.code == 400
             check(no and chosen() == "hotdog", "one that there isn't")
         for new in ("web", "recorder"):
             g = json.loads(s.get("/api/settings")[1]); post("/api/settings", {"mark": g["mark"], "settings": {**g["settings"], "look": new}})
             check(wait(lambda: chosen() == new, 10), "the look " + new, chosen())
+        dressed = lambda: [re.search(r'<html lang="en" data-theme="([a-z]+)">', s.get(p)[1].decode())[1] for p in ("/", "/guide", "/recordings", "/channels", "/mine", "/category", "/settings", "/log")]
+        check(set(dressed()) == {"amiga"}, "the pages are an Amiga at first", dressed())
+        for new in ("hotdog", "clean"):
+            g = json.loads(s.get("/api/settings")[1]); post("/api/settings", {"mark": g["mark"], "settings": {**g["settings"], "theme": new}})
+            check(wait(lambda: set(dressed()) == {new}, 10) and chosen() == "recorder", "all pages have the theme " + new, dressed())
     check(TOKEN.encode() not in b"".join(s.get(u)[1] for u in ("/status", "/api/soon", "/guide.xml", "/api/shows/" + ch["Toons"]["id"], "/api/log")), "the token is in none of it")
     if STAY: print(f"http://127.0.0.1:{s.port}/#{ch['Toons']['id']}", {k: v["id"] for k, v in ch.items()}, flush=True); time.sleep(3600)
 finally:

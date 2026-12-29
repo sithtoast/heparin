@@ -275,6 +275,9 @@ pub fn Front.status(f: Front) -> str {
     "{\"version\":\"${heparin.VERSION}\",\"channels\":${f.shown},\"hidden\":${f.rows.len() - f.shown},\"refreshing\":${f.job.len() > 0},\"refresh\":${std.json.encode(f.report)},\"running\":[${std.text.join(running, ",")}],\"kept\":[${std.text.join(kept, ",")}]}\n"
 }
 
+/// A page with its theme, so that it looks right from the first moment. The files have `amiga`.
+fn dressed(body: str, theme: str) -> str { body.replace("<html lang=\"en\" data-theme=\"amiga\">", "<html lang=\"en\" data-theme=\"$theme\">") }
+
 /// One of this program's own pages. They load nothing from elsewhere but the channels' pictures.
 fn page(mut c: Client, kind: str, body: str, head_only: bool) {
     c.stage = .Answer
@@ -885,33 +888,33 @@ fn Front.reply(mut f: Front, mut c: Client, now: u64) needs { std.sys.Fs, std.sy
     c.agent = heparin.log.clean(relay.header(text, "user-agent") ?? "no name", 150)
 
     if path == "/" {
-        page(mut c, "text/html", heparin.web.WATCH, head_only)
+        page(mut c, "text/html", dressed(heparin.web.WATCH, f.settings.theme), head_only)
     } else if path == "/channels" {
-        page(mut c, "text/html", heparin.web.MANAGE, head_only)
+        page(mut c, "text/html", dressed(heparin.web.MANAGE, f.settings.theme), head_only)
     } else if path == "/mine" {
-        page(mut c, "text/html", heparin.web.MINE, head_only)
+        page(mut c, "text/html", dressed(heparin.web.MINE, f.settings.theme), head_only)
     } else if path == "/mine.js" {
         page(mut c, "text/javascript", heparin.web.MINE_JS, head_only)
     } else if path == "/category" {
-        page(mut c, "text/html", heparin.web.CATEGORY, head_only)
+        page(mut c, "text/html", dressed(heparin.web.CATEGORY, f.settings.theme), head_only)
     } else if path == "/category.js" {
         page(mut c, "text/javascript", heparin.web.CATEGORY_JS, head_only)
     } else if path == "/titles.js" {
         page(mut c, "text/javascript", heparin.web.TITLES_JS, head_only)
     } else if path == "/settings" {
-        page(mut c, "text/html", heparin.web.SETTINGS, head_only)
+        page(mut c, "text/html", dressed(heparin.web.SETTINGS, f.settings.theme), head_only)
     } else if path == "/guide" {
-        page(mut c, "text/html", heparin.web.GUIDE, head_only)
+        page(mut c, "text/html", dressed(heparin.web.GUIDE, f.settings.theme), head_only)
     } else if path == "/guide.js" {
         page(mut c, "text/javascript", heparin.web.GUIDE_JS, head_only)
     } else if path == "/shows.js" {
         page(mut c, "text/javascript", heparin.web.SHOWS_JS, head_only)
     } else if path == "/recordings" {
-        page(mut c, "text/html", heparin.web.RECORDINGS, head_only)
+        page(mut c, "text/html", dressed(heparin.web.RECORDINGS, f.settings.theme), head_only)
     } else if path == "/recordings.js" {
         page(mut c, "text/javascript", heparin.web.RECORDINGS_JS, head_only)
     } else if path == "/log" {
-        page(mut c, "text/html", heparin.web.LOG, head_only)
+        page(mut c, "text/html", dressed(heparin.web.LOG, f.settings.theme), head_only)
     } else if path == "/log.js" {
         page(mut c, "text/javascript", heparin.web.LOG_JS, head_only)
     } else if path == "/settings.js" {
@@ -1605,4 +1608,8 @@ test "names that are only known at home" {
     for good in ["127.0.0.1:8090", "localhost:8090", "192.168.1.5", "[::1]:8090", "mini.local:8090", "Mini:8090"] { assert at_home(good) }
     for bad in ["evil.example:8090", "", "127.0.0.1.evil.example", "a.local.evil.example:80"] { assert !at_home(bad) }
     assert channel_of("/watch/1a.mp4") == .Some(("1a", true)) && channel_of("/channel/1a.ts") == .Some(("1a", false)) && channel_of("/watch/.mp4") == .None
+}
+
+test "a page gets its theme" {
+    for p in [heparin.web.WATCH, heparin.web.MANAGE, heparin.web.MINE, heparin.web.CATEGORY, heparin.web.SETTINGS, heparin.web.GUIDE, heparin.web.RECORDINGS, heparin.web.LOG] { assert dressed(p, "hotdog").contains("<html lang=\"en\" data-theme=\"hotdog\">") }
 }

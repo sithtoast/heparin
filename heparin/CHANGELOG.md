@@ -2,6 +2,13 @@
 
 What's new in each version of Heparin and its app, newest first. Both have the same number.
 
+## 0.18.0 (2026-12-29)
+
+- New: the pages look like an Amiga's desktop. Everything is in windows, and the Watch page has one with a clock. Long texts, such as what a show is about and the help in Settings, are in a plainer font.
+- New: themes for the pages, under **Settings > These pages**: **Amiga**, **Hot Dog Stand**, **Satellite box**, **Web on TV**, **Early recorder**, and **Clean**, which is close to how they looked before. You see one as soon as you choose it, and it stays for every device once you save.
+- Changed: on a computer, the buttons for the picture are below it and always there, instead of over it. In full screen and on a phone they still come up over it.
+- Changed: with a wide window, Settings, Recordings, Channels and My channels use the width, with windows side by side.
+
 ## 0.17.0 (2026-12-28)
 
 - New: a **Guide** page with all channels by time, up to two weeks ahead. Choose a show to read what it's about, and record it or every episode of it. What's planned is marked, and can be taken out there too.

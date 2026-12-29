@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="amiga">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -12,14 +12,15 @@
 </head>
 <body class="manage">
 <header class="top">
-  <span class="brand">Heparin</span>
+  <span class="brand" aria-hidden="true">Heparin</span>
   <nav aria-label="Pages"><a href="/">Watch</a><a href="/guide">Guide</a><a href="/recordings">Recordings</a><a href="/channels">Channels</a><a href="/mine" aria-current="true">My channels</a><a href="/settings">Settings</a><a href="/log">Log</a></nav>
 </header>
 <main class="category">
-  <p class="locked" id="locked" hidden>Your films and shows can only be seen on the computer that this program runs on, at an address that starts with <code>http://127.0.0.1</code>.</p>
-  <div id="all" hidden>
-    <a class="back" href="/mine">All suggestions</a>
-    <div class="head"><div><h1 id="name" tabindex="-1"></h1><p id="count" role="status"></p></div><button type="button" id="into">Add something</button></div>
+  <p class="locked win" id="locked" hidden>Your films and shows can only be seen on the computer that this program runs on, at an address that starts with <code>http://127.0.0.1</code>.</p>
+  <div class="win" id="all" hidden>
+    <div class="wbar"><h1 id="name" tabindex="-1"></h1></div>
+    <div class="wbody">
+    <div class="head"><a class="back" href="/mine">All suggestions</a><p id="count" role="status"></p><button type="button" id="into">Add something</button></div>
     <div class="bar">
       <input type="search" id="search" placeholder="Search by name" aria-label="Search by name" autocomplete="off">
       <select id="kind" aria-label="Shows or films"><option value="all">Shows and films</option><option value="shows">Shows</option><option value="films">Films</option></select>
@@ -37,9 +38,10 @@
       <button type="button" id="addto">Add to a channel</button>
       <button type="button" class="main" id="make">Make a channel</button>
     </div>
+    </div>
   </div>
 </main>
-<dialog id="one" aria-labelledby="onename"><form method="dialog" id="oneform"></form></dialog>
+<dialog id="one" aria-labelledby="onename"><div class="wbar"><h2 id="onename"></h2></div><form method="dialog" id="oneform"></form></dialog>
 <div class="toast" id="toast" role="status"></div>
 <script src="/common.js"></script>
 <script src="/titles.js"></script>

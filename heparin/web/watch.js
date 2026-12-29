@@ -451,6 +451,11 @@ function about() {
   $("shows").replaceChildren(...next.map(s => make("li", {}, make("time", { text: time(s[0]) }), make("span", { text: [s[2], told.shows.length ? which(s) : s[3]].filter(Boolean).join(" \u00b7 ") }))));
 }
 
+/** The clock beside the picture. */
+const dated = new Intl.DateTimeFormat(undefined, { weekday: "long", month: "short", day: "numeric" });
+function tick() { const d = new Date(), h = clock.format(d); if ($("hour").textContent !== h) { $("hour").textContent = h; $("today").textContent = dated.format(d); } }
+tick(); setInterval(tick, 1000);
+
 /** All that the guide knows about the channel that plays: `[from, to, title, name of the episode, about, episode, again, day, rating, picture, kinds]`. */
 let told = { id: null, shows: [], at: 0, known: false }, aired = null, card = 0, fresh = false;
 /** The moment that's on the screen, which can be a while ago. */

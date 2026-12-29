@@ -1,7 +1,7 @@
 /// `heparin`: takes a playlist and a TV guide, and gives any player at home its channels, each kept going by `relay`.
 Package {
     name: "heparin"
-    version: "0.17.0"
+    version: "0.18.0"
     entry: "heparin.main"
     deps: [Dep { name: "relay", allow_ffi: true }, Dep { name: "angiogram", allow_ffi: true }, Dep { name: "films", allow_ffi: true }, Dep { name: "korotkoff" }]
 }

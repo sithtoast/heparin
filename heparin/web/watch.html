@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="amiga">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -12,11 +12,13 @@
 </head>
 <body class="watch">
 <header class="top">
-  <span class="brand">Heparin</span>
+  <span class="brand" aria-hidden="true">Heparin</span>
   <nav aria-label="Pages"><a href="/" aria-current="page">Watch</a><a href="/guide">Guide</a><a href="/recordings">Recordings</a><a href="/channels" id="manage" hidden>Channels</a><a href="/mine" id="mine" hidden>My channels</a><a href="/settings" id="settings" hidden>Settings</a><a href="/log" id="log" hidden>Log</a></nav>
 </header>
 <main>
   <section class="stage" aria-label="Player">
+    <div class="win player">
+    <div class="wbar"><h1 id="name">Watch</h1></div>
     <div class="screen" id="screen">
       <video id="video" playsinline></video>
       <p class="says" id="says" role="status">Choose a channel to start watching.</p>
@@ -39,21 +41,33 @@
         <button id="full">Full screen</button>
       </div>
     </div>
-    <div class="about" id="about" hidden>
-      <div class="title"><h1 id="name"></h1><span id="taped" role="status"></span><button id="record" hidden>Record</button></div>
-      <div class="onair" id="now"></div>
-      <ol class="shows" id="shows"></ol>
+    </div>
+    <div class="win about" id="about" hidden>
+      <div class="wbar"><h2>What's on</h2></div>
+      <div class="wbody">
+        <div class="onair" id="now"></div>
+        <ol class="shows" id="shows"></ol>
+        <div class="title"><button id="record" hidden>Record</button><span id="taped" role="status"></span></div>
+      </div>
     </div>
   </section>
-  <section class="side" aria-label="Channels">
+  <div class="side">
+  <section class="win clockwin" id="clockwin" aria-label="Clock">
+    <div class="wbar"><h2>Clock</h2></div>
+    <div class="clocks"><div><p class="hour" id="hour"></p><p id="today"></p></div>
+      <div class="wall" aria-hidden="true"><svg class="drop" viewBox="0 0 64 90"><defs><clipPath id="dropshape"><path d="M32 0C36 18 62 38 62 59a30 30 0 0 1-60 0C2 38 28 18 32 0z"/></clipPath></defs><path class="shade" transform="translate(10 6)" d="M32 0C36 18 62 38 62 59a30 30 0 0 1-60 0C2 38 28 18 32 0z"/><g clip-path="url(#dropshape)"><path fill="#fff" d="M0 0h64v90H0z"/><path class="checks" d="M0 0h12v12h-12zM24 0h12v12h-12zM48 0h12v12h-12zM72 0h12v12h-12zM96 0h12v12h-12zM-12 12h12v12h-12zM12 12h12v12h-12zM36 12h12v12h-12zM60 12h12v12h-12zM84 12h12v12h-12zM0 24h12v12h-12zM24 24h12v12h-12zM48 24h12v12h-12zM72 24h12v12h-12zM96 24h12v12h-12zM-12 36h12v12h-12zM12 36h12v12h-12zM36 36h12v12h-12zM60 36h12v12h-12zM84 36h12v12h-12zM0 48h12v12h-12zM24 48h12v12h-12zM48 48h12v12h-12zM72 48h12v12h-12zM96 48h12v12h-12zM-12 60h12v12h-12zM12 60h12v12h-12zM36 60h12v12h-12zM60 60h12v12h-12zM84 60h12v12h-12zM0 72h12v12h-12zM24 72h12v12h-12zM48 72h12v12h-12zM72 72h12v12h-12zM96 72h12v12h-12zM-12 84h12v12h-12zM12 84h12v12h-12zM36 84h12v12h-12zM60 84h12v12h-12zM84 84h12v12h-12z"/></g></svg></div></div>
+  </section>
+  <section class="win stations" aria-label="Channels">
+    <div class="wbar"><h2>Channels</h2></div>
     <div class="find">
       <input id="search" type="search" placeholder="Search channels and shows" aria-label="Search channels and shows" autocomplete="off">
       <select id="group" aria-label="Group"></select>
     </div>
     <div class="list" id="list"></div>
   </section>
+  </div>
 </main>
-<dialog id="recording" aria-labelledby="recordname"><div class="offer"><h2 id="recordname"></h2><ul class="found" id="offers"></ul><p class="wrong" id="recordwrong" role="alert"></p><div class="row end"><a href="/recordings" id="recordmore">Other times and series</a><button id="recordcancel">Cancel</button></div></div></dialog>
+<dialog id="recording" aria-labelledby="recordname"><div class="wbar"><h2 id="recordname"></h2></div><div class="offer"><ul class="found" id="offers"></ul><p class="wrong" id="recordwrong" role="alert"></p><div class="row end"><a href="/recordings" id="recordmore">Other times and series</a><button id="recordcancel">Cancel</button></div></div></dialog>
 <div class="toast" id="toast" role="status"></div>
 <script src="/common.js"></script>
 <script src="/shows.js"></script>

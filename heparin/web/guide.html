@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="amiga">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -12,12 +12,12 @@
 </head>
 <body class="manage">
 <header class="top">
-  <span class="brand">Heparin</span>
+  <span class="brand" aria-hidden="true">Heparin</span>
   <nav aria-label="Pages"><a href="/">Watch</a><a href="/guide" aria-current="page">Guide</a><a href="/recordings">Recordings</a><a href="/channels" id="manage" hidden>Channels</a><a href="/mine" id="mine" hidden>My channels</a><a href="/settings" id="settings" hidden>Settings</a><a href="/log" id="log" hidden>Log</a></nav>
 </header>
-<main class="tvguide">
+<main class="tvguide win">
+  <div class="wbar"><h1>Guide</h1></div>
   <div class="bar">
-    <h1>Guide</h1>
     <input type="search" id="search" placeholder="Search channels and shows" aria-label="Search channels and shows" autocomplete="off">
     <select id="group" aria-label="Group" hidden></select>
     <label class="tick" id="bare" hidden><input type="checkbox" id="all"> Also without listings</label>
@@ -33,6 +33,7 @@
   </section>
 </main>
 <dialog id="show" aria-labelledby="showname">
+  <div class="wbar"><p id="onwhat"></p></div>
   <form method="dialog">
     <div class="about-show" id="about"></div>
     <p id="state" role="status"></p>

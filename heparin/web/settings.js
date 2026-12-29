@@ -9,14 +9,14 @@ const lines = text => text.split("\n").map(s => s.trim()).filter(Boolean);
 /** What's in the fields. */
 function read() {
   // What has a page of its own stays as it is.
-  const s = { ...kept, playlist: $("playlist").value.trim(), recordings: $("recordings").value.trim(), guide_music: $("guide_music").value.trim(), look: $("look").value, guide_look: $("guide_look").value };
+  const s = { ...kept, playlist: $("playlist").value.trim(), recordings: $("recordings").value.trim(), guide_music: $("guide_music").value.trim(), look: $("look").value, guide_look: $("guide_look").value, theme: $("theme").value };
   for (const [k, id] of Object.entries(lists)) s[k] = lines($(id).value);
   for (const [k, id] of Object.entries(numbers)) s[k] = $(id).valueAsNumber;
   for (const [k, id] of Object.entries(checks)) s[k] = $(id).checked;
   return s;
 }
 function fill(s) {
-  $("playlist").value = s.playlist; $("recordings").value = s.recordings; $("guide_music").value = s.guide_music; $("look").value = s.look; $("guide_look").value = s.guide_look;
+  $("playlist").value = s.playlist; $("recordings").value = s.recordings; $("guide_music").value = s.guide_music; $("look").value = s.look; $("guide_look").value = s.guide_look; $("theme").value = s.theme;
   for (const [k, id] of Object.entries(lists)) { $(id).value = s[k].join("\n"); $(id).rows = Math.min(8, Math.max(2, s[k].length + 1)); }
   for (const [k, id] of Object.entries(numbers)) $(id).value = s[k];
   for (const [k, id] of Object.entries(checks)) $(id).checked = s[k];
@@ -27,6 +27,7 @@ const same = (a, b) => Object.keys(a).every(k => JSON.stringify(a[k]) === JSON.s
 const dirty = () => kept !== null && !same(read(), kept);
 function changed() {
   const d = dirty();
+  if (kept) dress($("theme").value);
   $("save").disabled = $("undo").disabled = !d;
   $("manage").disabled = !$("network").checked; $("guide_music").disabled = $("guide_picture").disabled = $("guide_look").disabled = !$("guide_channel").checked;
   if (d) say("");

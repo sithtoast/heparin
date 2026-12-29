@@ -244,7 +244,7 @@ function drawSoon() {
 
 function draw() {
   const strip = $("view").querySelector(".strip"), at = strip ? strip.scrollLeft : 0;
-  $("overview").hidden = !folders().length; $("none").hidden = !!folders().length; $("listhead").parentNode.hidden = !folders().length;
+  $("overview").hidden = !folders().length; $("none").hidden = !!folders().length;
   $("soon").setAttribute("aria-pressed", view === "soon"); $("week").setAttribute("aria-pressed", view === "week");
   $("view").replaceChildren(view === "week" ? drawWeek() : drawSoon());
   const next = $("view").querySelector(".strip"); if (next) next.scrollLeft = at;

@@ -124,8 +124,8 @@ async function show(c, s) {
 function tell() {
   const { c, s } = open, p = plan(c, s), t = now(), may = shelf && shelf.may_change, says = [];
   const about = details(s); about[about.length - 1].querySelector("h2").id = "showname";
-  about[about.length - 1].querySelector(".info").textContent = [`${c.number} ${c.name}`, `${dayOf(s[0])}, ${time(s[0])} to ${time(s[1])}`, facts(s, false)].filter(Boolean).join(" \u00b7 ");
-  $("about").replaceChildren(...about);
+  about[about.length - 1].querySelector(".info").textContent = [`${dayOf(s[0])}, ${time(s[0])} to ${time(s[1])}`, facts(s, false)].filter(Boolean).join(" \u00b7 ");
+  $("about").replaceChildren(...about); $("onwhat").textContent = `${c.number}  ${c.name}`;
   const over = s[1] <= t, shared = p.item && p.item.why === "shared", planned = p.item && !p.item.why, does = [];
   if (over) says.push("It's over.");
   else if (p.tape) says.push("It's being recorded.");

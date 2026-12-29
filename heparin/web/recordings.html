@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="amiga">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -12,41 +12,44 @@
 </head>
 <body class="manage">
 <header class="top">
-  <span class="brand">Heparin</span>
+  <span class="brand" aria-hidden="true">Heparin</span>
   <nav aria-label="Pages"><a href="/">Watch</a><a href="/guide">Guide</a><a href="/recordings" aria-current="page">Recordings</a><a href="/channels" id="manage" hidden>Channels</a><a href="/mine" id="mine" hidden>My channels</a><a href="/settings" id="settings" hidden>Settings</a><a href="/log" id="log" hidden>Log</a></nav>
 </header>
 <main class="recordings">
-  <section class="film" id="film" aria-label="Player" hidden>
+  <section class="film win" id="film" aria-label="Player" hidden>
+    <div class="wbar"><h2 id="filmname"></h2></div>
     <video id="video" controls playsinline></video>
     <div class="filmbar">
-      <div class="words"><h2 id="filmname"></h2><p id="filmsays" role="status"></p></div>
+      <p class="words" id="filmsays" role="status"></p>
       <button id="back">Back 10 s</button>
       <button id="skip">Forward 30 s</button>
       <button id="again" hidden>From the beginning</button>
       <button id="close">Close</button>
     </div>
   </section>
-  <div class="head">
-    <div><h1>Recordings</h1><p class="counts" id="room"></p></div>
-    <button class="main" id="new" hidden>Record something</button>
-  </div>
-  <p class="notes plainnote" id="trouble" role="status" hidden></p>
-  <section id="runningbox" hidden><h2>Recording now</h2><ul class="tapes" id="running"></ul></section>
-  <section>
-    <div class="head"><h2>Recorded</h2><input type="search" id="search" placeholder="Search recordings" aria-label="Search recordings" autocomplete="off" hidden></div>
+  <div class="shelves">
+  <section class="win">
+    <div class="wbar"><h1>Recordings</h1></div>
+    <div class="bar"><button class="main" id="new" hidden>Record something</button><p class="counts" id="room"></p><input type="search" id="search" placeholder="Search recordings" aria-label="Search recordings" autocomplete="off" hidden></div>
+    <p class="notes plainnote" id="trouble" role="status" hidden></p>
     <ul class="tapes" id="done"></ul>
     <button id="more" hidden>Show all</button>
   </section>
-  <section>
-    <div class="head"><h2>Coming up</h2><label class="tick" id="leftbox" hidden><input type="checkbox" id="left"> Show what's left out</label></div>
+  <div class="pile">
+  <section class="win" id="runningbox" hidden><div class="wbar"><h2>Recording now</h2></div><ul class="tapes" id="running"></ul></section>
+  <section class="win">
+    <div class="wbar"><h2>Coming up</h2></div>
+    <label class="tick" id="leftbox" hidden><input type="checkbox" id="left"> Show what's left out</label>
     <ul class="tapes" id="planned"></ul>
     <button id="moreplanned" hidden>Show all</button>
   </section>
-  <section id="rulebox"><h2>Series and repeats</h2><ul class="tapes" id="rules"></ul></section>
+  <section class="win" id="rulebox"><div class="wbar"><h2>Series and repeats</h2></div><ul class="tapes" id="rules"></ul></section>
+  </div>
+  </div>
 </main>
 <dialog id="make" aria-labelledby="maketitle">
+  <div class="wbar"><h2 id="maketitle">Record something</h2></div>
   <form id="form" novalidate>
-    <h2 id="maketitle">Record something</h2>
     <div class="ways" id="ways" role="radiogroup" aria-label="How">
       <label><input type="radio" name="way" value="time" checked> By time</label>
       <label><input type="radio" name="way" value="guide"> From the guide</label>
@@ -80,7 +83,7 @@
     <div class="row end"><button type="button" id="cancel">Cancel</button><button class="main" id="ok">Record</button></div>
   </form>
 </dialog>
-<dialog id="sure" aria-labelledby="surewhat"><form method="dialog"><h2 id="surewhat"></h2><p id="suretext"></p><div class="row end"><button value="no" autofocus>Cancel</button><button value="yes" class="main" id="sureyes"></button></div></form></dialog>
+<dialog id="sure" aria-labelledby="surewhat"><div class="wbar"><p>Are you sure?</p></div><form method="dialog"><h2 id="surewhat"></h2><p id="suretext"></p><div class="row end"><button value="no" autofocus>Cancel</button><button value="yes" class="main" id="sureyes"></button></div></form></dialog>
 <div class="toast" id="toast" role="status"></div>
 <script src="/common.js"></script>
 <script src="/recordings.js"></script>
