@@ -188,6 +188,8 @@ pub linear struct Relay {
     /// What's still to be said, each with `!` first if it's trouble, else with `-`.
     news: Vec<str>,
     tally: Tally = Tally {},
+    /// Knows what kind of video and sound the source sends.
+    spy: relay.kind.Spy = relay.kind.Spy {},
 }
 
 pub fn Relay.new(options: Options, move urls: Vec<Url>) -> Relay {
@@ -600,12 +602,18 @@ fn Relay.arrived(mut r: Relay, data: std.bytes.Bytes, now: u64) {
     let converting = r.convert.len() > 0
     let had = (r.fix.has_out, r.fix.newest_out)
     let left = if now >= r.source.fed + 1000 * MS { r.reserve(now) } else { 0 }
-    if converting { r.fix.feed(data, mut r.convert[0].todo) } else {
+    if converting {
+        let before = r.convert[0].todo.len()
+        r.fix.feed(data, mut r.convert[0].todo)
+        r.spy.feed(r.convert[0].todo.view_range(before, r.convert[0].todo.len()))
+    } else {
         // In small steps, to know the time of each place well enough.
         let i: u64 = 0
         while i < data.len() {
             let end = std.num.min(i + 32768, data.len())
+            let before = r.ring.len()
             r.fix.feed(data.view_range(i, end), mut r.ring)
+            r.spy.feed(r.ring.view_range(before, r.ring.len()))
             r.grown(std.mem.take(mut r.fix.marks))
             i = end
         }
@@ -786,7 +794,9 @@ pub fn Relay.status(r: Relay, now: u64) -> str {
     let d = if r.convert.len() == 0 { "" } else { ",\"converted\":${r.convert[0].pictures},\"damaged\":${r.convert[0].damaged},\"to_convert\":${r.convert[0].todo.len()}" }
     let p = ",\"pause_ms\":${r.usual_pause()},\"up_ms\":${if r.begun == 0 { 0 } else { (now - r.begun) / MS }}"
     let e = if r.trouble == "" { "" } else { ",\"trouble\":${std.json.encode(r.trouble)}" }
-    "$a$b$c$d$p$e}\n"
+    // Only what comes from the source itself is worth telling, and not what another program already made of it.
+    let k = if r.options.web { "" } else { ",\"carries\":${std.json.encode(r.spy.labels())}" }
+    "$a$b$c$d$p$k$e}\n"
 }
 
 fn Relay.reply(mut r: Relay, mut v: Viewer, now: u64) {

@@ -65,6 +65,28 @@ struct Out {
     soon: Option<(str, i64, i64)> = .None,
     /// The one that's being got ready before its time.
     next: str = "",
+    /// The kinds of picture and sound of what's shown now, as last told.
+    carries: Vec<str> = [],
+}
+
+/// What kinds of picture and sound a channel has from a second on.
+@derive(std.Json)
+pub struct Carries { from: i64, what: Vec<str> }
+
+/// What a film is made of, in the short words that `relay.kind` has for channels, too.
+fn labels(p: films.pictures.Pictures, v: films.voice.Voice) -> Vec<str> {
+    let all: Vec<str> = [relay.kind.size(p.shape.w, p.shape.h, p.interlaced), if p.name == "H.265" { "HEVC" } else { p.name.clone() }]
+    if p.hdr { all.push("HDR") }
+    let (name, n) = v.kind()
+    if name != "" { all.push("$name ${relay.kind.channels(n)}") }
+    all
+}
+
+/// Tells the program that started this one what's shown from `at` on.
+fn Out.tell(mut o: Out, at: i64, what: Vec<str>) needs { std.sys.Stdio } {
+    if what == o.carries { return }
+    o.carries = what.clone()
+    std.sys.Stdio.write_out("carries ${std.json.encode(Carries { from: (o.wall + at / 90) / 1000, what: what.clone() })}\n") ?? ()
 }
 
 /// Says that a server wouldn't give a file, so that it's left out of the plan.
@@ -121,6 +143,7 @@ fn Out.expect(mut o: Out, path: str, from: i64, name: str, lines: [str], mut enc
         if std.sys.Clock.now() > until { return "it takes too long" }
         if !shown { o.pixels = card(name, lines) }
         let at = std.num.max(o.at + CLOSE, 0)
+        o.tell(at, [])
         o.give(at, mut silent, !shown, mut encoder, mut maker, to)?
         o.stay(at + 63000, mut silent, mut encoder, mut maker, to)?
         shown = true
@@ -175,6 +198,7 @@ fn Out.film(mut o: Out, a: heparin.folders.Airing, path: str, mut encoder: angio
         if at >= stop { break }
         if at < o.at + CLOSE { continue }
         o.stay(at, mut voice, mut encoder, mut maker, to)?
+        if !any { o.tell(at, labels(p, voice[0])) }
         fit.show(s, mut o.pixels)
         if o.logo.len() > 0 && a.kind != "extra" { o.logo[0].on(mut o.pixels, WIDE, HIGH, WIDE - EDGE - o.logo[0].w, HIGH - EDGE - o.logo[0].h) }
         o.give(at, mut voice, !any, mut encoder, mut maker, to)?
@@ -246,6 +270,7 @@ pub fn run(job: Job) needs { angiogram.Chip, relay.sound.Mac, std.tasks.Tasks, s
                 o.pixels = card(job.name, sorry)
                 let end = (std.num.min(now + 30, a.to) * 1000 - wall) * 90
                 let at = std.num.max(o.at + CLOSE, 0)
+                o.tell(at, [])
                 if at < end { o.give(at, mut silent, true, mut encoder, mut maker, to)?; o.stay(end, mut silent, mut encoder, mut maker, to)? }
                 if !o.over { o.at = std.num.max(o.at, end - CLOSE) }
                 continue
@@ -267,6 +292,7 @@ pub fn run(job: Job) needs { angiogram.Chip, relay.sound.Mac, std.tasks.Tasks, s
         o.pixels = card(job.name, lines)
         let end = (end * 1000 - wall) * 90
         let at = std.num.max(o.at + CLOSE, 0)
+        o.tell(at, [])
         if at < end { o.give(at, mut silent, true, mut encoder, mut maker, to)?; o.stay(end, mut silent, mut encoder, mut maker, to)? }
         // So that the next round begins with what comes then.
         if !o.over { o.at = std.num.max(o.at, end - CLOSE) }

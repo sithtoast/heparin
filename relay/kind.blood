@@ -1,0 +1,235 @@
+/// Says what kind of video and sound a stream has, in a few short words such as `1080i`, `MPEG-2` and `AC-3 5.1`.
+///
+/// It goes by the headers of what comes from the source, before anything is converted. It only looks now and then, as that hardly
+/// ever changes.
+namespace relay.kind
+
+const PACKET: u64 = 188
+/// Headers come first in a picture, and this much sound has several frames in it.
+const ENOUGH: u64 = 16384
+/// After so many packets it looks again. That's about a second.
+const AGAIN: u64 = 4000
+
+pub struct Spy {
+    packets: u64 = 0,
+    pmt_pid: u64 = 0,
+    /// Where the video and the first sound are, and what the table calls them.
+    video_pid: u64 = 0,
+    video_type: u8 = 0,
+    sound_pid: u64 = 0,
+    sound_name: str = "",
+    coded: std.bytes.Bytes = std.bytes.Bytes.new(),
+    heard: std.bytes.Bytes = std.bytes.Bytes.new(),
+    watches: bool = false,
+    listens: bool = false,
+    /// When to look at each again.
+    look_at: u64 = 0,
+    listen_at: u64 = 0,
+    seen: Vec<str> = [],
+    said: str = "",
+}
+
+/// What it knows by now: how large, what kind, HDR if so, and the sound.
+pub fn Spy.labels(s: Spy) -> Vec<str> {
+    let all = s.seen.clone()
+    if s.said != "" { all.push(s.said.clone()) }
+    all
+}
+
+/// Takes whole packets.
+pub fn Spy.feed(mut s: Spy, d: [u8]) {
+    let i: u64 = 0
+    while i + PACKET <= d.len() {
+        s.packet(d[i..i + PACKET])
+        i += PACKET
+    }
+}
+
+fn Spy.packet(mut s: Spy, p: [u8]) {
+    s.packets += 1
+    let start = p[1] & 64 != 0
+    let pid = (p[1] & 31).to_u64() << 8 | p[2].to_u64()
+    let from: u64 = if p[3] & 32 != 0 { 5 + p[4].to_u64() } else { 4 }
+    if p[0] != 71 || p[3] & 16 == 0 || from >= PACKET { return }
+    let d = p[from..]
+    if pid == 0 { if start { s.programmes(d) }; return }
+    if pid == s.pmt_pid { if start { s.table(d) }; return }
+    if pid == s.video_pid {
+        if s.packets < s.look_at { return }
+        if start { if s.watches { s.watch() }; s.coded.clear(); s.watches = s.packets >= s.look_at }
+        if !s.watches { return }
+        s.coded.push_bytes(d)
+        if s.coded.len() >= ENOUGH { s.watch(); s.watches = false }
+    } else if pid == s.sound_pid {
+        if s.packets < s.listen_at { return }
+        if start {
+            // The sound begins after the header with its time.
+            // Quiet sound takes little room, so it's tried with each piece.
+            if s.heard.len() > 0 && s.listen() { return }
+            let head: u64 = if d.len() >= 9 { 9 + d[8].to_u64() } else { d.len() }
+            s.listens = true
+            if head < d.len() { s.heard.push_bytes(d[head..]) }
+        } else if s.listens { s.heard.push_bytes(d) }
+        if s.heard.len() >= ENOUGH && !s.listen() { s.rest() }
+    }
+}
+
+fn Spy.programmes(mut s: Spy, d: [u8]) {
+    let at = 1 + d[0].to_u64()
+    if at + 12 > d.len() || d[at] != 0 { return }
+    let i = at + 8
+    let end = std.num.min(at + 3 + ((d[at + 1] & 15).to_u64() << 8 | d[at + 2].to_u64()), d.len())
+    while i + 8 <= end {
+        // Number 0 isn't a programme.
+        if d[i] != 0 || d[i + 1] != 0 { s.pmt_pid = (d[i + 2] & 31).to_u64() << 8 | d[i + 3].to_u64(); return }
+        i += 4
+    }
+}
+
+/// Finds the video and the first sound. Tables longer than a packet are read as far as they're there.
+fn Spy.table(mut s: Spy, d: [u8]) {
+    let at = 1 + d[0].to_u64()
+    if at + 16 > d.len() || d[at] != 2 { return }
+    let end = std.num.min(at + 3 + ((d[at + 1] & 15).to_u64() << 8 | d[at + 2].to_u64()) - 4, d.len())
+    let i = at + 12 + ((d[at + 10] & 15).to_u64() << 8 | d[at + 11].to_u64())
+    let video = (0u64, 0u8)
+    let sound = (0u64, "")
+    while i + 5 <= end {
+        let pid = (d[i + 1] & 31).to_u64() << 8 | d[i + 2].to_u64()
+        let more = i + 5 + ((d[i + 3] & 15).to_u64() << 8 | d[i + 4].to_u64())
+        let name = match d[i] { 3 | 4 => "MP2", 15 | 17 => "AAC", 129 => "AC-3", 135 => "E-AC-3", 6 => described(d[i + 5..std.num.min(more, end)]), _ => "" }
+        if video.0 == 0 && (d[i] == 1 || d[i] == 2 || d[i] == 27 || d[i] == 36) { video = (pid, d[i]) }
+        if sound.0 == 0 && name != "" { sound = (pid, name) }
+        i = more
+    }
+    if video != (s.video_pid, s.video_type) { s.video_pid = video.0; s.video_type = video.1; s.seen.clear(); s.coded.clear(); s.watches = false; s.look_at = 0 }
+    if sound.0 != s.sound_pid || sound.1 != s.sound_name {
+        // MP2 and MP3 have the same name there.
+        s.said = if sound.1 == "MP2" { "" } else { sound.1.clone() }
+        s.sound_pid = sound.0
+        s.sound_name = sound.1.clone()
+        s.heard.clear()
+        s.listens = false
+        s.listen_at = 0
+    }
+}
+
+/// European channels only say in a description what kind of sound it is.
+fn described(d: [u8]) -> str {
+    let i: u64 = 0
+    while i + 2 <= d.len() {
+        match d[i] { 106 => return "AC-3", 122 => return "E-AC-3", 123 => return "DTS", 124 => return "AAC", _ => () }
+        i += 2 + d[i + 1].to_u64()
+    }
+    ""
+}
+
+/// Looks for the header in the beginning of a picture. Most have none.
+fn Spy.watch(mut s: Spy) {
+    let d = s.coded.view_range(0, s.coded.len())
+    let found: Vec<str> = match s.video_type {
+        27 => if relay.sps.first(d, false) is .Some(x) { [size(x.width, x.height, !x.whole), "H.264"] } else { [] },
+        36 => hevc(d),
+        _ => mpeg(d),
+    }
+    if found.len() == 0 { return }
+    s.seen = found
+    s.look_at = s.packets + AGAIN
+}
+
+fn mpeg(d: [u8]) -> Vec<str> {
+    let at = relay.sps.start_code(d, 0)
+    let (w, h) = (0u64, 0u64)
+    while at + 8 <= d.len() {
+        let kind = d[at + 3]
+        if kind == 179 {
+            w = d[at + 4].to_u64() << 4 | (d[at + 5] >> 4).to_u64()
+            h = (d[at + 5] & 15).to_u64() << 8 | d[at + 6].to_u64()
+        } else if w > 0 && kind == 181 && d[at + 4] >> 4 == 1 {
+            return [size(w, h, d[at + 5] & 8 == 0), "MPEG-2"]
+        } else if w > 0 && (kind == 0 || kind == 184) { return [size(w, h, false), "MPEG-1"] }
+        at = relay.sps.start_code(d, at + 3)
+    }
+    []
+}
+
+fn hevc(d: [u8]) -> Vec<str> {
+    let at = relay.sps.start_code(d, 0)
+    while at + 5 < d.len() {
+        let end = relay.sps.start_code(d, at + 3)
+        if d[at + 3] >> 1 & 63 == 33 && end < d.len() {
+            // Its reader wants the header as files have it.
+            let n = end - at - 3
+            let head = std.bytes.Bytes.zeroed(22)
+            head.push_bytes([1, 33, 0, 1, (n >> 8 & 255).to_u8(), (n & 255).to_u8()])
+            head.push_bytes(d[at + 3..end])
+            let v = angiogram.h265.decoder()
+            let _ = v.set_up(head)
+            let .Some(l) = v.look() else { return [] }
+            let all: Vec<str> = [size(l.w, l.h, false), "HEVC"]
+            if l.hdr { all.push("HDR") }
+            return all
+        }
+        at = end
+    }
+    []
+}
+
+/// Stops listening for a while.
+fn Spy.rest(mut s: Spy) {
+    s.heard.clear()
+    s.listens = false
+    s.listen_at = s.packets + AGAIN
+}
+
+/// Looks for two frames of sound after each other, as one could be there by chance.
+fn Spy.listen(mut s: Spy) -> bool {
+    let kind: relay.sound.Kind = match s.sound_name { "AAC" => .Aac, "AC-3" => .Ac3, "E-AC-3" => .Eac3, "MP2" => .Mpeg, _ => return false }
+    let d = s.heard.view_range(0, s.heard.len())
+    for i in 0..d.len() {
+        let .Some(f) = relay.sound.head(kind, d[i..]) else { continue }
+        if f.size == 0 || i + f.size >= d.len() { return false }
+        let .Some(next) = relay.sound.head(kind, d[i + f.size..]) else { continue }
+        // The second kind of frame of E-AC-3 only adds channels to the one before.
+        if kind == .Eac3 && f.layer == 1 { continue }
+        let n = if kind == .Aac && f.channels == 7 || kind == .Eac3 && next.layer == 1 && f.channels == 6 { 8 } else { f.channels }
+        let name = if kind == .Mpeg && f.layer == 3 { "MP3" } else { s.sound_name.clone() }
+        s.said = "$name ${channels(n)}".trim()
+        s.rest()
+        return true
+    }
+    false
+}
+
+/// How large pictures are, as people say it. Wide films have fewer rows, and still count as what they'd fill.
+pub fn size(w: u64, h: u64, interlaced: bool) -> str {
+    if w >= 3200 || h >= 1800 { return "4K" }
+    let rows: u64 = if w >= 1800 || h >= 1000 { 1080 } else if w >= 1200 || h >= 700 { 720 } else if h > 560 && h <= 608 { 576 } else if h > 500 { h } else if w >= 620 || h >= 400 { 480 } else { h }
+    "$rows${if interlaced { "i" } else { "p" }}"
+}
+
+pub fn channels(n: u64) -> str { match n { 0 => "", 1 => "mono", 2 => "stereo", 6 => "5.1", 7 => "6.1", 8 => "7.1", _ => "$n channels" } }
+
+test "sizes as people say them" {
+    assert size(1920, 1080, true) == "1080i" && size(1920, 800, false) == "1080p" && size(1440, 1080, true) == "1080i"
+    assert size(1280, 720, false) == "720p" && size(720, 576, true) == "576i" && size(720, 480, true) == "480i" && size(640, 272, false) == "480p"
+    assert size(960, 540, false) == "540p" && size(320, 240, false) == "240p" && size(3840, 1600, false) == "4K"
+}
+
+test "MPEG-2 says what it is" {
+    assert mpeg([0, 0, 1, 179, 0x78, 0x04, 0x38, 0x34, 0, 0, 0, 0, 0, 0, 1, 181, 0x14, 0x82, 0, 0, 0, 0]) == ["1080i", "MPEG-2"]
+    assert mpeg([0, 0, 1, 179, 0x2d, 0x02, 0x40, 0x34, 0, 0, 0, 0, 0, 0, 1, 181, 0x14, 0x8a, 0, 0, 0, 0]) == ["576p", "MPEG-2"]
+    // A picture without the header, or with only a part of it.
+    assert mpeg([0, 0, 1, 0, 1, 2, 3, 4, 5, 6]).len() == 0 && mpeg([0, 0, 1, 179, 0x78]).len() == 0
+}
+
+test "damage does no harm" {
+    let s = Spy {}
+    let seed: u64 = 7
+    let d = std.bytes.Bytes.new()
+    for i in 0..PACKET * 4000 { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); d.push_byte(if i % PACKET == 0 { 71 } else if i % PACKET == 1 { (seed >> 40 & 255).to_u8() & 65 } else { (seed >> 40 & 255).to_u8() }) }
+    s.feed(d)
+    s.video_pid = 17
+    for kind in [2u8, 27, 36] { s.video_type = kind; s.coded.clear(); s.coded.push_bytes(d.view_range(0, 9000)); s.watch() }
+    for name in ["AAC", "AC-3", "E-AC-3", "MP2"] { s.sound_pid = 18; s.sound_name = name.clone(); s.heard.clear(); s.heard.push_bytes(d.view_range(0, 9000)); let _ = s.listen() }
+}

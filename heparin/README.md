@@ -23,7 +23,7 @@ They look like an Amiga's desktop, with everything in windows and long texts in 
 
 **Watch** plays any channel in the browser, with what's on now and next. Video that browsers can't play (MPEG-2, HEVC, interlaced) is converted, and so is sound other than AAC; the rest stays as it is. It reconnects by itself. You can pause live TV and [go back in it](#pausing-and-going-back).
 
-The buttons are below the picture, or over it in full screen and on a phone. Below that it says [which episode is on](#what-it-says-about-shows). In full screen a small panel says it over the picture for some seconds when something begins. **Info** or the `i` key brings it up at any time, with what it's about, and puts it away again.
+The buttons are below the picture, or over it in full screen and on a phone. Below that it says [which episode is on](#what-it-says-about-shows), and small badges say what kind of video and sound it has, such as `1080i`, `MPEG-2` and `AC-3 5.1`. They're about what the channel sends or what your file is; `converted` means that Heparin converts the video for the browser. A broadcast doesn't always say that it's in HDR, so that badge can be missing. In full screen a small panel says it over the picture for some seconds when something begins. **Info** or the `i` key brings it up at any time, with the badges and what it's about, and puts it away again.
 
 **Guide** has all channels by time, up to two weeks ahead as far as your guide goes. Choose a show to read what it's about, and to record it or every episode. What's planned has a ring, and what's being recorded a dot. The arrow keys go from show to show, and the search finds what's on in the next hours.
 
@@ -117,7 +117,9 @@ What the one who starts it says goes in variables, and not in that file:
 
 ## In a container on Linux
 
-This is for Linux on x86-64, such as Unraid. It relays, records, keeps the last hour and has all the pages. **To convert video it needs an NVIDIA chip**, such as a Quadro P2000, with a driver of version 471 or newer. With one, there's also the guide channel, channels of your own films, and MPEG-2 and HEVC in browsers. This was only tested with a made-up driver so far, and not with a real chip.
+This is for Linux on x86-64, such as Unraid. It relays, records, keeps the last hour and has all the pages. **To convert video it needs an NVIDIA chip**, such as a Quadro P2000, with a driver of version 471 or newer. With one, there's also the guide channel, channels of your own films, and MPEG-2 and HEVC in browsers. A Quadro P2000 with driver 580 on Unraid 7.4 is known to work.
+
+The log in Docker can begin with `ERROR: driverInitFileInfo 599 result=11` and two more like it. They don't come from Heparin but from NVIDIA's part of Docker, when a list of files is missing from [Unraid's package of the driver](https://github.com/unraid/unraid-nvidia-driver/issues/21), and do no harm.
 
 Without one:
 
@@ -277,7 +279,7 @@ When there's less than `keep_free` on the disk, only the last minute or so is ke
 
 To put the app on your device, open `apple/Heparin.xcodeproj` in Xcode, choose your team under Signing & Capabilities, connect the device and press Run. With a free Apple account that has to be done again each week.
 
-On Apple TV, what's on is shown over the picture for some seconds when it begins. **What's on** in the player's bar brings it up again, with what it's about, as soon as the bar goes away. The player has it under Info too. On the others the player says the title and the episode, and it goes along when you send the picture to a TV.
+On Apple TV, what's on is shown over the picture for some seconds when it begins. **What's on** in the player's bar brings it up again, with what it's about and the badges for video and sound, as soon as the bar goes away. The player has it under Info too. On the others the player says the title and the episode, and it goes along when you send the picture to a TV.
 
 On Apple TV, going past the edge of the guide with the remote leads to earlier or later. The Apple TV version has only been compiled, not run yet. Recordings in MPEG-2 don't play in the app, as Apple's player doesn't know it. The Watch page's player converts them, and `convert` avoids it for new ones.
 
@@ -341,6 +343,7 @@ Without a story of its own, an episode gets that of its show. Other players get 
 | | |
 |---|---|
 | `many_test.py [--convert]` | Six channels with two viewers each, an outage, and a channel whose program is killed |
+| `kinds_test.py` | What it says about the kinds of video and sound: nine kinds of channel, and films one after the other |
 | `docker_test.py` | The container: first start, who it runs as, the password, watching, recording, stopping and starting again. It needs Docker and the image |
 | `docker_chip_test.py` | The container with a made-up video chip: converting for browsers and players, the guide channel, films, and a chip that can't encode. It also needs the driver from `angiogram/test/nvidia`, whose folder `DRIVER` names |
 | `door_test.py` | The password for settings from other computers, and a port and folder chosen from outside |

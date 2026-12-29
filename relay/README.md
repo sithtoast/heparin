@@ -9,7 +9,7 @@ blood build relay.main -o relay-bin
 ./relay-bin 8090 http://tv.example/channel.ts http://backup.example/channel.ts
 ```
 
-Watch at `http://127.0.0.1:8090/stream.ts`. `http://127.0.0.1:8090/status` says how it's going. Only this computer can reach it. [`heparin`](../heparin/README.md) runs many of these for a whole playlist.
+Watch at `http://127.0.0.1:8090/stream.ts`. `http://127.0.0.1:8090/status` says how it's going, and in `carries` what kind of video and sound the source has. Only this computer can reach it. [`heparin`](../heparin/README.md) runs many of these for a whole playlist.
 
 ## Converting
 

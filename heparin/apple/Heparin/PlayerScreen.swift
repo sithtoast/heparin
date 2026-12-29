@@ -72,6 +72,8 @@ enum Look: String, Decodable { case amiga, satellite, hotdog, web, recorder, cle
 /// What's on, over the picture of a TV for some seconds, when it begins. What it's about is only there when someone asks (`more`).
 struct Card: View {
     let look: Look, on: Told, channel: Channel, next: Told?, picture: UIImage?, now: Double, more: Bool
+    /// What kinds of video and sound it has, for those who ask.
+    var signs: [String] = []
     var about: String { more ? on.about : "" }
     var body: some View {
         switch look {
@@ -88,6 +90,17 @@ struct Card: View {
         let s = picture.size, by = min(width / max(s.width, 1), width * 1.5 / max(s.height, 1))
         return Image(uiImage: picture).resizable().frame(width: s.width * by, height: s.height * by)
     }
+    /// The signs in a row, each in its frame.
+    @ViewBuilder func badges(_ color: Color, edge: Color? = nil, back: Color = .clear, line: CGFloat = 2, round: CGFloat = 6, face: Font = .system(size: 24, weight: .semibold)) -> some View {
+        if more && !signs.isEmpty {
+            HStack(spacing: 12) {
+                ForEach(signs, id: \.self) { s in
+                    Text(s).lineLimit(1).fixedSize().padding(.horizontal, 10).padding(.vertical, 1).background(back, in: RoundedRectangle(cornerRadius: round))
+                        .overlay(RoundedRectangle(cornerRadius: round).strokeBorder(edge ?? color, lineWidth: line))
+                }
+            }.font(face).foregroundStyle(color).padding(.top, 4)
+        }
+    }
     var gone: Double { min(max((now - on.from) / max(on.to - on.from, 1), 0), 1) }
 
     private var clean: some View {
@@ -98,6 +111,7 @@ struct Card: View {
                 Text(on.title).font(.title2.bold()).lineLimit(2)
                 if !on.which.isEmpty { Text(on.which).font(.headline).lineLimit(2) }
                 Text(on.facts).font(.callout).opacity(0.8).lineLimit(1)
+                badges(.white)
                 if !about.isEmpty { Text(about).font(.body).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
                 if let next { Text("Next, at \(time(next.from)): \(next.title)").font(.callout).opacity(0.8).lineLimit(1) }
             }.frame(maxWidth: 1200, alignment: .leading)
@@ -131,6 +145,7 @@ struct AmigaCard: View {
                     Text(card.on.title).font(font(1.5)).foregroundStyle(Self.orange).lineLimit(card.more ? 2 : 1).fixedSize(horizontal: false, vertical: true)
                     if !card.on.which.isEmpty { Text(card.on.which).lineLimit(card.more ? 2 : 1).fixedSize(horizontal: false, vertical: true) }
                     Text(card.more ? card.on.facts : "\(time(card.on.from)) to \(time(card.on.to))").foregroundStyle(Self.pale).lineLimit(1)
+                    card.badges(Self.white, round: 0, face: font())
                     if !card.about.isEmpty { Text(card.about).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
                     GeometryReader { g in Self.orange.frame(width: (g.size.width - d(4)) * card.gone).padding(d(2)) }.frame(height: d(14)).border(Self.white, width: d(2)).padding(.top, d(5))
                 }.frame(maxWidth: .infinity, alignment: .leading)
@@ -187,6 +202,7 @@ struct SatelliteCard: View {
                     Text(card.on.title).font(font(40, bold: true)).foregroundStyle(Self.yellow).lineLimit(card.more ? 2 : 1).fixedSize(horizontal: false, vertical: true)
                     if !card.on.which.isEmpty { Text(card.on.which).font(font(29, bold: true)).lineLimit(card.more ? 2 : 1).fixedSize(horizontal: false, vertical: true) }
                     if !card.on.more.isEmpty { Text(card.on.more).foregroundStyle(Self.pale).lineLimit(1) }
+                    card.badges(Self.yellow)
                     if !card.about.isEmpty { Text(card.about).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 if let picture = card.picture { card.art(picture, card.more ? 140 : 84).border(Self.light, width: 3) }
@@ -225,6 +241,7 @@ struct HotDogCard: View {
                     Text(card.on.title).font(font(46)).foregroundStyle(Self.yellow).lineLimit(card.more ? 2 : 1).fixedSize(horizontal: false, vertical: true)
                     if !card.on.which.isEmpty { Text(card.on.which).lineLimit(card.more ? 2 : 1).fixedSize(horizontal: false, vertical: true) }
                     Text(card.more ? card.on.facts : "\(time(card.on.from)) to \(time(card.on.to))").lineLimit(1)
+                    card.badges(.black, back: Self.yellow, round: 0)
                     if !card.about.isEmpty { Text(card.about).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
                     GeometryReader { g in HStack(spacing: 0) { Self.yellow.frame(width: (g.size.width - 3 * Self.line) * card.gone); Color.black.frame(width: Self.line); Color.white }.padding(Self.line) }
                         .frame(height: 26).border(.black, width: Self.line).padding(.top, 8)
@@ -269,6 +286,7 @@ struct WebCard: View {
                     Text(card.on.title).font(font(44, bold: true)).shadow(color: .black.opacity(0.55), radius: 0, x: 3, y: 3).lineLimit(card.more ? 2 : 1).fixedSize(horizontal: false, vertical: true)
                     if !card.on.which.isEmpty { Text(card.on.which).font(font(29, bold: true)).lineLimit(card.more ? 2 : 1).fixedSize(horizontal: false, vertical: true) }
                     Text(card.more ? card.on.facts : "\(time(card.on.from)) to \(time(card.on.to))").foregroundStyle(Self.pale).lineLimit(1)
+                    card.badges(Self.gold)
                     if !card.about.isEmpty { Text(card.about).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
                     GeometryReader { g in LinearGradient(colors: [shade(0xffe08a), shade(0xd89a1c)], startPoint: .top, endPoint: .bottom).frame(width: g.size.width * card.gone) }
                         .frame(height: 20).background(shade(0x141a28)).clipShape(Capsule()).padding(.top, 10)
@@ -303,6 +321,7 @@ struct RecorderCard: View {
                     Text(card.on.title).font(font(44, .bold)).foregroundStyle(Self.yellow).lineLimit(card.more ? 2 : 1).fixedSize(horizontal: false, vertical: true)
                     if !card.on.which.isEmpty { Text(card.on.which).font(font(29, .bold)).lineLimit(card.more ? 2 : 1).fixedSize(horizontal: false, vertical: true) }
                     if !card.on.more.isEmpty { Text(card.on.more).foregroundStyle(Self.pale).lineLimit(1) }
+                    card.badges(Self.yellow)
                     if !card.about.isEmpty { Text(card.about).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -440,9 +459,18 @@ struct Words: View {
     func inform() { if bar { wish = true } else { show(20, more: true) } }
     private func show(_ seconds: Double, more: Bool = false) {
         guard case .channel(let c)? = what else { return }
-        hide?.cancel()
+        hide?.cancel(); signs?.cancel()
         card = aired.map { o in Card(look: look, on: o, channel: c, next: shows.first { $0.from >= o.to }, picture: art?.0 == o.picture ? art?.1 : nil, now: moment, more: more) }
+        if more, card != nil, let base { signs = Task { if let all = await Self.signs(base, c.id, moment), !Task.isCancelled { card?.signs = all } } }
         hide = Task { try? await Task.sleep(for: .seconds(seconds)); if !Task.isCancelled { card = nil } }
+    }
+
+    private var signs: Task<Void, Never>?
+    /// What kinds of video and sound the channel had at that moment.
+    private static func signs(_ base: URL, _ id: String, _ at: Double) async -> [String]? {
+        struct State: Decodable { struct Part: Decodable { let from: Double, what: [String] }; let carries: [Part] }
+        guard let d = try? await Server.read(base.appending(path: "api/state/\(id)"), patience: 4), let s = try? JSONDecoder().decode(State.self, from: d) else { return nil }
+        return (s.carries.last { $0.from <= at } ?? s.carries.first)?.what
     }
 
     private func again(_ error: Error?) {
@@ -481,7 +509,7 @@ struct Words: View {
     }
 
     func stop() {
-        loop?.cancel(); retry?.cancel(); follows?.cancel(); hide?.cancel(); card = nil; steady = nil; watch = []; notes.forEach(NotificationCenter.default.removeObserver); notes = []
+        loop?.cancel(); retry?.cancel(); follows?.cancel(); hide?.cancel(); signs?.cancel(); card = nil; steady = nil; watch = []; notes.forEach(NotificationCenter.default.removeObserver); notes = []
         if case .recording(let r)? = what { keep(r) }
         player.pause(); player.replaceCurrentItem(with: nil)
         if case .channel(let c)? = what, let base {

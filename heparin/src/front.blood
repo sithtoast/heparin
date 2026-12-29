@@ -111,7 +111,24 @@ pub struct Run {
     watched: u64,
     /// The playlist that it's from, by its tag.
     from: str = "",
+    /// What kind of video and sound it had from which second on, as viewers can be behind.
+    carries: Vec<heparin.own.Carries> = [],
 }
+
+/// How many changes of that are kept. Some channels change it with each break.
+const CHANGES: u64 = 100
+
+fn Run.carry(mut r: Run, at: i64, what: Vec<str>) {
+    if r.carries.len() > 0 && r.carries[r.carries.len() - 1].what == what { return }
+    if r.carries.len() >= CHANGES { let _ = r.carries.remove(0) ?? heparin.own.Carries { from: 0, what: [] } }
+    r.carries.push(heparin.own.Carries { from: at, what: what.clone() })
+}
+
+/// Whether a program had to convert video, by what it last said.
+fn converts(status: str) -> bool { (std.json.Cursor.new(std.bytes.of_str(status)).u64_or("converted", 0) ?? 0) > 0 }
+
+@derive(std.Json)
+priv struct Carried { carries: Vec<str> = [] }
 
 /// A program that fetches pictures, and which ones.
 priv struct Painter { child: std.sys.IoChild, line: std.bytes.Bytes, all: Vec<str> }
@@ -1064,9 +1081,14 @@ fn Front.state(f: Front, id: str) -> str {
     let trouble = ""
     let running = false
     let (stuck, mute) = (false, false)
-    for i in 0..f.runs.len() { if f.runs[i].id == id && f.runs[i].web { stuck = f.runs[i].stuck; mute = f.runs[i].mute } }
-    for i in 0..f.runs.len() { if f.runs[i].id == id && !f.runs[i].web { running = true; trouble = f.runs[i].trouble.clone() } }
-    "{\"running\":$running,\"stuck\":$stuck,\"mute\":$mute,\"trouble\":${std.json.encode(trouble)}}\n"
+    let carries: Vec<heparin.own.Carries> = []
+    let converted = false
+    for i in 0..f.runs.len() {
+        if f.runs[i].id != id { continue }
+        if converts(f.runs[i].status) { converted = true }
+        if f.runs[i].web { stuck = f.runs[i].stuck; mute = f.runs[i].mute } else { running = true; trouble = f.runs[i].trouble.clone(); carries = f.runs[i].carries.clone() }
+    }
+    "{\"running\":$running,\"stuck\":$stuck,\"mute\":$mute,\"converted\":$converted,\"carries\":${std.json.encode(carries)},\"trouble\":${std.json.encode(trouble)}}\n"
 }
 
 /// The changes that are about recordings.
@@ -1615,7 +1637,7 @@ fn Front.learn(mut f: Front, id: str, status: str) needs { std.sys.Fs } {
 }
 
 /// Hears what the channels say, and lets go of those that ended or that nobody watches.
-fn Front.tend(mut f: Front, now: u64) needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } {
+fn Front.tend(mut f: Front, now: u64) needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.sys.Clock } {
     let i: u64 = 0
     while i < f.runs.len() {
         let ended = false
@@ -1645,6 +1667,14 @@ fn Front.tend(mut f: Front, now: u64) needs { std.sys.Process, std.sys.Stdio, st
                     // What a browser's program has trouble with is the channel, which says so itself.
                     if !f.runs[i].web { std.sys.Stdio.eprintln("${f.runs[i].name}: ${if trouble == "" { "going again" } else { trouble.clone() }}") }
                     f.runs[i].trouble = trouble
+                }
+                // A channel of films says itself what they are, as they're converted already when they come out of it.
+                if !f.runs[i].web && !f.runs[i].id.starts_with("own-") {
+                    let c = try { std.json.decode<Carried>(line.clone())? } catch { _ => Carried {} }
+                    let at = std.sys.Clock.wall().ns / 1000000000
+                    let n = f.runs[i].carries.len()
+                    // In the first moments it doesn't know all of it yet.
+                    if n == 1 && f.runs[i].carries[0].from + 5 > at { f.runs[i].carries[0].what = c.carries.clone() } else if c.carries.len() > 0 { f.runs[i].carry(at, c.carries) }
                 }
                 f.runs[i].status = line
                 if !f.runs[i].web { f.learn(f.runs[i].id.clone(), f.runs[i].status.clone()) }

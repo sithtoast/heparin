@@ -23,6 +23,11 @@ pub struct Pictures {
     /// What to show of them, and how.
     pub shape: films.film.Shape,
     pub turned: u32,
+    /// What they're coded as, and whether they're for HDR.
+    pub name: str,
+    pub hdr: bool = false,
+    /// Whether they're interlaced, which is only known after the first of them.
+    pub interlaced: bool = false,
     /// Something couldn't be decoded at all.
     pub failed: bool = false,
     priv reader: films.reader.Reader,
@@ -89,7 +94,7 @@ pub fn open(path: str) -> Pictures needs { std.sys.Fs, angiogram.Chip } fails { 
     let .Some(i) = films.film.pictures(r) else { fail korotkoff.pcm.Error { why: "it has no pictures" } }
     let t = r.tracks[i].clone()
     let .Some(shape) = films.film.shape(t) else { fail korotkoff.pcm.Error { why: "its pictures are ${films.film.named(t.codec)} of a kind that can't be shown yet" } }
-    let p = Pictures { shape, turned: t.turned, reader: r, track: t.number, kind: .Chip, size: 0, heads: std.bytes.Bytes.new(), codec: .H264, chip: Vec.new_linear<angiogram.Decoder>() }
+    let p = Pictures { shape, name: films.film.named(t.codec), hdr: t.curve == 16 || t.curve == 18, turned: t.turned, reader: r, track: t.number, kind: .Chip, size: 0, heads: std.bytes.Bytes.new(), codec: .H264, chip: Vec.new_linear<angiogram.Decoder>() }
     let (curve, matrix) = (std.num.min(t.curve, 255).to_u32(), std.num.min(t.matrix, 255).to_u32())
     match t.codec {
         "V_MPEG4/ISO/AVC" => { p.size = (t.setup[4] & 3).to_u64() + 1; p.heads = heads(t.setup, false) },
@@ -97,6 +102,7 @@ pub fn open(path: str) -> Pictures needs { std.sys.Fs, angiogram.Chip } fails { 
             p.size = p.h265.set_up(t.setup) ?? 4
             p.heads = heads(t.setup, true)
             p.codec = .Hevc
+            if p.h265.look() is .Some(l) { p.hdr = p.hdr || l.hdr }
             if p.h265.is_wide() || angiogram.h265.needs_shades(curve, matrix) { p.kind = .H265 }
         },
         "V_MPEG2" => { p.heads.push_bytes(t.setup); p.codec = .Mpeg2 },
@@ -284,6 +290,7 @@ priv fn Pictures.step_chip(mut p: Pictures, next: Option<Packet>) needs { angiog
         let got: Option<angiogram.Picture> = try { p.chip[0].take()? } catch { angiogram.Error { .. } => .None }
         let .Some(q) = got else { break }
         if std.mem.replace(mut p.now, .None) is .Some(n) { p.weave(n, q); p.before = .Some(n) }
+        p.interlaced = q.interlaced
         if q.interlaced { p.now = .Some(q) } else { p.ready.push(Shot { pixels: q.pixels.clone(), w: q.width, h: q.height, at: q.at }); p.before = .None }
     }
     if p.over { if std.mem.replace(mut p.now, .None) is .Some(n) { p.weave(n, n) } }

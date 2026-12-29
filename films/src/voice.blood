@@ -21,6 +21,9 @@ pub fn open(path: str, tongue: str = "") -> Voice needs { std.sys.Fs } fails { k
 /// What the film holds, in words.
 pub fn Voice.about(v: Voice) -> str { v.d.info.note.clone() }
 
+/// The kind of sound and how many channels it has, or nothing and 0 without any.
+pub fn Voice.kind(v: Voice) -> (str, u64) { if v.d.heard == "" { ("", 0) } else { (v.d.heard.clone(), v.d.info.format.channels.to_u64()) } }
+
 /// Whether there's sound that can't be played.
 pub fn Voice.is_lost(v: Voice) -> bool { v.d.info.note.ends_with("sound that can't be played yet") }
 

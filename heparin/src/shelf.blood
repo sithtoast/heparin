@@ -452,6 +452,10 @@ fn Front.hear_films(mut f: Front) needs { std.sys.Process, std.sys.Fs, std.sys.C
                 }
             }
             if line.starts_with("instead ") && (f.shelf.films[i].told == 0 || f.now > f.shelf.films[i].told + 300000 * MS) { f.shelf.films[i].told = f.now; f.log.add(true, name, "shows something else instead of the shared ${heparin.log.clean(line[8..].clone(), 300)}") }
+            if line.starts_with("carries ") {
+                let told: Option<heparin.own.Carries> = try { .Some(std.json.decode<heparin.own.Carries>(line[8..].clone())?) } catch { _ => .None }
+                if told is .Some(t) { if f.find_run(f.shelf.films[i].own, false) is .Some(k) { f.runs[k].carry(t.from, t.what) } }
+            }
             if line.starts_with("trouble ") {
                 if f.shelf.films[i].told == 0 || f.now > f.shelf.films[i].told + 60000 * MS { f.log.add(true, name, "Plex stopped giving ${heparin.log.clean(line[8..].clone(), 300)}. It's tried again every few seconds"); f.shelf.films[i].told = f.now }
             }

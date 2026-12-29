@@ -453,7 +453,9 @@ function about() {
   $("name").textContent = `${playing.number}  ${playing.name}`;
   const t = told.shows.length ? told.shows.filter(s => s[1] * 1000 > seen()) : current(soon[playing.guide]), on = airs();
   const next = t.filter(s => !on || s[0] >= on[1]).slice(0, 3);
-  $("now").replaceChildren(...(on ? details(on) : []));
+  const all = on ? details(on) : [], small = badges();
+  if (small && all.length) all[all.length - 1].insertBefore(small, all[all.length - 1].querySelector(".plot")); else if (small) all.push(make("div", {}, small));
+  $("now").replaceChildren(...all);
   $("shows").replaceChildren(...next.map(s => make("li", {}, make("time", { text: time(s[0]) }), make("span", { text: [s[2], told.shows.length ? which(s) : s[3]].filter(Boolean).join(" \u00b7 ") }))));
 }
 
@@ -463,7 +465,7 @@ function tick() { const d = new Date(), h = clock.format(d); if ($("hour").textC
 tick(); setInterval(tick, 1000);
 
 /** All that the guide knows about the channel that plays: `[from, to, title, name of the episode, about, episode, again, day, rating, picture, kinds]`. */
-let told = { id: null, shows: [], at: 0, known: false }, aired = null, card = 0, fresh = false;
+let told = { id: null, shows: [], at: 0, known: false }, aired = null, shownKind = "", card = 0, fresh = false;
 /** The moment that's on the screen, which can be a while ago. */
 function seen() {
   let at = player.moment();
@@ -472,6 +474,26 @@ function seen() {
 }
 /** What's on the screen now, or nothing if the guide doesn't say. */
 function airs() { const t = seen() / 1000; return told.shows.find(s => s[0] <= t && s[1] > t); }
+/** What kinds of video and sound the channel that plays has had, `[{from, what}]`, whether it's converted for browsers, and when that was asked. */
+let carries = { id: null, all: [], converted: false, at: 0, since: 0 };
+/** Those of the moment that's on the screen. */
+function kinds() {
+  const t = seen() / 1000, all = playing && carries.id === playing.id ? carries.all : [];
+  const now = all.filter(k => k.from <= t).pop() || all[0];
+  return now ? now.what : [];
+}
+/** Small signs that say so, or nothing. */
+function badges() {
+  const all = kinds();
+  return all.length ? make("p", { class: "badges" }, ...all.map(k => make("span", { text: k })), ...(carries.converted ? [make("span", { class: "made", text: "converted", title: "Browsers can't play it as it comes, so Heparin converts it for them" })] : [])) : null;
+}
+/** Asks for them often until they're known, and then now and then, as they change with breaks and films. */
+async function sniff(c) {
+  if (carries.id !== c.id) carries = { id: c.id, all: [], converted: false, at: 0, since: Date.now() };
+  if (Date.now() - carries.at < (carries.all.length && Date.now() - carries.since > 15000 ? 10000 : 2000)) return;
+  carries.at = Date.now();
+  try { const s = await get(`/api/state/${c.id}`); if (carries.id === c.id) { carries.all = s.carries || []; carries.converted = !!s.converted; } } catch {}
+}
 /** How what's on looks over the picture, as it's chosen in the settings: `amiga`, `satellite`, `hotdog`, `web`, `recorder` or `clean`. */
 let look = "amiga";
 /** The clock on it says when it was on, like the time bar. */
@@ -545,6 +567,7 @@ const inform = () => $("info").getAttribute("aria-pressed") === "true" ? announc
 async function follow() {
   const c = playing;
   if (!c) return;
+  sniff(c);
   const on = airs(), old = Date.now() - told.at;
   if (told.id !== c.id || old > 180000 || (!on && old > 20000)) {
     if (told.id !== c.id) told = { id: c.id, shows: [], at: 0, known: false };
@@ -555,14 +578,18 @@ async function follow() {
     if (!playing || playing.id !== c.id) return;
   }
   if (!told.known) return;
-  const s = airs(), key = `${c.id} ${JSON.stringify(s || null)}${look}`;
-  if (key === aired) { past(s); return; }
+  const s = airs(), key = `${c.id} ${JSON.stringify(s || null)}${look}`, kind = `${kinds()}${carries.converted}`;
+  if (key === aired && kind === shownKind) { past(s); return; }
+  shownKind = kind;
   const begins = !aired || !aired.startsWith(`${c.id} `) || aired.split(",")[0] !== key.split(",")[0];
   aired = key;
   about();
   const next = s && told.shows.find(x => x[0] >= s[1]);
   $("card").dataset.look = look;
   $("card").replaceChildren(...looks[look](c, s, next));
+  const small = badges(), words = $("card").querySelector(".inside > div") || $("card").querySelector(":scope > div");
+  // They come before what it's about, which can be long.
+  if (small && words) words.insertBefore(small, words.querySelector(".plot, .gone"));
   past(s);
   if (begins) announce(9);
   if (navigator.mediaSession && window.MediaMetadata) navigator.mediaSession.metadata = new MediaMetadata(s ? { title: s[2], artist: which(s) || c.name, album: c.name, artwork: s[9] ? [{ src: s[9] }] : [] } : { title: c.name, artist: "Heparin" });

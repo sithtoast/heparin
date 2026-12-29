@@ -2,6 +2,11 @@
 
 What's new in each version of Heparin and its app, newest first. Both have the same number.
 
+## 0.30.0 (2026-12-29)
+
+- New: small badges say what kind of video and sound is playing, such as `1080i`, `MPEG-2` and `AC-3 5.1`, with `4K` and `HDR` where that's so. They're below the title on the Watch page, and in the panel that **Info** or the `i` key brings up in full screen. On Apple TV, **What's on** in the player's bar shows them. They're about what the channel sends or what your file is, and change with each film. `converted` after them means that Heparin converts the video, as browsers can't play it as it comes.
+- The NVIDIA chip is confirmed now: with a Quadro P2000 on Unraid, the guide channel and a channel of films play smoothly.
+
 ## 0.29.0 (2026-12-29)
 
 - Changed: the decoders for AV1, VP9, VP8 and H.265 without a video chip are part of Angiogram now, which is 0.5.0, and no longer of films. Your films look the same, to the last bit.

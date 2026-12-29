@@ -1769,7 +1769,9 @@ function about() {
   $("name").textContent = `${playing.number}  ${playing.name}`;
   const t = told.shows.length ? told.shows.filter(s => s[1] * 1000 > seen()) : current(soon[playing.guide]), on = airs();
   const next = t.filter(s => !on || s[0] >= on[1]).slice(0, 3);
-  $("now").replaceChildren(...(on ? details(on) : []));
+  const all = on ? details(on) : [], small = badges();
+  if (small && all.length) all[all.length - 1].insertBefore(small, all[all.length - 1].querySelector(".plot")); else if (small) all.push(make("div", {}, small));
+  $("now").replaceChildren(...all);
   $("shows").replaceChildren(...next.map(s => make("li", {}, make("time", { text: time(s[0]) }), make("span", { text: [s[2], told.shows.length ? which(s) : s[3]].filter(Boolean).join(" \u00b7 ") }))));
 }
 
@@ -1779,7 +1781,7 @@ function tick() { const d = new Date(), h = clock.format(d); if ($("hour").textC
 tick(); setInterval(tick, 1000);
 
 /** All that the guide knows about the channel that plays: `[from, to, title, name of the episode, about, episode, again, day, rating, picture, kinds]`. */
-let told = { id: null, shows: [], at: 0, known: false }, aired = null, card = 0, fresh = false;
+let told = { id: null, shows: [], at: 0, known: false }, aired = null, shownKind = "", card = 0, fresh = false;
 /** The moment that's on the screen, which can be a while ago. */
 function seen() {
   let at = player.moment();
@@ -1788,6 +1790,26 @@ function seen() {
 }
 /** What's on the screen now, or nothing if the guide doesn't say. */
 function airs() { const t = seen() / 1000; return told.shows.find(s => s[0] <= t && s[1] > t); }
+/** What kinds of video and sound the channel that plays has had, `[{from, what}]`, whether it's converted for browsers, and when that was asked. */
+let carries = { id: null, all: [], converted: false, at: 0, since: 0 };
+/** Those of the moment that's on the screen. */
+function kinds() {
+  const t = seen() / 1000, all = playing && carries.id === playing.id ? carries.all : [];
+  const now = all.filter(k => k.from <= t).pop() || all[0];
+  return now ? now.what : [];
+}
+/** Small signs that say so, or nothing. */
+function badges() {
+  const all = kinds();
+  return all.length ? make("p", { class: "badges" }, ...all.map(k => make("span", { text: k })), ...(carries.converted ? [make("span", { class: "made", text: "converted", title: "Browsers can't play it as it comes, so Heparin converts it for them" })] : [])) : null;
+}
+/** Asks for them often until they're known, and then now and then, as they change with breaks and films. */
+async function sniff(c) {
+  if (carries.id !== c.id) carries = { id: c.id, all: [], converted: false, at: 0, since: Date.now() };
+  if (Date.now() - carries.at < (carries.all.length && Date.now() - carries.since > 15000 ? 10000 : 2000)) return;
+  carries.at = Date.now();
+  try { const s = await get(`/api/state/${c.id}`); if (carries.id === c.id) { carries.all = s.carries || []; carries.converted = !!s.converted; } } catch {}
+}
 /** How what's on looks over the picture, as it's chosen in the settings: `amiga`, `satellite`, `hotdog`, `web`, `recorder` or `clean`. */
 let look = "amiga";
 /** The clock on it says when it was on, like the time bar. */
@@ -1861,6 +1883,7 @@ const inform = () => $("info").getAttribute("aria-pressed") === "true" ? announc
 async function follow() {
   const c = playing;
   if (!c) return;
+  sniff(c);
   const on = airs(), old = Date.now() - told.at;
   if (told.id !== c.id || old > 180000 || (!on && old > 20000)) {
     if (told.id !== c.id) told = { id: c.id, shows: [], at: 0, known: false };
@@ -1871,14 +1894,18 @@ async function follow() {
     if (!playing || playing.id !== c.id) return;
   }
   if (!told.known) return;
-  const s = airs(), key = `${c.id} ${JSON.stringify(s || null)}${look}`;
-  if (key === aired) { past(s); return; }
+  const s = airs(), key = `${c.id} ${JSON.stringify(s || null)}${look}`, kind = `${kinds()}${carries.converted}`;
+  if (key === aired && kind === shownKind) { past(s); return; }
+  shownKind = kind;
   const begins = !aired || !aired.startsWith(`${c.id} `) || aired.split(",")[0] !== key.split(",")[0];
   aired = key;
   about();
   const next = s && told.shows.find(x => x[0] >= s[1]);
   $("card").dataset.look = look;
   $("card").replaceChildren(...looks[look](c, s, next));
+  const small = badges(), words = $("card").querySelector(".inside > div") || $("card").querySelector(":scope > div");
+  // They come before what it's about, which can be long.
+  if (small && words) words.insertBefore(small, words.querySelector(".plot, .gone"));
   past(s);
   if (begins) announce(9);
   if (navigator.mediaSession && window.MediaMetadata) navigator.mediaSession.metadata = new MediaMetadata(s ? { title: s[2], artist: which(s) || c.name, album: c.name, artwork: s[9] ? [{ src: s[9] }] : [] } : { title: c.name, artist: "Heparin" });
@@ -3702,11 +3729,20 @@ details:not([open]) > .wbar { border-bottom: 0; border-radius: calc(var(--round)
 .onair h2, .about-show h2 { font: var(--title); color: var(--head); }
 .onair p { margin: 4px 0 0; max-width: 80ch; overflow-wrap: anywhere; }
 .onair .info { color: var(--soft); font-size: var(--small); }
+/* What kinds of video and sound it has */
+.badges { display: flex; flex-wrap: wrap; gap: .4em; }
+.badges span { padding: 0 .45em; border: var(--thin) solid currentColor; border-radius: var(--round-s); white-space: nowrap; }
+.badges .made { border-color: transparent; padding: 0; }
+.onair .badges { margin-top: 8px; font-size: var(--small); color: var(--say); }
+.onair .badges .made { color: var(--soft); }
 .card { display: none; position: absolute; inset: auto 0 0 0; color: #fff; opacity: 0; pointer-events: none; transition: opacity .3s, bottom .2s; font-size: clamp(.9375rem, 1.1vw, 2rem); line-height: 1.4; --low: 108px; }
 .screen:fullscreen .card { display: flex; }
 .card.up { opacity: 1; }
 /* By itself it only says what's on. What it's about comes when someone asks. */
-.card:not(.more) .plot { display: none; }
+.card:not(.more) :is(.plot, .badges) { display: none; }
+.card .badges { margin-top: .4em; font-size: .85em; color: #fff; }
+.card .badges span { border-width: 1px; border-radius: .25em; }
+.card .badges .made { opacity: .75; }
 .card img { width: 4em; flex: none; }
 .card.more img { width: 6.5em; }
 .card h2 { font-family: inherit; font-size: 1.5em; line-height: 1.2; font-weight: 700; margin: 0; }
@@ -3761,6 +3797,9 @@ details:not([open]) > .wbar { border-bottom: 0; border-radius: calc(var(--round)
 .window h2 { font-size: 2em; line-height: 1.125; font-weight: 400; color: #ff8800; }
 .window p { margin: calc(3 * var(--dot)) 0 0; }
 .window .info { color: #b0d0f0; }
+.window .badges { font-size: 1em; gap: calc(6 * var(--dot)); margin: calc(5 * var(--dot)) 0; }
+.window .badges span { border: var(--dot) solid #fff; border-radius: 0; padding: var(--dot) calc(5 * var(--dot)) 0; line-height: 1; }
+.window .badges .made { border-color: transparent; padding-inline: 0; opacity: 1; color: #b0d0f0; }
 .window .gone { display: block; height: calc(14 * var(--dot)); margin-top: .5em; border: calc(2 * var(--dot)) solid #fff; border-radius: 0; background: none; }
 .window .gone i { border-radius: 0; background: #ff8800; }
 .window .next { margin: 0; padding: .375em .625em .25em; background: #000022; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
@@ -3775,6 +3814,7 @@ details:not([open]) > .wbar { border-bottom: 0; border-radius: calc(var(--round)
 .banner h2 { font-size: 1.5em; color: #ffd447; }
 .banner .which { font-weight: 700; }
 .banner .info { color: #c3dcf7; }
+.banner .badges { color: #ffd447; }
 .banner img { border: 2px solid #86b6ea; }
 .banner .cells { display: flex; gap: 3px; padding: 0 max(4vw, 16px) max(3vh, 12px); }
 .banner .cells > div { flex: 2 1 0; min-width: 0; padding: .4em .7em; background: #1b5ba6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -3798,6 +3838,8 @@ details:not([open]) > .wbar { border-bottom: 0; border-radius: calc(var(--round)
 .hotdog .inside { gap: 1em; padding: .6em .75em .75em; }
 .hotdog img { align-self: flex-start; border: var(--dot) solid #000; }
 .hotdog h2 { font-size: 1.6em; line-height: 1.15; color: #ff0; }
+.hotdog .badges span { border: var(--dot) solid #000; border-radius: 0; background: #ff0; color: #000; }
+.hotdog .badges .made { border-color: transparent; background: none; color: #fff; opacity: 1; }
 .hotdog .gone { display: block; height: .9em; margin-top: .5em; border: var(--dot) solid #000; border-radius: 0; background: #fff; }
 .hotdog .gone i { border-radius: 0; background: #ff0; border-right: var(--dot) solid #000; }
 .hotdog .strip { display: flex; gap: 1em; padding: .3em .75em; border-width: var(--dot); background: #ff0; color: #000; }
@@ -3816,6 +3858,7 @@ details:not([open]) > .wbar { border-bottom: 0; border-radius: calc(var(--round)
 .webbox h2 { text-shadow: 2px 2px rgb(0 0 0 / .55); }
 .webbox .which { font-weight: 700; }
 .webbox .info { color: #b8c4d8; }
+.webbox .badges { color: #f8c848; }
 .webbox .gone { display: block; height: .7em; margin-top: .6em; border: 1px solid #10141f; border-radius: 1em; background: #141a28; }
 .webbox .gone i { border-radius: 1em; background: linear-gradient(#ffe08a, #d89a1c); }
 .webbox .strip { display: flex; padding: .3em 1.1em .35em; background: #1e2538; color: #d5deee; }
@@ -3832,6 +3875,7 @@ details:not([open]) > .wbar { border-bottom: 0; border-radius: calc(var(--round)
 .recorder h2 { color: #ffe060; }
 .recorder .which { font-weight: 700; }
 .recorder .info { color: #ced0f6; }
+.recorder .badges { color: #ffe060; }
 .recorder .track { display: flex; align-items: center; gap: .7em; font-size: .9em; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .recorder .gone { display: block; flex: 1; position: relative; height: 1.1em; border: 2px solid #fff; border-radius: .3em; background: #0e0a28; }
 .recorder .gone i { border-radius: 0; background: linear-gradient(#7be08c, #1f9a45); border-right: 3px solid #fff; box-sizing: border-box; }

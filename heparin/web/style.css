@@ -187,11 +187,20 @@ details:not([open]) > .wbar { border-bottom: 0; border-radius: calc(var(--round)
 .onair h2, .about-show h2 { font: var(--title); color: var(--head); }
 .onair p { margin: 4px 0 0; max-width: 80ch; overflow-wrap: anywhere; }
 .onair .info { color: var(--soft); font-size: var(--small); }
+/* What kinds of video and sound it has */
+.badges { display: flex; flex-wrap: wrap; gap: .4em; }
+.badges span { padding: 0 .45em; border: var(--thin) solid currentColor; border-radius: var(--round-s); white-space: nowrap; }
+.badges .made { border-color: transparent; padding: 0; }
+.onair .badges { margin-top: 8px; font-size: var(--small); color: var(--say); }
+.onair .badges .made { color: var(--soft); }
 .card { display: none; position: absolute; inset: auto 0 0 0; color: #fff; opacity: 0; pointer-events: none; transition: opacity .3s, bottom .2s; font-size: clamp(.9375rem, 1.1vw, 2rem); line-height: 1.4; --low: 108px; }
 .screen:fullscreen .card { display: flex; }
 .card.up { opacity: 1; }
 /* By itself it only says what's on. What it's about comes when someone asks. */
-.card:not(.more) .plot { display: none; }
+.card:not(.more) :is(.plot, .badges) { display: none; }
+.card .badges { margin-top: .4em; font-size: .85em; color: #fff; }
+.card .badges span { border-width: 1px; border-radius: .25em; }
+.card .badges .made { opacity: .75; }
 .card img { width: 4em; flex: none; }
 .card.more img { width: 6.5em; }
 .card h2 { font-family: inherit; font-size: 1.5em; line-height: 1.2; font-weight: 700; margin: 0; }
@@ -246,6 +255,9 @@ details:not([open]) > .wbar { border-bottom: 0; border-radius: calc(var(--round)
 .window h2 { font-size: 2em; line-height: 1.125; font-weight: 400; color: #ff8800; }
 .window p { margin: calc(3 * var(--dot)) 0 0; }
 .window .info { color: #b0d0f0; }
+.window .badges { font-size: 1em; gap: calc(6 * var(--dot)); margin: calc(5 * var(--dot)) 0; }
+.window .badges span { border: var(--dot) solid #fff; border-radius: 0; padding: var(--dot) calc(5 * var(--dot)) 0; line-height: 1; }
+.window .badges .made { border-color: transparent; padding-inline: 0; opacity: 1; color: #b0d0f0; }
 .window .gone { display: block; height: calc(14 * var(--dot)); margin-top: .5em; border: calc(2 * var(--dot)) solid #fff; border-radius: 0; background: none; }
 .window .gone i { border-radius: 0; background: #ff8800; }
 .window .next { margin: 0; padding: .375em .625em .25em; background: #000022; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
@@ -260,6 +272,7 @@ details:not([open]) > .wbar { border-bottom: 0; border-radius: calc(var(--round)
 .banner h2 { font-size: 1.5em; color: #ffd447; }
 .banner .which { font-weight: 700; }
 .banner .info { color: #c3dcf7; }
+.banner .badges { color: #ffd447; }
 .banner img { border: 2px solid #86b6ea; }
 .banner .cells { display: flex; gap: 3px; padding: 0 max(4vw, 16px) max(3vh, 12px); }
 .banner .cells > div { flex: 2 1 0; min-width: 0; padding: .4em .7em; background: #1b5ba6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -283,6 +296,8 @@ details:not([open]) > .wbar { border-bottom: 0; border-radius: calc(var(--round)
 .hotdog .inside { gap: 1em; padding: .6em .75em .75em; }
 .hotdog img { align-self: flex-start; border: var(--dot) solid #000; }
 .hotdog h2 { font-size: 1.6em; line-height: 1.15; color: #ff0; }
+.hotdog .badges span { border: var(--dot) solid #000; border-radius: 0; background: #ff0; color: #000; }
+.hotdog .badges .made { border-color: transparent; background: none; color: #fff; opacity: 1; }
 .hotdog .gone { display: block; height: .9em; margin-top: .5em; border: var(--dot) solid #000; border-radius: 0; background: #fff; }
 .hotdog .gone i { border-radius: 0; background: #ff0; border-right: var(--dot) solid #000; }
 .hotdog .strip { display: flex; gap: 1em; padding: .3em .75em; border-width: var(--dot); background: #ff0; color: #000; }
@@ -301,6 +316,7 @@ details:not([open]) > .wbar { border-bottom: 0; border-radius: calc(var(--round)
 .webbox h2 { text-shadow: 2px 2px rgb(0 0 0 / .55); }
 .webbox .which { font-weight: 700; }
 .webbox .info { color: #b8c4d8; }
+.webbox .badges { color: #f8c848; }
 .webbox .gone { display: block; height: .7em; margin-top: .6em; border: 1px solid #10141f; border-radius: 1em; background: #141a28; }
 .webbox .gone i { border-radius: 1em; background: linear-gradient(#ffe08a, #d89a1c); }
 .webbox .strip { display: flex; padding: .3em 1.1em .35em; background: #1e2538; color: #d5deee; }
@@ -317,6 +333,7 @@ details:not([open]) > .wbar { border-bottom: 0; border-radius: calc(var(--round)
 .recorder h2 { color: #ffe060; }
 .recorder .which { font-weight: 700; }
 .recorder .info { color: #ced0f6; }
+.recorder .badges { color: #ffe060; }
 .recorder .track { display: flex; align-items: center; gap: .7em; font-size: .9em; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .recorder .gone { display: block; flex: 1; position: relative; height: 1.1em; border: 2px solid #fff; border-radius: .3em; background: #0e0a28; }
 .recorder .gone i { border-radius: 0; background: linear-gradient(#7be08c, #1f9a45); border-right: 3px solid #fff; box-sizing: border-box; }

@@ -40,6 +40,8 @@ pub struct Decoder {
     /// The track of the pictures, and what they are.
     priv pictured: u64 = 0,
     priv looks: str = "",
+    /// What the sound is by its name, or nothing if there's none.
+    pub heard: str = "",
     /// Tracks with sound that turned out not to be playable.
     priv mute: Vec<u64> = [],
 }
@@ -298,6 +300,7 @@ priv fn Decoder.take_voice(mut d: Decoder, track: u64, move h: Heard) {
     let Heard { voice, format, name } = move h
     match voice { .Vorbis { d: v } => { d.info.title = v.info.title.clone(); d.info.artist = v.info.artist.clone(); d.info.album = v.info.album.clone() }, _ => () }
     d.info.format = format
+    d.heard = name.clone()
     d.info.frames = (d.reader.length.to_f64() / 1.0e9 * format.rate.to_f64() + 0.5).to_u64()
     d.info.note = if d.looks.is_empty() { "$name, ${format.rate} Hz, ${if format.channels == 1 { "mono" } else if format.channels == 2 { "stereo" } else { "${format.channels} channels" }}" } else { "${d.looks}, $name" }
     d.end = if d.reader.ends(track) is .Some(t) { .Some((t.to_f64() / 1.0e9 * format.rate.to_f64() + 0.5).to_i64()) } else { .None }
