@@ -3,12 +3,34 @@ import Network
 
 struct Channel: Decodable, Identifiable, Hashable { let id, number, name, logo, group, guide: String }
 
-/// Something in the guide: from when to when, and what.
+/// Something in the guide: from when to when, what, and which episode.
 struct Show: Decodable, Hashable {
-    let from, to: Double, title: String
+    let from, to: Double, title, which: String
     init(from decoder: Decoder) throws {
         var c = try decoder.unkeyedContainer()
         from = try c.decode(Double.self); to = try c.decode(Double.self); title = try c.decode(String.self)
+        which = c.isAtEnd ? "" : try c.decode(String.self)
+    }
+}
+
+/// The same with all that the guide knows about it.
+struct Told: Decodable, Hashable {
+    let from, to: Double, title, sub, about, episode, day, rating, picture, kinds: String
+    init(from decoder: Decoder) throws {
+        var c = try decoder.unkeyedContainer()
+        from = try c.decode(Double.self); to = try c.decode(Double.self); title = try c.decode(String.self)
+        sub = try c.decode(String.self); about = try c.decode(String.self); episode = try c.decode(String.self)
+        _ = try c.decode(Bool.self)
+        // The rest is only there if the guide has any of it.
+        func more() throws -> String { c.isAtEnd ? "" : try c.decode(String.self) }
+        day = try more(); rating = try more(); picture = try more(); kinds = try more()
+    }
+    var which: String { [episode.range(of: #"^S\d"#, options: .regularExpression) != nil ? episode : "", sub].filter { !$0.isEmpty }.joined(separator: " ") }
+    var date: Date? { let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC"); f.dateFormat = "yyyy-MM-dd"; return day.count == 10 ? f.date(from: day) : nil }
+    var facts: String {
+        var first = String(day.prefix(4))
+        if let date { let f = DateFormatter(); f.timeZone = TimeZone(identifier: "UTC"); f.dateStyle = .medium; f.timeStyle = .none; first = "First shown \(f.string(from: date))" }
+        return ["\(time(from)) to \(time(to))", first, rating, kinds].filter { !$0.isEmpty }.joined(separator: " \u{b7} ")
     }
 }
 

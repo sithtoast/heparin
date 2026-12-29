@@ -1,0 +1,152 @@
+/// What's told about films and episodes besides their names: by Plex, or by the `.nfo` files next to them. It's kept apart from the
+/// plan, as only the guide needs it.
+namespace heparin.folders
+
+/// How long the text about a film or an episode can be.
+const MOST_TOLD: u64 = 700
+
+@derive(std.Json, Eq)
+pub struct Told {
+    about: str = "",
+    /// When it was first shown, as `1994-09-22`, or only the year.
+    day: str = "",
+    /// For whom it is, as `TV-PG`.
+    rating: str = "",
+    /// Its picture, as `art_file` knows it.
+    art: str = "",
+    kinds: str = "",
+}
+
+@derive(std.Json)
+struct AllTold { all: Map<str, Told> }
+
+fn told_place(folder: str, id: str) -> str { "$folder/told-${id[4..]}.json" }
+
+/// What was told about the files of a channel, by their paths in its plan.
+fn load_told(folder: str, id: str) -> Map<str, Told> needs { std.sys.Fs } {
+    try { std.json.decode<AllTold>(std.sys.Fs.read_text(told_place(folder, id))?)?.all } catch { _ => Map.new<str, Told>() }
+}
+
+/// Only what's still in the plan is kept.
+fn save_told(folder: str, id: str, files: Vec<File>, told: Map<str, Told>) needs { std.sys.Fs, std.sys.Process } {
+    let all = Map.new<str, Told>()
+    for f in files { if told.lookup(f.path) is .Some(t) { all.insert(f.path.clone(), t.clone()) } }
+    // Without it the guide says less, and that's all.
+    std.sys.Fs.write_atomic(told_place(folder, id), std.bytes.of_str(std.json.encode(AllTold { all }))) ?? ()
+}
+
+/// What Plex tells about a film or an episode. The picture of an episode is that of its show, as its own may give something away.
+fn Meta.told(m: Meta, server: str, show: bool) -> Told {
+    let genres: Vec<str> = []
+    for g in m.genres { put_genre(mut genres, g.tag) }
+    let day = day_of(m.day)
+    Told { about: begin_of(m.summary.trim(), MOST_TOLD), day: if day == "" && m.year > 0 { "${m.year}" } else { day }, rating: begin_of(m.rating, 20), art: art_at(if show { m.poster } else { m.thumb }, server), kinds: kinds_of(genres) }
+}
+
+fn kinds_of(all: Vec<str>) -> str {
+    let some: Vec<str> = []
+    for k in all { if some.len() < 3 { some.push(k.clone()) } }
+    std.text.join(some, ", ")
+}
+
+/// The day a text begins with, or the year if there's only that. Otherwise nothing.
+pub fn day_of(text: str) -> str {
+    let t = text.trim()
+    if t.len() < 4 || digits(t, 0) != 4 { return "" }
+    if t.len() >= 10 && t.byte(4) == 45 && t.byte(7) == 45 && digits(t, 5) == 2 && digits(t, 8) == 2 { t[..10].clone() } else { t[..4].clone() }
+}
+
+fn first_of(text: str, names: Vec<str>) -> str { for n in names { for x in inside(text, n) { if x != "" { return x.clone() } } }; "" }
+
+/// What's in an `.nfo` file. One that's for two episodes tells about the first.
+fn told_in(text: str) -> Told {
+    let genres: Vec<str> = []
+    for g in inside(text, "genre") { put_genre(mut genres, g) }
+    Told { about: begin_of(first_of(text, ["plot", "outline"]), MOST_TOLD), day: day_of(first_of(text, ["aired", "premiered", "year"])), rating: begin_of(first_of(text, ["mpaa"]), 20), kinds: kinds_of(genres) }
+}
+
+/// Reads the `.nfo` file of a film that's on this computer. One in the folder of a film can have another name.
+fn read_told(path: str) -> Told needs { std.sys.Fs } {
+    let folder = path[..path.len() - last(path).len()].clone()
+    for p in ["${path[..path.len() - ending(path).len() - 1]}.nfo", "${folder}movie.nfo"] {
+        let size = try { std.sys.Fs.stat(p)?.len } catch { std.sys.IoError { .. } => 0 }
+        if size == 0 || size > 2097152 { continue }
+        return told_in(try { heparin.guide.text_of(std.sys.Fs.read(p)?) } catch { std.sys.IoError { .. } => "" })
+    }
+    Told {}
+}
+
+/// What's known about the shows and films that ideas come from, by their paths.
+pub struct Known { titles: Vec<Title>, at: Map<str, u64> }
+pub fn known(folder: str, home: str) -> Known needs { std.sys.Fs } {
+    let titles = try { std.json.decode<Library>(std.sys.Fs.read_text("$folder/ideas.json")?)?.titles } catch { _ => [] }
+    let at = Map.new<str, u64>()
+    for i in 0..titles.len() { for p in titles[i].paths { at.insert(root_of(heparin.at_home_in(home, p)), i) } }
+    Known { titles, at }
+}
+
+/// The show or film that a file belongs to: itself, or the nearest folder that's one.
+fn Known.of(k: Known, path: str) -> Option<Title> {
+    if k.at.lookup(root_of(path)) is .Some(i) { return .Some(k.titles[i].clone()) }
+    if heparin.plex.is_far(path) { return .None }
+    let n = path.len()
+    while n > 1 {
+        n -= 1
+        if path.byte(n) == 47 { if k.at.lookup(path[..n].clone()) is .Some(i) { return .Some(k.titles[i].clone()) } }
+    }
+    .None
+}
+
+/// Where a file is as the ideas know it: for one that's on Plex that's the show or the film.
+fn Plan.title_path(p: Plan, a: Airing) -> str {
+    for r in p.more { if a.file.starts_with("${r.name}//") { return if heparin.plex.place(r.path).is_some() { r.path.clone() } else { "${r.path}/${a.file[r.name.len() + 2..]}" } } }
+    if heparin.plex.place(p.folder).is_some() { p.folder.clone() } else { "${p.folder}/${a.file}" }
+}
+
+/// All that can be told about what a channel shows, for each of `list`.
+pub fn Plan.tell(p: Plan, folder: str, id: str, list: Vec<Airing>, k: Known) -> Vec<Told> needs { std.sys.Fs } {
+    let all = load_told(folder, id)
+    let far = Set.new<str>()
+    for f in p.files { if f.at != "" { far.insert(f.path.clone()) } }
+    let been = Map.new<str, Told>()
+    let out: Vec<Told> = []
+    for a in list {
+        if a.file == "" { out.push(Told {}); continue }
+        if been.lookup(a.file) is .Some(t) { out.push(t.clone()); continue }
+        let at = p.title_path(a)
+        let t = if far.contains(a.file) { all.lookup(a.file) ?? Told {} } else { read_told(at) }
+        if k.of(at) is .Some(x) {
+            // What the show is about is better than nothing.
+            if t.about == "" { t.about = x.about.clone() }
+            if t.art == "" { t.art = x.art.clone() }
+            if t.kinds == "" { t.kinds = kinds_of(x.genres) }
+            if t.day == "" && !x.show && x.year > 0 { t.day = "${x.year}" }
+        }
+        been.insert(a.file.clone(), t.clone())
+        out.push(t)
+    }
+    out
+}
+
+test "what's told about a film" {
+    let t = told_in("<episodedetails><title>Two</title><plot>They &amp; the boat.</plot><aired>1994-09-22</aired><mpaa>TV-PG</mpaa><genre>Comedy / Drama</genre></episodedetails>")
+    assert t == Told { about: "They & the boat.", day: "1994-09-22", rating: "TV-PG", kinds: "Comedy, Drama" }
+    assert told_in("") == Told {} && told_in("<movie><plot></plot><outline>Short.</outline><year>1984</year></movie>") == Told { about: "Short.", day: "1984" }
+    assert day_of("19940922") == "" && day_of("1994") == "1994" && day_of("1994-9-2") == "1994" && day_of("soon") == "" && day_of("") == ""
+}
+
+test "what Plex tells about one" {
+    let m = Meta { title: "Two", summary: " They meet. ", day: "1994-09-22", year: 1994, rating: "TV-Y7", thumb: "/library/metadata/5/thumb/99", poster: "/library/metadata/2/thumb/98", genres: [Tag { tag: "Comedy" }] }
+    assert m.told("ab", true) == Told { about: "They meet.", day: "1994-09-22", rating: "TV-Y7", art: "ab/2/98", kinds: "Comedy" } && m.told("ab", false).art == "ab/5/99" && Meta { year: 1984 }.told("ab", false) == Told { day: "1984" }
+}
+
+test "which show a file is of" {
+    let k = Known { titles: [Title { name: "Taxi", show: true, about: "A garage." }, Title { name: "Wings", show: true }], at: Map.new<str, u64>() }
+    k.at.insert("/tv/Taxi", 0)
+    k.at.insert(root_of("plex:/ab/show/7/Wings (1990)"), 1)
+    assert (k.of("/tv/Taxi/Season 1/a.mkv") ?? Title { name: "" }).name == "Taxi" && k.of("/tv/Taxi 2/a.mkv").is_none() && k.of("/tv").is_none()
+    assert (k.of("plex:/ab/show/7/Wings") ?? Title { name: "" }).name == "Wings" && k.of("plex:/ab/show/8/Wings").is_none()
+    let p = Plan { folder: "/tv", more: [Root { name: "Wings", path: "plex:/ab/show/7/Wings" }, Root { name: "More", path: "/more" }] }
+    assert p.title_path(Airing { file: "Taxi/a.mkv", from: 0, to: 1, title: "" }) == "/tv/Taxi/a.mkv" && p.title_path(Airing { file: "More//b/a.mkv", from: 0, to: 1, title: "" }) == "/more/b/a.mkv"
+    assert p.title_path(Airing { file: "Wings//Season 1/a.mkv", from: 0, to: 1, title: "" }) == "plex:/ab/show/7/Wings"
+}

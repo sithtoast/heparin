@@ -219,6 +219,8 @@ struct Meta {
     year: u64 = 0,
     studio: str = "",
     thumb: str = "",
+    @std.Json(rename: "grandparentThumb") poster: str = "",
+    @std.Json(rename: "contentRating") rating: str = "",
     summary: str = "",
     @std.Json(rename: "Genre") genres: Vec<Tag> = [],
     @std.Json(rename: "Collection") lists: Vec<Tag> = [],
@@ -294,8 +296,9 @@ fn Meta.version(m: Meta) -> Option<Media> {
 fn Meta.file(m: Meta) -> Option<Piece> { if m.version() is .Some(x) { .Some(x.pieces[0].clone()) } else { .None } }
 
 /// Its picture, as this program names it, or nothing.
-fn Meta.art(m: Meta, server: str) -> str {
-    let p = m.thumb.split("/")
+fn Meta.art(m: Meta, server: str) -> str { art_at(m.thumb, server) }
+fn art_at(thumb: str, server: str) -> str {
+    let p = thumb.split("/")
     if p.len() != 6 || p[1] != "library" || p[2] != "metadata" || p[4] != "thumb" { return "" }
     let at = "$server/${p[3]}/${p[5]}"
     if art_file(at) == "" { "" } else { at }
@@ -362,8 +365,8 @@ fn Plex.fetch_films(mut p: Plex, keys: Vec<str>) needs { std.sys.Process } {
     }
 }
 
-/// The files of a show, or a film. Nothing if Plex can't say that now.
-fn Plex.files(mut p: Plex, path: str, mut others: u64) -> Option<Vec<File>> needs { std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+/// The files of a show, or a film, and what's told about them, with `front` before their names. Nothing if Plex can't say that now.
+fn Plex.files(mut p: Plex, path: str, front: str, mut told: Map<str, Told>, mut others: u64) -> Option<Vec<File>> needs { std.sys.Process, std.sys.Clock, std.sys.Stdio } {
     let .Some(x) = heparin.plex.place(path) else { return .None }
     if !p.is_there() || x.server != (if p.mark == "" { p.id.clone() } else { p.mark.clone() }) { return .None }
     let out: Vec<File> = []
@@ -385,6 +388,7 @@ fn Plex.files(mut p: Plex, path: str, mut others: u64) -> Option<Vec<File>> need
         let name = if x.show { m.name(f.file, true) } else { x.name.clone() }
         // Two episodes can have the same number, and title.
         if out.len() >= MOST_FILES || !been.insert(name.clone()) { continue }
+        told.insert("$front$name", m.told(x.server, x.show))
         let file = File { path: name, size: f.size, at: f.key.clone(), lent: p.mark.clone() }
         // With that a channel can go on air at once. The user's own files are looked into all the same, one after the other.
         file.why = if lent { one.why() } else { one.blind() }

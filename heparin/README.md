@@ -21,6 +21,8 @@ To try the pages without a provider, `python3 heparin/test/demo.py` makes up som
 
 **Watch** plays any channel in the browser, with what's on now and next. Video that browsers can't play (MPEG-2, HEVC, interlaced) is converted, and so is sound other than AAC; the rest stays as it is. It reconnects by itself. You can pause live TV and [go back in it](#pausing-and-going-back).
 
+Below the picture it says [which episode is on](#what-it-says-about-shows). In full screen that's over the picture for some seconds when something begins, whenever the controls are there, and when you press `i`.
+
 **Recordings** has what's recorded, what's being recorded and what's coming up. See [below](#recording). The Watch page has a Record button too.
 
 **Channels** is for this computer only, unless `manage_from_network` is on. There you can:
@@ -186,6 +188,8 @@ When there's less than `keep_free` on the disk, only the last minute or so is ke
 
 To put the app on your device, open `apple/Heparin.xcodeproj` in Xcode, choose your team under Signing & Capabilities, connect the device and press Run. With a free Apple account that has to be done again each week.
 
+On Apple TV, what's on is shown over the picture for some seconds when it begins. Swiping down shows it again, under Info. On the others the player says the title and the episode, and it goes along when you send the picture to a TV.
+
 The Apple TV version has only been compiled, not run yet. Recordings in MPEG-2 don't play in the app, as Apple's player doesn't know it. The Watch page's player converts them, and `convert` avoids it for new ones.
 
 ## What it does with the lists
@@ -207,6 +211,16 @@ Some channels send several seconds at once, and then nothing for as long. The pr
 - Show pictures of DivX 3 or WMV3 from files. Such files are left out of channels.
 - Wake a Mac that's asleep.
 
+## What it says about shows
+
+The name of the episode, its number, what it's about, when it was first shown, for whom it is, the genres and a picture, as far as they're known:
+
+- **Your provider's channels**: from the guide, in `sub-title`, `episode-num`, `desc`, `date`, `rating`, `category` and `icon`. There's more about the next days than about those after them, and less with very many channels, so that the lists stay small.
+- **Films and shows on Plex**: from Plex, also for those that others share. An episode has the picture of its show, as its own could give something away.
+- **Files in folders**: from the `.nfo` file with the same name next to each, or `movie.nfo`, as Kodi and others write them. What's missing comes from what Plex knows about the show, if it's there too.
+
+Without a story of its own, an episode gets that of its show. Other players get all but the pictures in `/guide.xml`. `src/told.blood` finds it for channels from folders, and keeps what Plex said in `told-….json`, apart from the plan, so that a new story never changes what's on when.
+
 ## Tests
 
 `blood test`, and in `test` (these need Python and FFmpeg, and `heparin/build/heparin`, or another program that `HEPARIN` names):
@@ -219,6 +233,7 @@ Some channels send several seconds at once, and then nothing for as long. The pr
 | `schedule_test.py [plan, play or guide]` | Times for shows, blocks, marathons, ads between and inside films, logos, and the live picture in the guide |
 | `library_test.py` | Suggestions from folders, `.nfo` files and a made-up Plex server, pictures, tags of your own, shows that take turns, and channels of single films |
 | `plex_test.py [play, drop, share, away, slow or refused]` | Signing in with a made-up plex.tv, films from a made-up server, where the token must not be, and a server that drops out. Then what someone else shares: only what's chosen, one at a time, never recorded, and what happens when it's slow, away, somewhere else, or can't send a file. Also that a slow server is never blamed on a film |
+| `about_test.py` | What's told about shows, by a guide, `.nfo` files and a made-up Plex server, and that it gets to the pages, other players and nobody else |
 | `trouble_test.py` | Limits, channels that don't work, a provider that's gone, and a crash |
 | `live_test.py [keep, room, tight or taped]` | Going back in live TV, streams for phones, a full disk, making room for other channels, and recordings for phones |
 | `log_test.py` | What the log says about breaks, and what must not be in it |

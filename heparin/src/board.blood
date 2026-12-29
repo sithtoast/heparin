@@ -161,11 +161,17 @@ fn Board.shows(b: Board, guide: str, from: i64, to: i64) -> Vec<Show> needs { st
         while list.next_elem()? is .Some(one) {
             // There are days of it, so only what's wanted is read in full.
             let (begins, ends) = (one.index(0)?.as_i64()?, one.index(1)?.as_i64()?)
-            if ends > from && begins < to { out.push(Show { from: begins, to: ends, title: b.letters.tidy(one.index(2)?.as_str()?), about: b.letters.tidy(one.index(4)?.as_str()?) }) }
+            if ends > from && begins < to { out.push(Show { from: begins, to: ends, title: b.letters.tidy(one.index(2)?.as_str()?), about: b.letters.tidy(told(one.index(3)?.as_str()?, one.index(4)?.as_str()?, one.index(5)?.as_str()?)) }) }
         }
     } catch { _ => () }
     out.sort_by { x, y => x.from.cmp(y.from) }
     out
+}
+
+/// Which episode it is, and what it's about.
+fn told(sub: str, about: str, episode: str) -> str {
+    let which = heparin.refresh.which(episode, sub)
+    if which == "" || about.starts_with(which) { about.clone() } else if about == "" { which } else { "$which: $about" }
 }
 
 fn moment(seconds: i64) -> std.time.DateTime needs { std.sys.Clock } {

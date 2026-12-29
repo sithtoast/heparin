@@ -431,12 +431,12 @@ const list = new Rows($("list"), 64, c => {
   if (bar) bar.firstChild.style.width = Math.max(0, Math.min(100, (now - on[0]) / (on[1] - on[0]) * 100)) + "%";
   return make("button", { class: "channel", "data-part": "row", "aria-current": playing && c.id === playing.id ? "true" : null, onclick: () => watch(c) },
     make("span", { class: "number", text: c.number }), logo(c),
-    make("span", { class: "words" }, make("span", { class: "name", text: c.name }), on && make("span", { class: "on", text: on[2] }), bar));
+    make("span", { class: "words" }, make("span", { class: "name", text: c.name }), on && make("span", { class: "on", text: on[3] ? `${on[2]} \u00b7 ${on[3]}` : on[2] }), bar));
 });
 
 function sift() {
   const q = plain($("search").value.trim()), g = $("group").value;
-  shown = channels.filter(c => (!g || c.group === g) && (!q || c.plain.includes(q) || c.number === q || current(soon[c.guide]).slice(0, 1).some(s => plain(s[2]).includes(q))));
+  shown = channels.filter(c => (!g || c.group === g) && (!q || c.plain.includes(q) || c.number === q || current(soon[c.guide]).slice(0, 1).some(s => plain(`${s[2]} ${s[3] || ""}`).includes(q))));
   list.set(shown);
   $("list").classList.toggle("empty", !shown.length);
   if (!shown.length) list.inner.replaceChildren(channels.length ? make("p", { text: "No channel or show matches." }) : setUp ? make("p", { text: "There are no channels yet." }) : maySet ? make("p", {}, make("a", { href: "/settings", text: "Put in your playlist or a folder with films" }), document.createTextNode(" to get your channels.")) : make("p", { text: "There's no playlist yet. It can be put in on the computer that this program runs on." }));
@@ -445,9 +445,64 @@ function sift() {
 function about() {
   if (!playing) return;
   $("name").textContent = `${playing.number}  ${playing.name}`;
-  const next = current(soon[playing.guide]).slice(0, 4);
-  $("shows").replaceChildren(...next.map(s => make("li", {}, make("time", { text: s[0] * 1000 <= Date.now() ? `until ${time(s[1])}` : time(s[0]) }), make("span", { text: s[2] }))));
+  const t = told.shows.length ? told.shows.filter(s => s[1] * 1000 > seen()) : current(soon[playing.guide]), on = airs();
+  const next = t.filter(s => !on || s[0] >= on[1]).slice(0, 3);
+  $("now").replaceChildren(...(on ? details(on) : []));
+  $("shows").replaceChildren(...next.map(s => make("li", {}, make("time", { text: time(s[0]) }), make("span", { text: [s[2], told.shows.length ? which(s) : s[3]].filter(Boolean).join(" \u00b7 ") }))));
 }
+
+/** All that the guide knows about the channel that plays: `[from, to, title, name of the episode, about, episode, again, day, rating, picture, kinds]`. */
+let told = { id: null, shows: [], at: 0, known: false }, aired = null, card = 0, fresh = false;
+/** The moment that's on the screen, which can be a while ago. */
+function seen() {
+  let at = player.moment();
+  if (player.native && video.getStartDate) at = video.getStartDate().getTime() + video.currentTime * 1000;
+  return at > 0 ? at : Date.now();
+}
+/** What's on the screen now, or nothing if the guide doesn't say. */
+function airs() { const t = seen() / 1000; return told.shows.find(s => s[0] <= t && s[1] > t); }
+const which = s => [/^S\d/.test(s[5]) && s[5], s[3]].filter(Boolean).join(" ");
+const days = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
+function facts(s) {
+  const day = s[7] || "";
+  return [`${time(s[0])} to ${time(s[1])}`, day.length === 10 && !isNaN(Date.parse(day)) ? `First shown ${days.format(new Date(day))}` : day.slice(0, 4), s[8], s[10]].filter(Boolean).join(" \u00b7 ");
+}
+function details(s) {
+  const picture = /^(https?:\/\/|\/art\/)/.test(s[9] || "") && make("img", { src: s[9], alt: "", referrerpolicy: "no-referrer", onerror: e => e.target.remove() });
+  return [picture, make("div", {}, make("h2", { text: s[2] }), which(s) && make("p", { class: "which", text: which(s) }), make("p", { class: "info", text: facts(s) }), s[4] && make("p", { class: "plot", text: s[4] }))].filter(Boolean);
+}
+/** Shows for some seconds what's on, over the picture. That's only seen in full screen, as it's below the picture otherwise. */
+function announce(seconds) { $("card").classList.add("up"); clearTimeout(card); card = setTimeout(() => $("card").classList.remove("up"), seconds * 1000); }
+
+/** Follows what's on: asks for the guide of this channel now and then, and says when something new begins. */
+async function follow() {
+  const c = playing;
+  if (!c) return;
+  const on = airs(), old = Date.now() - told.at;
+  if (told.id !== c.id || old > 180000 || (!on && old > 20000)) {
+    if (told.id !== c.id) told = { id: c.id, shows: [], at: 0, known: false };
+    told.at = Date.now();
+    try { const shows = await get(`/api/shows/${c.id}`); if (c === playing || (playing && playing.id === c.id)) told = { id: c.id, shows: shows.sort((a, b) => a[0] - b[0]), at: Date.now(), known: true }; } catch {}
+    if (told.id === c.id) told.known = true;
+    if (!playing || playing.id !== c.id) return;
+  }
+  if (!told.known) return;
+  const s = airs(), key = `${c.id} ${JSON.stringify(s || null)}`;
+  if (key === aired) { past(s); return; }
+  const begins = !aired || !aired.startsWith(`${c.id} `) || aired.split(",")[0] !== key.split(",")[0];
+  aired = key;
+  about();
+  const next = s && told.shows.find(x => x[0] >= s[1]);
+  $("card").replaceChildren(...(s ? details(s) : [make("div", {}, make("h2", { text: c.name }))]));
+  $("card").lastChild.prepend(make("p", { class: "channel-name", text: `${c.number}  ${c.name}` }));
+  if (s) $("card").lastChild.append(make("span", { class: "gone" }, make("i")));
+  if (next) $("card").lastChild.append(make("p", { class: "info", text: `Next, at ${time(next[0])}: ${next[2]}` }));
+  past(s);
+  if (begins) announce(9);
+  if (navigator.mediaSession && window.MediaMetadata) navigator.mediaSession.metadata = new MediaMetadata(s ? { title: s[2], artist: which(s) || c.name, album: c.name, artwork: s[9] ? [{ src: s[9] }] : [] } : { title: c.name, artist: "Heparin" });
+}
+/** How far along it is. */
+function past(s) { const i = $("card").querySelector(".gone i"); if (i && s) i.style.width = Math.max(0, Math.min(100, (seen() / 1000 - s[0]) / (s[1] - s[0]) * 100)) + "%"; }
 
 function watch(c) {
   playing = c;
@@ -456,7 +511,9 @@ function watch(c) {
   if (navigator.mediaSession && window.MediaMetadata) navigator.mediaSession.metadata = new MediaMetadata({ title: c.name, artist: "Heparin" });
   $("about").hidden = $("controls").hidden = false; $("start").hidden = true;
   about(); list.again(); list.reveal(shown.indexOf(c)); taping();
+  fresh = true;
   player.play(c.id);
+  follow();
 }
 
 /** Says whether this channel is being recorded. */
@@ -542,6 +599,7 @@ function said(at, to) {
   $("moment").textContent = text; $("bar").setAttribute("aria-valuetext", `${text}, ${late < 60 ? `${late} seconds` : `${Math.round(late / 60)} minutes`} behind`);
 }
 setInterval(bar, 500);
+setInterval(follow, 1000);
 $("bar").addEventListener("input", () => { dragging = true; said(+$("bar").value, +$("bar").max); });
 $("bar").addEventListener("change", () => { dragging = false; player.seek(+$("bar").value); bar(); });
 const jump = s => { const r = player.range(); if (r) { player.seek(r.at + s * 1000); bar(); } };
@@ -552,6 +610,8 @@ window.addEventListener("pagehide", () => player.leave());
 if (navigator.mediaSession) for (const [what, does] of [["play", () => player.go_on()], ["pause", () => player.pause()], ["seekbackward", () => jump(-10)], ["seekforward", () => jump(30)]]) try { navigator.mediaSession.setActionHandler(what, does); } catch {}
 
 const label = () => { $("pause").textContent = player.wanted ? "Pause" : "Play"; $("start").hidden = player.wanted || player.id === null; $("mute").textContent = video.muted ? "Sound on" : "Mute"; };
+// Starting can take longer than it says what's on.
+video.addEventListener("playing", () => { if (fresh) { fresh = false; announce(9); } });
 for (const e of ["play", "pause", "volumechange", "playing"]) video.addEventListener(e, label);
 video.addEventListener("volumechange", () => { try { localStorage.volume = video.volume; } catch {} });
 try { if (localStorage.volume !== undefined) $("volume").value = video.volume = +localStorage.volume; } catch {}
@@ -568,7 +628,7 @@ for (const e of ["pointermove", "pointerdown"]) $("screen").addEventListener(e, 
 for (const e of ["click", "focusin"]) $("screen").addEventListener(e, stir);
 document.addEventListener("keydown", e => {
   if ($("recording").open || e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
-  const does = { ArrowDown: () => step(1), ArrowUp: () => step(-1), PageDown: () => step(1), PageUp: () => step(-1), ArrowLeft: () => jump(-10), ArrowRight: () => jump(30), k: () => $("pause").click(), f: full, m: () => { video.muted = !video.muted; } }[e.key];
+  const does = { ArrowDown: () => step(1), ArrowUp: () => step(-1), PageDown: () => step(1), PageUp: () => step(-1), ArrowLeft: () => jump(-10), ArrowRight: () => jump(30), k: () => $("pause").click(), f: full, i: () => announce(9), m: () => { video.muted = !video.muted; } }[e.key];
   if (does) { e.preventDefault(); does(); }
 });
 

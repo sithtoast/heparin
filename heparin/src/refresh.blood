@@ -20,6 +20,8 @@ pub struct Report {
     /// What came of the folders with films, and what's new about them for the log.
     folders: Vec<heparin.folders.State> = [],
     news: Vec<str> = [],
+    /// The pictures of what the channels from folders show, which everyone who may watch can have.
+    art: Vec<str> = [],
 }
 
 const PIECE: u64 = 1048576
@@ -194,14 +196,21 @@ pub fn changes(folder: str) -> heparin.edits.Edits needs { std.sys.Fs } {
 fn stamp(at: i64) -> str { std.time.format_civil(std.time.utc(std.time.Timestamp { ns: at * 1000000000 }), "%Y%m%d%H%M%S +0000") }
 
 /// Something that's on: when it begins and ends, in seconds since 1970, and what it's called.
-struct Show { from: i64, to: i64, title: str }
+/// `more` is which episode it is.
+struct Show { from: i64, to: i64, title: str, more: str = "" }
+
+/// `S02E05 The Boat`, or as much of it as there is. A number that only one guide knows says nothing to people.
+pub fn which(episode: str, sub: str) -> str {
+    let e = if episode.starts_with("S") && episode.contains("E") { episode.clone() } else { "" }
+    if e == "" || sub == "" { "$e$sub" } else { "$e $sub" }
+}
 
 /// How far ahead `soon.json` goes, in seconds.
 const SOON: i64 = 43200
 /// How long there have to be shows in it, which is more than it takes until folders are looked at again.
 const LASTS: i64 = 14400
 
-/// What's on now and in the next hours, for the page: `{"channel": [[from, to, "title"], ...]}`.
+/// What's on now and in the next hours, for the page: `{"channel": [[from, to, "title", "episode"], ...]}`.
 fn soon(shows: Map<str, Vec<Show>>, now: i64) -> std.bytes.Bytes {
     // So that a long list of channels doesn't make it huge.
     let most: u64 = if shows.len() > 3000 { 4 } else { 16 }
@@ -210,14 +219,14 @@ fn soon(shows: Map<str, Vec<Show>>, now: i64) -> std.bytes.Bytes {
     let first = true
     for id in shows.keys_view().to_vec() {
         let list: Vec<Show> = []
-        if shows.get_view(id) is .Some(l) { for i in 0..l.len() { list.push(Show { from: l[i].from, to: l[i].to, title: l[i].title.clone() }) } }
+        if shows.get_view(id) is .Some(l) { for i in 0..l.len() { list.push(Show { from: l[i].from, to: l[i].to, title: l[i].title.clone(), more: l[i].more.clone() }) } }
         list.sort_by { a, b => a.from.cmp(b.from) }
         out.push_str("${if first { "" } else { ",\n" }}${std.json.encode(id)}:[")
         first = false
         for i in 0..list.len() {
             // Short shows are gone soon, and there have to be some left until this is made again.
             if i >= most && (most < 16 || i >= 400 || list[i].from > now + LASTS) { break }
-            out.push_str("${if i == 0 { "" } else { "," }}[${list[i].from},${list[i].to},${std.json.encode(list[i].title)}]")
+            out.push_str("${if i == 0 { "" } else { "," }}[${list[i].from},${list[i].to},${std.json.encode(list[i].title)}${if list[i].more == "" { "" } else { ",${std.json.encode(list[i].more)}" }}]")
         }
         out.push_str("]")
     }
@@ -232,6 +241,11 @@ pub fn book(folder: str) -> heparin.plan.Book needs { std.sys.Fs } {
 
 /// `text` without its end if it's longer than `most`.
 fn short(text: str, most: u64) -> str { if text.len() <= most { text.clone() } else { "${heparin.log.clean(text, most).trim()}\u{2026}" } }
+
+/// What else is told, for the end of a show in `shows.dat`: the day, the rating, a picture and the genres. Nothing if there's none.
+fn extra(e: heparin.guide.Extra) -> str {
+    if e == (heparin.guide.Extra {}) { "" } else { ",${std.json.encode(e.day)},${std.json.encode(e.rating)},${std.json.encode(e.picture)},${std.json.encode(e.kinds)}" }
+}
 
 /// Writes what each channel of the guide shows in the next days, one after the other into `shows.dat`, and where each one is
 /// into `shows.json`: `{"channel": [from, length]}`. A page only ever wants one of them.
@@ -338,8 +352,9 @@ pub fn run(s: heparin.Settings, folder: str, fresh: bool, home: str) -> Report n
         }
         let coming: Vec<heparin.plan.Airing> = []
         let days = Map.new<str, std.bytes.Bytes>()
-        // So that a long list of channels doesn't make it huge.
+        // So that a long list of channels doesn't make it huge, there's more about what comes first.
         let words: u64 = if wanted.len() > 2000 { 0 } else { 240 }
+        let first = now + if wanted.len() > 2000 { 21600 } else if wanted.len() > 500 { 43200 } else { 172800 }
 
         // Then all there is about those. What one guide has isn't taken from the next as well.
         let path = "$folder/guide.xml.${std.sys.Process.pid()}"
@@ -377,11 +392,11 @@ pub fn run(s: heparin.Settings, folder: str, fresh: bool, home: str) -> Report n
                                         for n in 0..who.len() { coming.push(heparin.plan.Airing { rule: who[n], channel: id.clone(), title: title.clone(), sub: sub.clone(), about: short(about, 1000), episode: episode.clone(), from, to, again }) }
                                     }
                                     let day = days.remove(id) ?? std.bytes.Bytes.new()
-                                    day.push_str("${if day.len() == 0 { "" } else { ",\n" }}[$from,$to,${std.json.encode(title)},${std.json.encode(sub)},${std.json.encode(if words == 0 { "" } else { short(about, words) })},${std.json.encode(episode)},$again]")
+                                    day.push_str("${if day.len() == 0 { "" } else { ",\n" }}[$from,$to,${std.json.encode(title)},${std.json.encode(sub)},${std.json.encode(if from < first { short(about, 700) } else if words == 0 { "" } else { short(about, words) })},${std.json.encode(episode)},$again${if from < first { extra(heparin.guide.extra(d)) } else { "" }}]")
                                     days.insert(id.clone(), move day)
                                     if from < now + SOON {
                                         let list = shows.remove(id) ?? []
-                                        list.push(Show { from, to, title })
+                                        list.push(Show { from, to, title, more: if wanted.len() > 2000 { "" } else { short(which(episode, sub), 120) } })
                                         shows.insert(id, move list)
                                     }
                                 }
@@ -409,6 +424,7 @@ pub fn run(s: heparin.Settings, folder: str, fresh: bool, home: str) -> Report n
                 shows.insert(id.clone(), move list)
                 std.sys.Fs.write_all(out, some)?
             }
+            let known = heparin.folders.known(folder, home)
             for i in 0..plans.len() {
                 // They aren't looked through for shows to record by name: those are there already.
                 let name = s.folders[i].name.clone()
@@ -418,17 +434,26 @@ pub fn run(s: heparin.Settings, folder: str, fresh: bool, home: str) -> Report n
                 some.push_str("<channel id=\"$id\"><display-name>${heparin.guide.written(name)}</display-name></channel>\n")
                 let day = std.bytes.Bytes.new()
                 let list: Vec<Show> = []
-                for a in plans[i].listed() {
-                    let about = heparin.folders.about(a, name)
+                let listed = plans[i].listed()
+                let told = plans[i].tell(folder, heparin.folders.id(s.folders[i]), listed, known)
+                for n in 0..listed.len() {
+                    let a = listed[n].clone()
+                    let t = told[n].clone()
+                    let about = if t.about == "" { heparin.folders.about(a, name) } else { t.about.clone() }
                     some.push_str("<programme start=\"${stamp(a.from)}\" stop=\"${stamp(a.to)}\" channel=\"$id\"><title>${heparin.guide.written(a.title)}</title>")
                     if a.sub != "" { some.push_str("<sub-title>${heparin.guide.written(a.sub)}</sub-title>") }
                     some.push_str("<desc>${heparin.guide.written(about)}</desc>")
-                    if a.episode != "" { some.push_str("<episode-num system=\"onscreen\">${a.episode}</episode-num>") }
+                    // In this order, as the format has it.
+                    if t.day != "" { some.push_str("<date>${t.day.replace("-", "")}</date>") }
+                    if t.kinds != "" { for k in t.kinds.split(", ") { some.push_str("<category>${heparin.guide.written(k)}</category>") } }
+                    if a.episode != "" { some.push_str("<episode-num system=\"onscreen\">${a.episode}</episode-num>${heparin.guide.counted_from_none(a.episode)}") }
+                    if t.rating != "" { some.push_str("<rating><value>${heparin.guide.written(t.rating)}</value></rating>") }
                     some.push_str("</programme>\n")
                     r.programmes += 1
                     if a.to <= now { continue }
-                    day.push_str("${if day.len() == 0 { "" } else { ",\n" }}[${a.from},${a.to},${std.json.encode(a.title)},${std.json.encode(a.sub)},${std.json.encode(about)},${std.json.encode(a.episode)},true]")
-                    if a.from < now + SOON { list.push(Show { from: a.from, to: a.to, title: a.title.clone() }) }
+                    day.push_str("${if day.len() == 0 { "" } else { ",\n" }}[${a.from},${a.to},${std.json.encode(a.title)},${std.json.encode(a.sub)},${std.json.encode(t.about)},${std.json.encode(a.episode)},true${extra(heparin.guide.Extra { day: t.day.clone(), rating: t.rating.clone(), picture: if t.art == "" { "" } else { "/art/${t.art}.jpg" }, kinds: t.kinds.clone() })}]")
+                    if t.art != "" && !r.art.contains(t.art) { r.art.push(t.art.clone()) }
+                    if a.from < now + SOON { list.push(Show { from: a.from, to: a.to, title: a.title.clone(), more: which(a.episode, a.sub) }) }
                 }
                 days.insert(id.clone(), move day)
                 shows.insert(id.clone(), move list)
@@ -448,6 +473,10 @@ pub fn run(s: heparin.Settings, folder: str, fresh: bool, home: str) -> Report n
     } catch { std.sys.IoError { path, .. } => { r.notes.push("can't write to the folder $folder ($path)"); false } }
     r.ok = made
     r
+}
+
+test "which episode it is" {
+    assert which("S02E05", "The Boat") == "S02E05 The Boat" && which("S02E05", "") == "S02E05" && which("EP01234567.0005", "The Boat") == "The Boat" && which("", "") == ""
 }
 
 test "a packed guide that's much bigger unpacked" {

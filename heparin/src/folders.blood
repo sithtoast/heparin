@@ -535,7 +535,7 @@ fn is_recent(files: Vec<File>, now: i64) -> bool { if files.len() == 0 { return 
 
 /// Finds the films in `path`, or only the one that's called `single`, and looks at those that are new. Returns whether any are new
 /// or gone, or nothing if the folder isn't there.
-fn scan(path: str, single: str, mut been: Set<str>, name: str, breaks: u64, mut files: Vec<File>, until: u64, mut state: State, mut plexes: Vec<Plex>, mut news: Vec<str>) -> Option<bool> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+fn scan(path: str, single: str, front: str, mut told: Map<str, Told>, mut been: Set<str>, name: str, breaks: u64, mut files: Vec<File>, until: u64, mut state: State, mut plexes: Vec<Plex>, mut news: Vec<str>) -> Option<bool> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
     let now = std.sys.Clock.wall().ns / 1000000000
     let whole = if single != "" { "$path/$single" } else { path.clone() }
     let from = which(plexes, whole)
@@ -544,8 +544,9 @@ fn scan(path: str, single: str, mut been: Set<str>, name: str, breaks: u64, mut 
         let was = plainly(files)
         let again = false
         for x in files { if x.why == REFUSED && !plexes[from].refused.contains(heparin.plex.part_of(x.lent, x.at)) { again = true } }
-        if again || !is_recent(files, now) {
-            let .Some(all) = plexes[from].files(whole, mut state.others) else { return .None }
+        // Up to 0.13.0 nothing was kept of what's told about them.
+        if again || !is_recent(files, now) || !told.contains("$front${files[0].path}") {
+            let .Some(all) = plexes[from].files(whole, front, mut told, mut state.others) else { return .None }
             files = all
             for i in 0..files.len() { files[i].looked = now }
             files.sort_by { a, b => sorting(a.path).cmp(sorting(b.path)) }
@@ -561,7 +562,7 @@ fn scan(path: str, single: str, mut been: Set<str>, name: str, breaks: u64, mut 
     }
     let found: Vec<File> = []
     let there = if heparin.plex.is_far(path) {
-        if plexes[0].files(whole, mut state.others) is .Some(all) { found = all; true } else { false }
+        if plexes[0].files(whole, front, mut told, mut state.others) is .Some(all) { found = all; true } else { false }
     } else if single != "" {
         try { let s = std.sys.Fs.stat(std.sys.Fs.resolve("$path/$single")?)?; if s.kind == .File { found.push(File { path: single.clone(), size: s.len, changed: s.modified.ns / 1000000000 }) }; s.kind == .File } catch { std.sys.IoError { .. } => false }
     } else { try { let s = std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?; let _ = been.insert("${s.dev}/${s.inode}"); collect(path, "", 8, mut been, mut found, mut state.others)?; true } catch { std.sys.IoError { .. } => false } }
@@ -650,6 +651,7 @@ pub fn renew(folder: str, f: heparin.Folder, home: str, until: u64, mut plexes: 
         if keys.len() > 0 { if plexes[i].is_there() { plexes[i].fetch_films(keys) } }
     }
     let been = Set.new<str>()
+    let told = load_told(folder, id)
     // The trailers can be in a folder inside that of the films, and aren't films then.
     if trailers != "" { try { let s = std.sys.Fs.stat(std.sys.Fs.resolve(trailers)?)?; let _ = been.insert("${s.dev}/${s.inode}") } catch { std.sys.IoError { .. } => () } }
     let breaks = if trailers == "" { 0 } else { f.breaks }
@@ -663,7 +665,7 @@ pub fn renew(folder: str, f: heparin.Folder, home: str, until: u64, mut plexes: 
             for x in p.files { if if front == "" { !x.path.contains("//") } else { x.path.starts_with(front) } { let y = x.clone(); y.path = x.path[front.len()..].clone(); had.push(y) } }
         }
         let label = if r.name == "" { f.name.clone() } else { "${f.name}, ${r.name}" }
-        if scan(r.path, single[k], mut been, label, breaks, mut had, until, mut state, mut plexes, mut news) is .Some(changed) { if changed { keep = .Some(KEEP) } } else if heparin.plex.is_far(r.path) {
+        if scan(r.path, single[k], front, mut told, mut been, label, breaks, mut had, until, mut state, mut plexes, mut news) is .Some(changed) { if changed { keep = .Some(KEEP) } } else if heparin.plex.is_far(r.path) {
             // For all of a channel that's said once.
             let from = which(plexes, if single[k] != "" { "${r.path}/${single[k]}" } else { r.path.clone() })
             let why = if plexes[from].down != "" { plexes[from].down.clone() } else { "Some of it is on another Plex server than the one that's connected" }
@@ -673,11 +675,12 @@ pub fn renew(folder: str, f: heparin.Folder, home: str, until: u64, mut plexes: 
     }
     all.sort_by { a, b => sorting(a.path).cmp(sorting(b.path)) }
     p.files = move all
+    save_told(folder, id, p.files, told)
     let _ = roots.remove(0) ?? Root { name: "", path: "" }
     p.more = move roots
     if trailers != "" {
         let there = State { path: trailers.clone() }
-        if scan(trailers, "", mut Set.new<str>(), "Ads and trailers for ${f.name}", 0, mut p.extras, until, mut there, mut plexes, mut news) is .Some(changed) { if changed { keep = .Some(KEEP) } } else { state.notes.push("The folder with ads or trailers isn't there, or it can't be read.") }
+        if scan(trailers, "", "", mut Map.new<str, Told>(), mut Set.new<str>(), "Ads and trailers for ${f.name}", 0, mut p.extras, until, mut there, mut plexes, mut news) is .Some(changed) { if changed { keep = .Some(KEEP) } } else { state.notes.push("The folder with ads or trailers isn't there, or it can't be read.") }
         state.left += there.left
         for x in p.extras { if x.why == "" && x.ms > 0 { state.extras += 1 } }
     }
@@ -735,7 +738,7 @@ fn Plan.said(p: Plan, now: i64) -> str needs { std.sys.Clock } {
     "$some${if timed > 0 { ", $timed of them at times of their own" } else { "" }}${if extras > 0 { ", $extras ads and trailers" } else { "" }}${if pauses > 0 { ", $pauses breaks" } else { "" }}${if gaps > 0 { ", and ${(gaps + 59) / 60} min with nothing but what's next" } else { "" }}"
 }
 
-/// What the guide says about a show besides its title.
+/// What the guide says about something that nothing is told about.
 pub fn about(a: Airing, name: str) -> str { if a.episode != "" { "${a.episode}${if a.sub == "" { "" } else { ": ${a.sub}" }}, on $name" } else { "On $name" } }
 
 test "what files are called" {

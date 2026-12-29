@@ -963,7 +963,7 @@ fn Front.reply(mut f: Front, mut c: Client, now: u64) needs { std.sys.Fs, std.sy
         c.since = now
     } else if path.starts_with("/logo/own-") && path.ends_with(".png") && f.places.contains(path[6..path.len() - 4].clone()) {
         if !f.give_file(mut c, heparin.folders.logo(path[6..path.len() - 4].clone()), "image/png", head_only) { answer(mut c, "404 Not Found", "text/plain", "it has no logo\n", head_only) }
-    } else if path.starts_with("/art/") && path.ends_with(".jpg") && path.len() > 9 && c.own && !head_only {
+    } else if path.starts_with("/art/") && path.ends_with(".jpg") && path.len() > 9 && !head_only && (c.own || f.report.art.contains(path[5..path.len() - 4].clone())) {
         c.art = path[5..path.len() - 4].clone()
         if heparin.folders.art_file(c.art) == "" { answer(mut c, "404 Not Found", "text/plain", "there's no picture\n", false); return }
         c.stage = .Waiting

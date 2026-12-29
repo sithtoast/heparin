@@ -21,6 +21,7 @@
       <video id="video" playsinline></video>
       <p class="says" id="says" role="status">Choose a channel to start watching.</p>
       <button class="start" id="start" hidden>Play</button>
+      <div class="card" id="card" aria-hidden="true"></div>
       <div class="controls" id="controls" hidden>
         <div class="timebar" id="timebar" hidden>
           <output id="moment" for="bar"></output>
@@ -39,6 +40,7 @@
     </div>
     <div class="about" id="about" hidden>
       <div class="title"><h1 id="name"></h1><span id="taped" role="status"></span><button id="record" hidden>Record</button></div>
+      <div class="onair" id="now"></div>
       <ol class="shows" id="shows"></ol>
     </div>
   </section>

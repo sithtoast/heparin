@@ -30,7 +30,7 @@ struct ChannelList: View {
     private var groups: [String] { Array(Set(server.channels.map(\.group))).filter { !$0.isEmpty }.sorted { $0.localizedStandardCompare($1) == .orderedAscending } }
     private var shown: [Channel] {
         server.channels.filter { c in
-            (group.isEmpty || c.group == group) && (search.isEmpty || c.number == search || c.name.localizedStandardContains(search) || (server.shows(c).first?.title.localizedStandardContains(search) ?? false))
+            (group.isEmpty || c.group == group) && (search.isEmpty || c.number == search || c.name.localizedStandardContains(search) || (server.shows(c).first.map { "\($0.title) \($0.which)".localizedStandardContains(search) } ?? false))
         }
     }
     var body: some View {
@@ -57,7 +57,7 @@ struct ChannelList: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(c.name).lineLimit(1)
                 if let on {
-                    Text(on.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    Text(on.which.isEmpty ? on.title : "\(on.title) \u{b7} \(on.which)").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                     ProgressView(value: min(max((Date().timeIntervalSince1970 - on.from) / max(on.to - on.from, 1), 0), 1)).accessibilityHidden(true)
                 }
             }

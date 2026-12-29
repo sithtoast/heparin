@@ -216,7 +216,8 @@ try:
             said = [l for l in log().splitlines() if "instead of the shared" in l]
             check(any("/parts/40/" in a for a in shared) and said and all("one at a time" in l for l in said) and len({l.split("! ")[1].split(":")[0] for l in said}) >= 1, "only one shows what's shared, and the other something of the user's own", said)
             check(not any(l.split("! ")[1].startswith("One") and l.split("! ")[1].split(":")[0] in {m.split("! ")[1].split(":")[0] for m in said if "Two" in m} for l in said), "they don't both go without")
-            n1 = len(shared); time.sleep(12); quiet = len(shared); time.sleep(5); check(len(shared) == quiet, "nothing is fetched when nobody watches", shared[n1:][-3:])
+            # A channel goes on for 15 s after the last one left.
+            n1 = len(shared); time.sleep(17); quiet = len(shared); time.sleep(5); check(len(shared) == quiet, "nothing is fetched when nobody watches", shared[n1:][-3:])
         if part == "away":
             # Whoever comes in the middle sees a card until it's there.
             v = Viewer(s, s.ids()["Only"], 50, f"{D}/4.ts"); time.sleep(8); seen = args(); v.join(); x = seen_of(f"{D}/4.ts", 47); big = os.path.getsize(f"{D}/4.ts")

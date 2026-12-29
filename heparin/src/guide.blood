@@ -231,13 +231,49 @@ pub fn moment(s: str) -> Option<i64> {
 }
 
 /// What's between the first `<name ...>` and the next tag.
-pub fn inside(d: [u8], name: str) -> str {
-    let at = std.bytes.find(d, 0, d.len(), "<$name")
-    if at == d.len() { return "" }
-    let open = std.bytes.find_byte(d, at, d.len(), 62)
-    let end = std.bytes.find_byte(d, open, d.len(), 60)
-    if end == d.len() { return "" }
-    plain(text_of(d[open + 1..end])).trim()
+pub fn inside(d: [u8], name: str) -> str { let all = several(d, name, 1); if all.len() == 0 { "" } else { all[0].clone() } }
+
+/// The same for the first `most` of them.
+pub fn several(d: [u8], name: str, most: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    for _ in 0..most {
+        at = std.bytes.find(d, at, d.len(), "<$name")
+        if at == d.len() { break }
+        let open = std.bytes.find_byte(d, at, d.len(), 62)
+        let end = std.bytes.find_byte(d, open, d.len(), 60)
+        if end == d.len() { break }
+        at = end
+        // Some guides write text so that `&` and `<` can be in it as they are.
+        if begins(d, end, "<![CDATA[") {
+            let close = std.bytes.find(d, end + 9, d.len(), "]]>")
+            if close == d.len() { break }
+            at = close
+            out.push(text_of(d[end + 9..close]).trim())
+        } else { out.push(plain(text_of(d[open + 1..end])).trim()) }
+    }
+    out
+}
+
+/// What a guide tells about a show besides its title, the name of the episode and what it's about.
+@derive(Eq)
+pub struct Extra { day: str = "", rating: str = "", picture: str = "", kinds: str = "" }
+
+pub fn extra(d: [u8]) -> Extra {
+    let kinds: Vec<str> = []
+    for k in several(d, "category", 3) { if k != "" && !kinds.contains(k) { kinds.push(k.clone()) } }
+    let date = inside(d, "date")
+    let day = ""
+    let n: u64 = 0
+    while n < date.len() && date.byte(n) >= 48 && date.byte(n) <= 57 { n += 1 }
+    if n >= 8 { day = "${date[..4]}-${date[4..6]}-${date[6..8]}" } else if n >= 4 { day = date[..4].clone() }
+    // The one with stars has a value, too, and a tag of its own.
+    let at = std.bytes.find(d, 0, d.len(), "<rating")
+    let icon = std.bytes.find(d, 0, d.len(), "<icon")
+    let picture = if icon < d.len() { attribute(d[icon..], "src") } else { "" }
+    if !(picture.starts_with("https://") || picture.starts_with("http://")) || picture.len() > 1000 { picture = "" }
+    let rating = if at < d.len() { inside(d[at..], "value") } else { "" }
+    Extra { day, rating: if rating.len() > 20 { "" } else { rating }, picture, kinds: std.text.join(kinds, ", ") }
 }
 
 /// The digits of `b` from `at` on, as a number with at least two of them, and where they end. Nothing without any.
@@ -276,6 +312,15 @@ fn counted(text: str) -> str {
     "S${if season < 9 { "0" } else { "" }}${season + 1}E${if number < 9 { "0" } else { "" }}${number + 1}"
 }
 
+/// `S02E05` as players count it, from 0 on, or nothing.
+pub fn counted_from_none(episode: str) -> str {
+    let e = episode.find("E") ?? 0
+    if e < 2 || !episode.starts_with("S") { return "" }
+    let (season, number) = (std.num.parse_u64(episode[1..e].clone()) ?? 0, std.num.parse_u64(episode[e + 1..].clone()) ?? 0)
+    // Specials are in no season there.
+    if season == 0 || number == 0 { "" } else { "<episode-num system=\"xmltv_ns\">${season - 1}.${number - 1}.</episode-num>" }
+}
+
 /// Which episode a show is, as `S02E05`, or by the number that a guide has for it. Nothing if it doesn't say.
 pub fn episode(d: [u8]) -> str {
     let id = ""
@@ -307,6 +352,17 @@ pub fn is_repeat(d: [u8]) -> bool {
 
 test "text for a guide" {
     assert written("a\n<b> & \"c\"") == "a &lt;b&gt; &amp; &quot;c&quot;"
+}
+
+test "episodes as players count them" {
+    assert counted_from_none("S02E05") == "<episode-num system=\"xmltv_ns\">1.4.</episode-num>" && counted_from_none("S00E05") == "" && counted_from_none("") == "" && counted_from_none("EP1") == ""
+}
+
+test "what else a guide tells" {
+    let d = std.bytes.of_str("<programme start=\"1\"><title><![CDATA[Tom & <Jerry>]]></title><sub-title lang=\"en\">The &amp; Boat</sub-title><desc/><date>19940922</date><category lang=\"en\">Comedy</category><category>Comedy</category><category>Drama</category><icon width=\"3\" src=\"https://a/b.jpg?x=1&amp;y=2\"/><star-rating><value>7/10</value></star-rating><rating system=\"VCHIP\"><value>TV-PG</value></rating></programme>")
+    assert inside(d, "title") == "Tom & <Jerry>" && inside(d, "sub-title") == "The & Boat" && inside(d, "desc") == ""
+    assert extra(d) == Extra { day: "1994-09-22", rating: "TV-PG", picture: "https://a/b.jpg?x=1&y=2", kinds: "Comedy, Drama" }
+    assert extra(std.bytes.of_str("<programme><date>1984</date><icon src=\"file:///etc/x\"/></programme>")) == Extra { day: "1984" } && extra([]) == Extra {}
 }
 
 test "episodes" {
