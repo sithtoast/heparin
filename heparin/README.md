@@ -119,6 +119,8 @@ What the one who starts it says goes in variables, and not in that file:
 
 This is for Linux on x86-64, such as Unraid. It relays, records, keeps the last hour and has all the pages. **To convert video it needs an NVIDIA chip**, such as a Quadro P2000, with a driver of version 471 or newer. With one, there's also the guide channel, channels of your own films, and MPEG-2 and HEVC in browsers. A Quadro P2000 with driver 580 on Unraid 7.4 is known to work.
 
+The chip also decodes your own films, as far as it can: **Settings > About** says which kinds. Heparin decodes the others itself, and goes on by itself if the chip stops. Films in MPEG-4 (DivX and Xvid), VC-1, VP9, VP8 and AV1 were only tested with a made-up driver so far.
+
 The log in Docker can begin with `ERROR: driverInitFileInfo 599 result=11` and two more like it. They don't come from Heparin but from NVIDIA's part of Docker, when a list of files is missing from [Unraid's package of the driver](https://github.com/unraid/unraid-nvidia-driver/issues/21), and do no harm.
 
 Without one:

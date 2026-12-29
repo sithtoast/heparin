@@ -1,7 +1,7 @@
 namespace heparin
 
 /// Also in `package.blood` and in the app's project. `test/settings_test.py` says when they differ.
-pub const VERSION: str = "0.30.1"
+pub const VERSION: str = "0.31.0"
 
 /// The version, and when this program was built, which tells apart builds of the same version.
 pub fn version(program: str) -> str needs { std.sys.Fs, std.sys.Clock } {
@@ -17,7 +17,7 @@ pub struct Job { urls: Vec<str>, cushion_ms: u64, convert: bool = false, web: bo
 
 fn names(all: Vec<angiogram.Codec>) -> Vec<str> {
     let out: Vec<str> = []
-    for x in all { out.push(match x { .H264 => "H.264", .Hevc => "HEVC", .Mpeg2 => "MPEG-2", .Mpeg4 => "MPEG-4", .Vc1 => "VC-1" }) }
+    for x in all { out.push(match x { .H264 => "H.264", .Hevc => "HEVC", .Mpeg2 => "MPEG-2", .Mpeg4 => "MPEG-4", .Vc1 => "VC-1", .Vp8 => "VP8", .Vp9 => "VP9", .Av1 => "AV1" }) }
     out
 }
 

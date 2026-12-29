@@ -2,6 +2,13 @@
 
 What's new in each version of Heparin and its app, newest first. Both have the same number.
 
+## 0.31.0 (2026-12-29)
+
+- New: in the container, an NVIDIA chip also decodes your films in MPEG-4 (DivX and Xvid), VC-1 and VP9, if it can. That leaves the processor more time. Newer chips do VP8 and AV1, too. If the chip can't do a film, or stops on the way, Heparin goes on without it, and nothing should be missing. So far this was only tested with a made-up driver, and not with a real chip. If a film looks wrong now, please say which.
+- **Settings > About** has the added kinds after "It decodes".
+- On a Mac, films are decoded as before, and look the same to the last bit.
+- Angiogram is 0.6.0, which can also encode AV1 with an RTX 40 or newer. Heparin doesn't use that.
+
 ## 0.30.1 (2026-12-29)
 
 - Changed: Angiogram is 0.5.1, which reaches NVIDIA's driver in another way, so that other projects can build it for Linux, too. Nothing should look different.

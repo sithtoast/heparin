@@ -1,18 +1,19 @@
 /// The pictures of a film, whole and in the order they're shown, whatever they're stored as.
 ///
-/// `angiogram` decodes them all. H.264, H.265, MPEG-2, MPEG-4 and VC-1 go through its `open_decoder`, which uses the video chip where
-/// it can. VP8, VP9, AV1 and HDR films in H.265 have decoders of their own there, which also bring HDR down to what a common screen shows.
+/// `angiogram` decodes them all. H.264, H.265, MPEG-2, MPEG-4 and VC-1 go through its `open_decoder`, and VP8, VP9 and AV1 through its
+/// `open_either`. Both use the video chip where it can do it. HDR films in H.265 are decoded without it. All HDR is brought down to what a
+/// common screen shows.
 namespace films.pictures
 
 /// A picture as `angiogram` has them (`Nv12`), and when it's shown, in 1/90000 seconds from the start of the film.
 pub struct Shot { pub pixels: std.bytes.Bytes, pub w: u64, pub h: u64, pub at: i64 }
 
 @derive(Copy, Eq)
-priv enum Kind { Chip, Vp8, Vp9, Av1, H265 }
+priv enum Kind { Chip, Either, H265 }
 
 /// How many packets it looks ahead to know which picture is next. No stream puts them further out of order.
 priv const AHEAD: u64 = 18
-/// Added to times on their way through those decoders, which only count up from 0.
+/// Added to times on their way through the decoder for H.265, which only counts up from 0.
 priv const EARLY: i64 = 1_000_000_000_000_000
 
 /// A packet as it's in the file, and when it's shown.
@@ -39,9 +40,7 @@ pub struct Pictures {
     priv heads: std.bytes.Bytes,
     priv codec: angiogram.Codec,
     priv chip: Vec<angiogram.Decoder>,
-    priv vp8: angiogram.vp8.Decoder = angiogram.vp8.decoder(),
-    priv vp9: angiogram.vp9.Decoder = angiogram.vp9.decoder(2),
-    priv av1: angiogram.av1.Decoder = angiogram.av1.decoder(2, 2),
+    priv either: Vec<angiogram.EitherDecoder>,
     priv h265: angiogram.h265.Decoder = angiogram.h265.decoder(),
     priv ahead: Vec<Packet> = [],
     priv ready: Vec<Shot> = [],
@@ -94,7 +93,7 @@ pub fn open(path: str) -> Pictures needs { std.sys.Fs, angiogram.Chip } fails { 
     let .Some(i) = films.film.pictures(r) else { fail korotkoff.pcm.Error { why: "it has no pictures" } }
     let t = r.tracks[i].clone()
     let .Some(shape) = films.film.shape(t) else { fail korotkoff.pcm.Error { why: "its pictures are ${films.film.named(t.codec)} of a kind that can't be shown yet" } }
-    let p = Pictures { shape, name: films.film.named(t.codec), hdr: t.curve == 16 || t.curve == 18, turned: t.turned, reader: r, track: t.number, kind: .Chip, size: 0, heads: std.bytes.Bytes.new(), codec: .H264, chip: Vec.new_linear<angiogram.Decoder>() }
+    let p = Pictures { shape, name: films.film.named(t.codec), hdr: t.curve == 16 || t.curve == 18, turned: t.turned, reader: r, track: t.number, kind: .Chip, size: 0, heads: std.bytes.Bytes.new(), codec: .H264, chip: Vec.new_linear<angiogram.Decoder>(), either: Vec.new_linear<angiogram.EitherDecoder>() }
     let (curve, matrix) = (std.num.min(t.curve, 255).to_u32(), std.num.min(t.matrix, 255).to_u32())
     match t.codec {
         "V_MPEG4/ISO/AVC" => { p.size = (t.setup[4] & 3).to_u64() + 1; p.heads = heads(t.setup, false) },
@@ -108,9 +107,13 @@ pub fn open(path: str) -> Pictures needs { std.sys.Fs, angiogram.Chip } fails { 
         "V_MPEG2" => { p.heads.push_bytes(t.setup); p.codec = .Mpeg2 },
         "V_MPEG4/ISO/ASP" => { p.heads.push_bytes(t.setup); p.codec = .Mpeg4 },
         "V_VC1" => { p.heads.push_bytes(t.setup); p.codec = .Vc1 },
-        "V_VP8" => p.kind = .Vp8,
-        "V_VP9" => { p.vp9 = angiogram.vp9.decoder(curve); p.kind = .Vp9 },
-        _ => { p.av1 = angiogram.av1.decoder(curve, matrix); p.kind = .Av1 },
+        "V_VP8" => { p.codec = .Vp8; p.kind = .Either },
+        "V_VP9" => { p.codec = .Vp9; p.kind = .Either },
+        _ => { p.codec = .Av1; p.kind = .Either },
+    }
+    if p.kind == .Either {
+        let wrong: Option<str> = try { p.either.push_linear(angiogram.open_either(p.codec, curve, matrix)?); .None } catch { angiogram.Error { what, .. } => .Some(what) }
+        if wrong is .Some(why) { p.close(); fail korotkoff.pcm.Error { why: "its pictures can't be decoded: $why" } }
     }
     if p.kind == .Chip {
         let wrong: Option<str> = try { p.chip.push_linear(angiogram.open_decoder(p.codec)?); .None } catch { angiogram.Error { what, .. } => .Some(what) }
@@ -121,8 +124,9 @@ pub fn open(path: str) -> Pictures needs { std.sys.Fs, angiogram.Chip } fails { 
 }
 
 pub fn Pictures.close(move p: Pictures) needs { angiogram.Chip } {
-    let Pictures { chip, .. } = move p
+    let Pictures { chip, either, .. } = move p
     Vec.drain_with(move chip) { move d => angiogram.Decoder.close(move d) }
+    Vec.drain_with(move either) { move d => angiogram.EitherDecoder.close(move d) }
 }
 
 /// The next packet, or nothing at the end.
@@ -133,19 +137,16 @@ priv fn Pictures.read(mut p: Pictures) -> Option<Packet> needs { std.sys.Fs } {
 }
 
 priv fn Pictures.is_key(p: Pictures, d: [u8]) -> bool {
-    match p.kind {
+    match p.codec {
+        .H264 => angiogram.h264.is_key(d, p.size),
+        .Hevc => angiogram.h265.is_key(d, p.size),
+        .Mpeg4 => angiogram.mpeg4.is_key(d),
+        .Vc1 => angiogram.vc1.is_key(d, p.heads),
         .Vp8 => angiogram.vp8.is_key(d),
         .Vp9 => angiogram.vp9.is_key(d),
         .Av1 => angiogram.av1.is_key(d),
-        .H265 => angiogram.h265.is_key(d, p.size),
-        .Chip => match p.codec {
-            .H264 => angiogram.h264.is_key(d, p.size),
-            .Hevc => angiogram.h265.is_key(d, p.size),
-            .Mpeg4 => angiogram.mpeg4.is_key(d),
-            .Vc1 => angiogram.vc1.is_key(d, p.heads),
-            // It says what kind of picture comes before each group that can be started with.
-            .Mpeg2 => std.bytes.find(d, 0, std.num.min(d.len(), 64), [0, 0, 1, 179]) < d.len(),
-        },
+        // MPEG-2: it says what kind of picture comes before each group that can be started with.
+        _ => std.bytes.find(d, 0, std.num.min(d.len(), 64), [0, 0, 1, 179]) < d.len(),
     }
 }
 
@@ -160,9 +161,7 @@ pub fn Pictures.seek(mut p: Pictures, to: i64) needs { std.sys.Fs, angiogram.Chi
     p.over = false
     p.from = .Some(ticks(to))
     if p.chip.len() > 0 { p.chip[0].restart() }
-    p.vp8.reset()
-    p.vp9.reset()
-    p.av1.reset()
+    if p.either.len() > 0 { p.either[0].restart() }
     p.h265.reset()
     let at = std.num.max(to, 0).to_u64()
     let step: u64 = 2_000_000_000
@@ -207,27 +206,13 @@ priv fn Pictures.step(mut p: Pictures) needs { std.sys.Fs, std.tasks.Tasks, angi
     let next: Option<Packet> = first(mut p.ahead)
     match p.kind {
         .Chip => p.step_chip(next),
-        .Vp8 => {
-            let .Some(q) = next else { p.over = true; return }
-            // Nothing at all means the same picture again.
-            if p.vp8.decode(q.data) && angiogram.vp8.is_shown(q.data) {
-                p.vp8.picture(mut p.room)
-                p.give(q.at)
-            }
+        .Either => {
+            if next is .Some(q) { p.either[0].push(q.data, ticks(q.at)) } else { p.either[0].finish(); p.over = true }
+            while p.either[0].take() is .Some(q) { p.ready.push(Shot { pixels: q.pixels.clone(), w: q.width, h: q.height, at: q.at }) }
         },
-        _ => {
-            if next is .Some(q) {
-                let at = std.num.max(q.at + EARLY, 0).to_u64()
-                match p.kind { .H265 => p.h265.decode(q.data, p.size, at), .Vp9 => p.vp9.decode(q.data, at), _ => p.av1.decode(q.data, at) }
-            } else {
-                match p.kind { .H265 => p.h265.end(), .Vp9 => p.vp9.end(), _ => p.av1.end() }
-                p.over = true
-            }
-            loop {
-                let got: Option<u64> = match p.kind { .H265 => p.h265.picture(mut p.room), .Vp9 => p.vp9.picture(mut p.room), _ => p.av1.picture(mut p.room) }
-                let .Some(at) = got else { break }
-                p.give(at.to_i64() - EARLY)
-            }
+        .H265 => {
+            if next is .Some(q) { p.h265.decode(q.data, p.size, std.num.max(q.at + EARLY, 0).to_u64()) } else { p.h265.end(); p.over = true }
+            while p.h265.picture(mut p.room) is .Some(at) { p.give(at.to_i64() - EARLY) }
         },
     }
 }
