@@ -37,7 +37,7 @@ The buttons are below the picture, or over it in full screen and on a phone. Bel
 - choose what a channel gets from the guide
 - give a channel up to 5 backups, which take over when it fails
 
-**Settings** changes everything in the table below, and says what came of reading the playlist. It only works on this computer, also with `manage_from_network`, as the provider's address often has your password in it. Changes count at once, also another port. Only a channel that's already playing keeps its old `cushion`, `convert` and `mbit` until it's next started.
+**Settings** changes everything in the table below, and says what came of reading the playlist. It only works on this computer, also with `manage_from_network`, as the provider's address often has your password in it. For the same reason, the page covers the addresses of playlists and guides until you press **Show**. In `tv.json` they're written out, and only your user on this computer can read that file. Changes count at once, also another port. Only a channel that's already playing keeps its old `cushion`, `convert` and `mbit` until it's next started.
 
 **Log** says what happened and when: each break with its reason, long pauses of the provider, who starts and stops watching, and when the Watch page stood still or skipped something. Once a minute it says how it's going, too. Other players can't report that themselves, so for those it notes when they must have run out of video. The lines are in `log.txt` in the folder next to the settings, and with 4 MB it begins anew and keeps one older file, `log-old.txt`. The provider's addresses and passwords never go in. Only this computer can see the page.
 

@@ -6,6 +6,16 @@ let kept = null, mark = "";
 
 const lines = text => text.split("\n").map(s => s.trim()).filter(Boolean);
 
+/** Covers the addresses in a field, as they often have a password, until someone presses Show. A new one can be seen until it's saved. */
+function veil(field, what) {
+  const has = () => field.value.includes("://"), button = make("button", { type: "button", "aria-controls": field.id, onclick: () => set(!field.classList.contains("covered")) });
+  const set = on => { field.classList.toggle("covered", on); button.textContent = on ? "Show" : "Hide"; button.setAttribute("aria-label", `${on ? "Show" : "Hide"} ${what}`); button.hidden = !has(); };
+  field.addEventListener("input", () => { if (has()) button.hidden = false; else set(false); });
+  field.cover = () => set(has());
+  const box = make("div", { class: "veil" }); field.replaceWith(box); box.append(field, button); field.cover();
+  return box;
+}
+
 /** The fields for one more playlist. */
 function another(p) {
   const n = another.count = (another.count || 0) + 1, area = (v, id) => { const t = make("textarea", { id, rows: Math.min(8, Math.max(2, v.length + 1)), autocomplete: "off", autocapitalize: "none", spellcheck: "false", "aria-describedby": `${id}help` }); t.value = v.join("\n"); return t; };
@@ -17,8 +27,8 @@ function another(p) {
   name.addEventListener("input", () => { title.textContent = name.value.trim() || "Another playlist"; });
   const box = make("fieldset", { class: "folder" }, title,
     make("label", { for: name.id, text: "Name" }), name,
-    make("label", { for: from.id, text: "Playlist" }), from,
-    make("label", { for: guides.id, text: "TV guide" }), guides, make("p", { id: `${guides.id}help`, text: "Leave it empty to use the guide that this playlist names. What isn't in it is looked for in the other guides." }),
+    make("label", { for: from.id, text: "Playlist" }), veil(from, "the address of the playlist"),
+    make("label", { for: guides.id, text: "TV guide" }), veil(guides, "the addresses of the guides"), make("p", { id: `${guides.id}help`, text: "Leave it empty to use the guide that this playlist names. What isn't in it is looked for in the other guides." }),
     make("label", { for: streams.id, text: "Channels at the same time" }), streams, make("p", { id: `${streams.id}help`, text: "Counted for this playlist alone. 0 means no limit." }),
     make("label", { for: groups.id, text: "Only these groups" }), groups, make("p", { id: `${groups.id}help`, text: "One on each line. Leave it empty for all of them." }),
     make("button", { type: "button", text: "Remove this playlist", onclick: () => { box.remove(); changed(); $("add").focus(); } }));
@@ -40,10 +50,13 @@ function fill(s) {
   $("playlist").value = s.playlist; $("recordings").value = s.recordings; $("guide_music").value = s.guide_music; $("look").value = s.look; $("guide_look").value = s.guide_look; $("theme").value = s.theme;
   $("more").replaceChildren(...s.more_playlists.map(another));
   for (const [k, id] of Object.entries(lists)) { $(id).value = s[k].join("\n"); $(id).rows = Math.min(8, Math.max(2, s[k].length + 1)); }
+  $("playlist").cover(); $("guides").cover();
   for (const [k, id] of Object.entries(numbers)) $(id).value = s[k];
   for (const [k, id] of Object.entries(checks)) $(id).checked = s[k];
   changed();
 }
+
+veil($("playlist"), "the address of the playlist"); veil($("guides"), "the addresses of the guides");
 
 const same = (a, b) => Object.keys(a).every(k => JSON.stringify(a[k]) === JSON.stringify(b[k]));
 const dirty = () => kept !== null && !same(read(), kept);

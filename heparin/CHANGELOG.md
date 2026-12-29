@@ -2,6 +2,10 @@
 
 What's new in each version of Heparin and its app, newest first. Both have the same number.
 
+## 0.21.0 (2026-12-29)
+
+- New: the addresses of playlists and guides are covered on the Settings page, as they often have a password. **Show** next to each one uncovers it, until you save or load the page again. Files on this computer can still be read.
+
 ## 0.20.0 (2026-12-29)
 
 - New: **Channels > Numbers from a list** gives your channels the numbers of a provider's list. Choose the provider's PDF or a text file, or paste the list. The program finds your channels in it by name, and shows each one with its old and new number before anything changes. Matches that it isn't sure of are marked and not ticked.

@@ -501,6 +501,9 @@ fieldset p { color: var(--soft); font-size: var(--note); overflow-wrap: anywhere
 .settings p { color: var(--soft); font-size: var(--note); }
 .settings input:not([type=checkbox]):not([type=number]), .settings textarea { width: 100%; }
 .settings input[type=number] { width: 120px; }
+.veil { display: flex; gap: 8px; align-items: start; min-width: 0; > :first-child { flex: 1; min-width: 0; } > button { flex: none; } }
+.covered { -webkit-text-security: disc; }
+@supports not (-webkit-text-security: disc) { .covered:not(:placeholder-shown) { color: transparent; text-shadow: 0 0 9px var(--on-field); } }
 .settings textarea { padding: 8px 12px; resize: vertical; }
 .settings .check { display: flex; gap: 10px; align-items: center; min-height: 32px; cursor: pointer; }
 .settings .check + p { padding-left: 28px; }
