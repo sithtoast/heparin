@@ -123,6 +123,8 @@ pub linear struct Front {
     program: str,
     /// What `heparin.version` said at the start, as the file can be a newer one by now.
     version_text: str,
+    /// The video chip, for the Settings page.
+    chip: Chip,
     /// The channels as the provider has them, what was changed, and what comes of it.
     base: heparin.lineup.Lineup,
     edits: heparin.edits.Edits,
@@ -263,11 +265,57 @@ pub struct Chip {
     converts: bool = false,
     /// Its name, or why there's none.
     what: str = "",
+    /// Its driver's version. It can be known although the chip can't be used.
+    driver: str = "",
+    decodes: Vec<str> = [],
+    encodes: Vec<str> = [],
+}
+
+/// The version of NVIDIA's driver, from what it says in `/proc/driver/nvidia/version`.
+pub fn driver_version(said: str) -> str {
+    for line in said.lines() {
+        if !line.starts_with("NVRM version:") { continue }
+        for w in line.split(" ") {
+            let good = w.contains(".")
+            for i in 0..w.len() { let b = w.byte(i); if b != 46 && (b < 48 || b > 57) { good = false } }
+            if good { return w.clone() }
+        }
+    }
+    ""
+}
+
+test "the version of NVIDIA's driver" {
+    assert driver_version("NVRM version: NVIDIA UNIX x86_64 Kernel Module  580.196.07  Wed Dec  3 04:11:52 UTC 2025\nGCC version:  gcc version 14.2.0\n") == "580.196.07"
+    assert driver_version("NVRM version: NVIDIA UNIX Open Kernel Module for x86_64  580.95.05  Release Build\n") == "580.95.05"
+    assert driver_version("GCC version:  gcc version 14.2.0") == ""
+    assert driver_version("") == ""
 }
 
 /// Looks for something that converts video. A program of its own does, so that a driver that hangs or breaks doesn't take this one along.
-fn look_for_chip(program: str) -> Chip needs { std.sys.Process, std.sys.Clock } {
-    if std.os.target() is .MacOs { return Chip { converts: true } }
+/// In a container (`contained`), it says what's missing when the server has a driver that doesn't get in.
+fn look_for_chip(program: str, contained: bool) -> Chip needs { std.sys.Process, std.sys.Clock } {
+    let chip = ask_for_chip(program)
+    // A Mac always can. What's asked there is only for show.
+    if std.os.target() is .MacOs { return Chip { converts: true, what: if chip.converts { chip.what.clone() } else { "" }, decodes: chip.decodes.clone(), encodes: chip.encodes.clone() } }
+    if contained { chip.what = kept_out(chip) }
+    chip
+}
+
+/// What to say about the chip in a container: that it's kept out, if the server has a driver and it isn't in here.
+fn kept_out(c: Chip) -> str {
+    if c.converts || c.driver == "" || !c.what.contains("libcuda.so.1 is missing") { return c.what.clone() }
+    "the server has NVIDIA's driver ${c.driver}, but this container can't reach it. It needs --runtime=nvidia, on Unraid in Extra Parameters"
+}
+
+test "a container says when the chip is kept out" {
+    let none = "NVIDIA's driver isn't there: libcuda.so.1 is missing"
+    assert kept_out(Chip { what: none.clone(), driver: "580.196.07" }).contains("needs --runtime=nvidia")
+    assert kept_out(Chip { what: none.clone() }) == none
+    assert kept_out(Chip { converts: true, what: "Quadro P2000", driver: "580.196.07" }) == "Quadro P2000"
+    assert kept_out(Chip { what: "Quadro P2000: it has no encoder", driver: "580.196.07" }) == "Quadro P2000: it has no encoder"
+}
+
+fn ask_for_chip(program: str) -> Chip needs { std.sys.Process, std.sys.Clock } {
     let .Some(c) = start(program, ["_chip"], "") else { return Chip { what: "looking for a video chip didn't start" } }
     let said = std.bytes.Bytes.new()
     let until = std.sys.Clock.now() + 20000 * MS
@@ -605,7 +653,7 @@ fn Front.setup(f: Front, c: Client, here: str) -> str needs { std.sys.Fs, std.sy
     let own: Vec<str> = []
     let s = try { heparin.read_settings(f.path)? } catch { heparin.Wrong { why: w } => { why = w; f.settings.clone() } }
     for x in s.folders { own.push(heparin.folders.id(x)) }
-    "{\"version\":${std.json.encode(f.version_text)},\"converts\":${f.start.converts},\"chip\":${std.json.encode(f.start.chip)},\"contained\":${f.start.port > 0},\"on_mac\":${std.os.target() is .MacOs},\"near\":${c.own},\"locked\":${f.door.has_lock()},\"vault\":${std.json.encode(f.start.recordings)},\"own\":${std.json.encode(own)},\"file\":${std.json.encode(std.sys.Fs.resolve(f.path) ?? f.path.clone())},\"mark\":\"${heparin.lineup.mark(text)}\",\"wrong\":${std.json.encode(why)},\"addresses\":${std.json.encode(at)},\"settings\":${std.json.encode(s)}}\n"
+    "{\"version\":${std.json.encode(f.version_text)},\"converts\":${f.start.converts},\"chip\":${std.json.encode(f.start.chip)},\"video\":${std.json.encode(f.chip)},\"made\":${heparin.MADE},\"contained\":${f.start.port > 0},\"on_mac\":${std.os.target() is .MacOs},\"near\":${c.own},\"locked\":${f.door.has_lock()},\"vault\":${std.json.encode(f.start.recordings)},\"own\":${std.json.encode(own)},\"file\":${std.json.encode(std.sys.Fs.resolve(f.path) ?? f.path.clone())},\"mark\":\"${heparin.lineup.mark(text)}\",\"wrong\":${std.json.encode(why)},\"addresses\":${std.json.encode(at)},\"settings\":${std.json.encode(s)}}\n"
 }
 
 @derive(std.Json)
@@ -1798,14 +1846,14 @@ fn Front.where_it_is(f: Front) needs { std.sys.Net, std.sys.Stdio } {
 /// Serves players until waiting fails.
 pub fn run(path: str, asked: heparin.Settings, begun: heparin.Start) needs { std.sys.Random, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     let program = std.sys.Process.self_path()?
-    let chip = look_for_chip(program)
+    let chip = look_for_chip(program, begun.port > 0)
     let settings = heparin.followed(asked, chip.converts, begun.port)
     let poll = std.sys.Poll.open()?
     let door = heparin.door.door(begun.password)
     // From here on, only what comes of the password is needed.
     let start = heparin.Start { home: begun.home.clone(), recordings: begun.recordings.clone(), port: begun.port, converts: chip.converts, chip: chip.what.clone() }
     let f = Front {
-        path: path.clone(), folder: heparin.folder(path), settings: settings.clone(), program: program.clone(), version_text: heparin.version(program),
+        path: path.clone(), folder: heparin.folder(path), settings: settings.clone(), program: program.clone(), version_text: heparin.version(program), chip: chip.clone(),
         base: heparin.lineup.Lineup {}, edits: heparin.edits.Edits {}, rows: [], places: Map.new<str, u64>(), clients: Map.new<i32, Client>(), ups: Map.new<i32, i32>(),
         runs: [], job: [], said: std.bytes.Bytes.new(), seeker: [], sought: std.bytes.Bytes.new(), counter: [], counted: std.bytes.Bytes.new(), painters: [], artless: Map.new<str, u64>(), step: (0, ""), lent: Map.new<str, Vec<(i64, i64)>>(), signer: [], signed: std.bytes.Bytes.new(), plex: heparin.plex.News {}, plex_marks: ("", ""), report: heparin.refresh.Report {},
         shelf: Shelf.new(start.home), start: move start, door, keepers: [], bell: [],
@@ -1828,6 +1876,7 @@ pub fn run(path: str, asked: heparin.Settings, begun: heparin.Start) needs { std
     if f.rows.len() > 0 { std.sys.Stdio.eprintln("${f.shown} channels from the last time") }
     f.where_it_is()
     f.log.add(false, "", "Heparin ${f.version_text}, starts on port ${f.settings.port}, with a delay of ${f.settings.cushion} s, ${f.settings.streams} streams at once and ${f.shown} channels")
+    f.log.add(false, "", "made with ${heparin.MADE_WITH}")
     if chip.what != "" {
         let line = if chip.converts { "video is converted by the ${chip.what}" } else { "video can't be converted here: ${chip.what}" }
         std.sys.Stdio.eprintln(line)

@@ -2,6 +2,11 @@
 
 What's new in each version of Heparin and its app, newest first. Both have the same number.
 
+## 0.27.0 (2026-12-29)
+
+- New: **Settings > About** says which video chip is used, what it decodes and encodes, and in the container which driver it has. It also has the version of Blood that Heparin is made with, and those of the Blood packages in it. The log has the same when Heparin starts.
+- New: when a server has NVIDIA's driver but the container can't reach it, About and the log say that `--runtime=nvidia` is missing.
+
 ## 0.26.0 (2026-12-29)
 
 - New: in a container on Linux, Heparin can convert video with an NVIDIA chip. With one, there's also the guide channel, channels of your own films, and channels in MPEG-2 or HEVC in browsers and in the app. On Unraid, it only takes `--runtime=nvidia` in the container's Extra Parameters; the README has the steps. So far this was tested with a made-up driver, and not with a real chip.

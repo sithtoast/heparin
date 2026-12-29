@@ -70,6 +70,7 @@ def driver(): return docker("exec", NAME, "cat", "/config/driver.log", ok=False)
 try:
     key = begin(""); g = json.loads(ask("/api/settings", key=key)[1])
     check(g["converts"] and g["chip"] == "Quadro Made-Up" and "video is converted by the Quadro Made-Up" in ask("/api/log", key=key)[1], "it finds the chip, and says so", g["chip"])
+    check(g["video"]["what"] == "Quadro Made-Up" and g["video"]["encodes"] == ["H.264", "HEVC"] and sorted(g["video"]["decodes"]) == ["H.264", "HEVC", "MPEG-2"], "and what it can do", g["video"])
     got = ask("/api/settings", {"mark": g["mark"], "settings": {**g["settings"], "playlist": p.url("/get.php?password=hunter2"), "keep_free": 1, "cushion": 1, "streams": 4, "folders": [{"path": "/media/Films", "name": "Films", "number": 901}]}}, key)
     check(got[0] == 200 and wait(lambda: json.loads(ask("/status")[1])["channels"] == 7 and not json.loads(ask("/status")[1])["refreshing"], 60), "channels, the guide channel and one of films", got[1].strip())
     ids = {c["name"]: c["id"] for c in json.loads(ask("/api/channels")[1])["channels"]}; two, three, films, guide = ids["Channel 2, HD"], ids["Channel 3, HD"], ids["Films"], next(i for i in ids.values() if "guide" in i)

@@ -125,7 +125,7 @@ Without one:
 - In a browser and in Heparin's own app, channels in H.264 play, with any sound that TV has: what isn't AAC is converted to it. Channels in MPEG-2 or HEVC don't play there, and the page says so.
 - There's no guide channel, and there are no channels from folders. What the settings say about them is kept.
 
-Heparin looks for the chip when it starts. The log and the bottom of the Settings page say which one it found, or why it can't use any. With or without one, the app doesn't find a container by itself, and needs its address, such as `192.168.1.20:8090`.
+Heparin looks for the chip when it starts. The log and **Settings > About** say which one it found, what it can do and which driver it has, or why it can't be used, such as when `--runtime=nvidia` is missing. With or without one, the app doesn't find a container by itself, and needs its address, such as `192.168.1.20:8090`.
 
 To build it on a Mac with Docker Desktop and `brew install lld`:
 
@@ -369,4 +369,4 @@ Some tests reach the program at this computer's address at home. When a firewall
 
 ## Changing the pages
 
-They're in `web`. `python3 heparin/web/pack.py` puts them into `src/web.blood`, and then it needs building again. It also makes `letters.ttf` for the pages and the app from the guide channel's letters in `src/letters.blood`, by way of `web/letters.py`. The themes are at the top of `web/style.css`, each a list of colors, fonts and widths. `apple/icon.swift` draws the icon.
+They're in `web`. `python3 heparin/web/pack.py` puts them into `src/web.blood`, and then it needs building again. It also writes `src/made.blood`, with the versions of Blood and of the packages for **Settings > About**, so run it after changing one of those, too. It also makes `letters.ttf` for the pages and the app from the guide channel's letters in `src/letters.blood`, by way of `web/letters.py`. The themes are at the top of `web/style.css`, each a list of colors, fonts and widths. `apple/icon.swift` draws the icon.

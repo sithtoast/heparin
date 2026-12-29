@@ -1,7 +1,7 @@
 namespace heparin
 
 /// Also in `package.blood` and in the app's project. `test/settings_test.py` says when they differ.
-pub const VERSION: str = "0.26.0"
+pub const VERSION: str = "0.27.0"
 
 /// The version, and when this program was built, which tells apart builds of the same version.
 pub fn version(program: str) -> str needs { std.sys.Fs, std.sys.Clock } {
@@ -14,6 +14,12 @@ pub fn version(program: str) -> str needs { std.sys.Fs, std.sys.Clock } {
 /// What a channel's program is told, through a pipe.
 @derive(std.Json)
 pub struct Job { urls: Vec<str>, cushion_ms: u64, convert: bool = false, web: bool = false, bitrate: u64 = 0, need_ms: u64 = 0 }
+
+fn names(all: Vec<angiogram.Codec>) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in all { out.push(match x { .H264 => "H.264", .Hevc => "HEVC", .Mpeg2 => "MPEG-2", .Mpeg4 => "MPEG-4", .Vc1 => "VC-1" }) }
+    out
+}
 
 /// Runs one channel, for the program that started this one.
 fn channel() -> u8 needs { angiogram.Chip, relay.sound.Mac, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.Clock, std.sys.Stdio } {
@@ -164,8 +170,9 @@ pub fn main() -> u8 needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.
         let found = provide { angiogram.Chip } { try {
             let c = angiogram.find_chip()?
             let can = c.encodes.contains(.H264)
-            heparin.front.Chip { converts: can, what: if can { c.name.clone() } else if c.trouble != "" { "${c.name}: ${c.trouble}" } else { "the ${c.name} has no encoder for H.264" } }
+            heparin.front.Chip { converts: can, decodes: names(c.decodes), encodes: names(c.encodes), what: if can { c.name.clone() } else if c.trouble != "" { "${c.name}: ${c.trouble}" } else { "the ${c.name} has no encoder for H.264" } }
         } catch { angiogram.Error { what, .. } => heparin.front.Chip { what } } }
+        if std.os.target() is .Linux { found.driver = heparin.front.driver_version(std.sys.Fs.read_text("/proc/driver/nvidia/version") ?? "") }
         std.sys.Stdio.write_out(std.json.encode(found)) ?? ()
         return 0
     }

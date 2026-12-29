@@ -70,6 +70,20 @@ function changed() {
 }
 function say(text, wrong) { $("says").textContent = text; $("says").classList.toggle("wrong", !!wrong); }
 
+/** What this is and what it runs on. It's also what helps when something is wrong. */
+function about(got) {
+  const v = got.video, m = got.made, list = x => x.map(([name, version]) => `${name} ${version}`).join(", ");
+  const and = x => x.length > 1 ? `${x.slice(0, -1).join(", ")} and ${x.at(-1)}` : x[0];
+  // macOS does MPEG-2 itself, without the chip.
+  const reads = got.on_mac ? v.decodes.filter(x => x !== "MPEG-2") : v.decodes;
+  const rows = [["Heparin", got.version], ["Video chip", got.converts ? v.what || "The Mac\u2019s" : `None in use: ${v.what || "it isn\u2019t known why"}`]];
+  if (v.driver) rows.push(["Its driver", v.driver]);
+  if (reads.length) rows.push(["It decodes", and(reads)]);
+  if (v.encodes.length) rows.push(["It encodes", and(v.encodes)]);
+  rows.push(["Made with", `Blood ${m.blood}`], ["Blood packages", list(m.packages)], ["Parts of Heparin", list(m.parts)], ["Settings file", got.file]);
+  $("about").replaceChildren(...rows.flatMap(([a, b]) => [make("dt", { text: a }), make("dd", { text: b })]));
+}
+
 async function load() {
   let got;
   try {
@@ -79,8 +93,7 @@ async function load() {
     got = await r.json();
   } catch (e) { $("form").hidden = false; say(`The settings can't be loaded: ${e.message}`, true); setTimeout(load, 5000); return; }
   $("form").hidden = false;
-  mark = got.mark; $("file").textContent = got.file; $("version").textContent = got.version;
-  $("chip").replaceChildren(...(got.chip ? [document.createTextNode(got.converts ? `Video is converted by the ${got.chip}` : `Video can\u2019t be converted: ${got.chip}`), make("br")] : []));
+  mark = got.mark; about(got);
   $("notes").hidden = !got.wrong;
   if (got.wrong) $("notes").replaceChildren(make("li", { text: `The file has a mistake: ${got.wrong}. These are the settings from before; saving puts them in its place.` }));
   // What doesn't matter here isn't shown, but the file keeps it.

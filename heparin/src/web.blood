@@ -362,7 +362,7 @@ pub const SETTINGS: str = r##"<!DOCTYPE html>
     </details>
     <section class="win">
       <div class="wbar"><h2>About</h2></div>
-      <p class="wbody file">Heparin <span id="version"></span><br><span id="chip"></span>Settings are kept in <code id="file"></code></p>
+      <dl class="wbody" id="about"></dl>
     </section>
     </div>
     <div class="save win">
@@ -2500,6 +2500,20 @@ function changed() {
 }
 function say(text, wrong) { $("says").textContent = text; $("says").classList.toggle("wrong", !!wrong); }
 
+/** What this is and what it runs on. It's also what helps when something is wrong. */
+function about(got) {
+  const v = got.video, m = got.made, list = x => x.map(([name, version]) => `${name} ${version}`).join(", ");
+  const and = x => x.length > 1 ? `${x.slice(0, -1).join(", ")} and ${x.at(-1)}` : x[0];
+  // macOS does MPEG-2 itself, without the chip.
+  const reads = got.on_mac ? v.decodes.filter(x => x !== "MPEG-2") : v.decodes;
+  const rows = [["Heparin", got.version], ["Video chip", got.converts ? v.what || "The Mac\u2019s" : `None in use: ${v.what || "it isn\u2019t known why"}`]];
+  if (v.driver) rows.push(["Its driver", v.driver]);
+  if (reads.length) rows.push(["It decodes", and(reads)]);
+  if (v.encodes.length) rows.push(["It encodes", and(v.encodes)]);
+  rows.push(["Made with", `Blood ${m.blood}`], ["Blood packages", list(m.packages)], ["Parts of Heparin", list(m.parts)], ["Settings file", got.file]);
+  $("about").replaceChildren(...rows.flatMap(([a, b]) => [make("dt", { text: a }), make("dd", { text: b })]));
+}
+
 async function load() {
   let got;
   try {
@@ -2509,8 +2523,7 @@ async function load() {
     got = await r.json();
   } catch (e) { $("form").hidden = false; say(`The settings can't be loaded: ${e.message}`, true); setTimeout(load, 5000); return; }
   $("form").hidden = false;
-  mark = got.mark; $("file").textContent = got.file; $("version").textContent = got.version;
-  $("chip").replaceChildren(...(got.chip ? [document.createTextNode(got.converts ? `Video is converted by the ${got.chip}` : `Video can\u2019t be converted: ${got.chip}`), make("br")] : []));
+  mark = got.mark; about(got);
   $("notes").hidden = !got.wrong;
   if (got.wrong) $("notes").replaceChildren(make("li", { text: `The file has a mistake: ${got.wrong}. These are the settings from before; saving puts them in its place.` }));
   // What doesn't matter here isn't shown, but the file keeps it.
@@ -4037,7 +4050,10 @@ fieldset p { color: var(--soft); font-size: var(--note); overflow-wrap: anywhere
 .settings .state details { padding: 4px 0 0; border: 0; }
 .settings .state summary { font-size: inherit; font-weight: 500; margin: 0; }
 .settings .state ul { padding-left: 20px; max-height: 240px; overflow: auto; overflow-wrap: anywhere; }
-.settings .file { display: block; overflow-wrap: anywhere; }
+.settings #about { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 0; }
+.settings #about dt { font-weight: 700; }
+.settings #about dd { margin: 0; overflow-wrap: anywhere; font: var(--read); }
+@media (max-width: 480px) { .settings #about { grid-template-columns: minmax(0, 1fr); gap: 0; } .settings #about dd { margin-bottom: 8px; } }
 .save { position: sticky; bottom: 0; display: flex; gap: 8px; align-items: center; padding: 10px 12px max(10px, env(safe-area-inset-bottom)); }
 .save p { flex: 1; }
 .settings .save .wrong { color: var(--say); }

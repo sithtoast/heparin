@@ -535,7 +535,10 @@ fieldset p { color: var(--soft); font-size: var(--note); overflow-wrap: anywhere
 .settings .state details { padding: 4px 0 0; border: 0; }
 .settings .state summary { font-size: inherit; font-weight: 500; margin: 0; }
 .settings .state ul { padding-left: 20px; max-height: 240px; overflow: auto; overflow-wrap: anywhere; }
-.settings .file { display: block; overflow-wrap: anywhere; }
+.settings #about { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 0; }
+.settings #about dt { font-weight: 700; }
+.settings #about dd { margin: 0; overflow-wrap: anywhere; font: var(--read); }
+@media (max-width: 480px) { .settings #about { grid-template-columns: minmax(0, 1fr); gap: 0; } .settings #about dd { margin-bottom: 8px; } }
 .save { position: sticky; bottom: 0; display: flex; gap: 8px; align-items: center; padding: 10px 12px max(10px, env(safe-area-inset-bottom)); }
 .save p { flex: 1; }
 .settings .save .wrong { color: var(--say); }
