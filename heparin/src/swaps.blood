@@ -1,0 +1,116 @@
+/// What channels made of films showed instead of what was planned, and why. The program that makes such a channel says so, and
+/// this one keeps it for the pages.
+namespace heparin.swaps
+
+/// So many are kept, and for so long, in seconds.
+const MOST: u64 = 300
+const DAYS: i64 = 2592000
+/// The same again within so many seconds is still the same, as after a break or another try.
+const SAME: i64 = 900
+/// So far back can be watched, in seconds.
+const BACK: i64 = 43200
+
+@derive(std.Json, Eq)
+pub struct Swap {
+    /// The channel, and what it was called.
+    id: str = "",
+    name: str = "",
+    /// Since when, and until when as far as that's known.
+    at: i64 = 0,
+    to: i64 = 0,
+    /// What was planned, and when that would have begun.
+    from: i64 = 0,
+    title: str = "",
+    episode: str = "",
+    /// What was shown for it. With nothing here, there was only a card that says so.
+    instead: str = "",
+    instead_episode: str = "",
+    why: str = "",
+    /// It was found before its time, so it was taken out of the plan, and `at` is when it would have begun.
+    early: bool = false,
+    /// Whether others share what was planned.
+    lent: bool = false,
+    /// The log has it in other words already.
+    quiet: bool = false,
+}
+
+@derive(std.Json)
+pub struct Swaps { all: Vec<Swap> = [] }
+
+fn place(folder: str) -> str { "$folder/replaced.json" }
+
+pub fn load(folder: str) -> Swaps needs { std.sys.Fs } { try { std.json.decode<Swaps>(std.sys.Fs.read_text(place(folder))?)? } catch { _ => Swaps {} } }
+/// Without it the page says less after a restart, and that's all.
+pub fn Swaps.save(s: Swaps, folder: str) needs { std.sys.Fs, std.sys.Process } { std.sys.Fs.write_atomic(place(folder), std.bytes.of_str(std.json.encode(s))) ?? () }
+
+/// Notes one. Returns whether it's news, and not only more of what's known.
+pub fn Swaps.put(mut s: Swaps, new: Swap) -> bool {
+    for i in 0..s.all.len() {
+        let old = s.all[i].clone()
+        if old.id != new.id || old.title != new.title || old.episode != new.episode || old.early != new.early || new.at > old.to + SAME || new.to < old.at - SAME { continue }
+        if old.instead == new.instead && old.instead_episode == new.instead_episode {
+            if new.to > old.to { s.all[i].to = new.to }
+            if new.at < old.at { s.all[i].at = new.at }
+            s.all[i].why = new.why.clone()
+            return false
+        }
+        // What was to come instead couldn't be shown either.
+        if new.instead == "" && new.at < old.at + 5 { s.all[i] = new.clone(); return true }
+    }
+    s.all.retain { x => x.to + DAYS > new.at }
+    while s.all.len() >= MOST { let _ = s.all.remove(0) ?? Swap {} }
+    s.all.push(new.clone())
+    true
+}
+
+/// Those of a channel that can still be on someone's screen.
+pub fn Swaps.of(s: Swaps, id: str, now: i64) -> Vec<Swap> {
+    let out: Vec<Swap> = []
+    for x in s.all { if x.id == id && x.to > now - BACK { out.push(x.clone()) } }
+    out
+}
+
+/// A title with its episode, as the log has it.
+fn full(title: str, episode: str) -> str { if episode == "" { "“$title”" } else { "“$title” ($episode)" } }
+
+/// What the log says about it.
+pub fn Swap.said(s: Swap) -> str {
+    let old = "${if s.lent { "the shared " } else { "" }}${full(s.title, s.episode)}"
+    if s.early { return "takes $old out of the plan before its time, and shows something else instead of it: ${s.why}" }
+    if s.instead == "" { "shows a card instead of $old: ${s.why}" } else { "shows ${full(s.instead, s.instead_episode)} instead of $old: ${s.why}" }
+}
+
+test "what's noted about replaced films" {
+    let s = Swaps {}
+    let a = Swap { id: "own-1", name: "Films", at: 1000, to: 1060, from: 990, title: "A", why: "it's damaged" }
+    assert s.put(a)
+    // Another try a minute later.
+    let b = a.clone()
+    b.at = 1060
+    b.to = 1120
+    assert !s.put(b) && s.all.len() == 1 && s.all[0].at == 1000 && s.all[0].to == 1120
+    // On another channel, and another day.
+    let c = a.clone()
+    c.id = "own-2"
+    assert s.put(c)
+    let d = a.clone()
+    d.at = 90000
+    d.to = 90060
+    assert s.put(d) && s.all.len() == 3
+    assert s.of("own-1", 90100).len() == 1 && s.of("own-1", 2000).len() == 2 && s.of("own-3", 2000).len() == 0
+    // What was to come instead can't be shown either.
+    let e = Swap { id: "own-1", at: 200000, to: 203000, title: "B", lent: true, instead: "C", instead_episode: "S01E02 One", why: "the server doesn't answer" }
+    assert s.put(e) && s.all[3].said() == "shows “C” (S01E02 One) instead of the shared “B”: the server doesn't answer"
+    e.instead = ""
+    e.instead_episode = ""
+    e.at = 200002
+    assert s.put(e) && s.all.len() == 4 && s.all[3].instead == "" && s.all[3].said() == "shows a card instead of the shared “B”: the server doesn't answer"
+    // The old ones go.
+    let f = e.clone()
+    f.at = 200000 + DAYS
+    f.to = f.at + 1
+    f.title = "F"
+    assert s.put(f) && s.all.len() == 2
+    for i in 0..MOST + 5 { let x = f.clone(); x.title = "$i"; assert s.put(x) }
+    assert s.all.len() == MOST
+}

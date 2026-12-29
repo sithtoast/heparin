@@ -393,8 +393,9 @@ pub fn Front.status(f: Front) -> str {
     "{\"version\":\"${heparin.VERSION}\",\"channels\":${f.shown},\"hidden\":${f.rows.len() - f.shown},\"refreshing\":${f.job.len() > 0},\"refresh\":${std.json.encode(f.report)},\"running\":[${std.text.join(running, ",")}],\"kept\":[${std.text.join(kept, ",")}]}\n"
 }
 
-/// A page with its theme, so that it looks right from the first moment. The files have `amiga`.
-fn dressed(body: str, theme: str) -> str { body.replace("<html lang=\"en\" data-theme=\"amiga\">", "<html lang=\"en\" data-theme=\"$theme\">") }
+/// A page with its theme, so that it looks right from the first moment. The files have `amiga`. With `icons`, the player's buttons
+/// have those instead of words.
+fn dressed(body: str, theme: str, icons: bool = false) -> str { body.replace("<html lang=\"en\" data-theme=\"amiga\">", "<html lang=\"en\" data-theme=\"$theme\"${if icons { " data-buttons=\"icons\"" } else { "" }}>") }
 
 /// One of this program's own pages. They load nothing from elsewhere but the channels' pictures.
 fn page(mut c: Client, kind: str, body: str, head_only: bool) {
@@ -1077,7 +1078,7 @@ fn Front.paint(mut f: Front, mut poll: std.sys.Poller, now: u64) needs { std.sys
 }
 
 /// How a channel is going, for the page while it waits.
-fn Front.state(f: Front, id: str) -> str {
+fn Front.state(f: Front, id: str) -> str needs { std.sys.Clock } {
     let trouble = ""
     let running = false
     let (stuck, mute) = (false, false)
@@ -1088,7 +1089,7 @@ fn Front.state(f: Front, id: str) -> str {
         if converts(f.runs[i].status) { converted = true }
         if f.runs[i].web { stuck = f.runs[i].stuck; mute = f.runs[i].mute } else { running = true; trouble = f.runs[i].trouble.clone(); carries = f.runs[i].carries.clone() }
     }
-    "{\"running\":$running,\"stuck\":$stuck,\"mute\":$mute,\"converted\":$converted,\"carries\":${std.json.encode(carries)},\"trouble\":${std.json.encode(trouble)}}\n"
+    "{\"running\":$running,\"stuck\":$stuck,\"mute\":$mute,\"converted\":$converted,\"carries\":${std.json.encode(carries)},\"replaced\":${std.json.encode(f.shelf.swaps.of(id, std.sys.Clock.wall().ns / 1000000000))},\"trouble\":${std.json.encode(trouble)}}\n"
 }
 
 /// The changes that are about recordings.
@@ -1167,7 +1168,7 @@ fn Front.reply(mut f: Front, mut c: Client, now: u64) needs { std.sys.Random, st
     c.agent = heparin.log.clean(relay.header(text, "user-agent") ?? "no name", 150)
 
     if path == "/" {
-        page(mut c, "text/html", dressed(heparin.web.WATCH, f.settings.theme), head_only)
+        page(mut c, "text/html", dressed(heparin.web.WATCH, f.settings.theme, f.settings.player_icons), head_only)
     } else if path == "/channels" {
         page(mut c, "text/html", dressed(heparin.web.MANAGE, f.settings.theme), head_only)
     } else if path == "/mine" {
@@ -1234,6 +1235,8 @@ fn Front.reply(mut f: Front, mut c: Client, now: u64) needs { std.sys.Random, st
     } else if path == "/api/log" {
         // It says what was watched when.
         if c.trusted { f.give_log(mut c, query, head_only) } else { f.deny(mut c, "see the log", head_only) }
+    } else if path == "/api/replaced" {
+        if c.trusted { answer(mut c, "200 OK", "application/json", "${std.json.encode(f.shelf.swaps)}\n", head_only) } else { f.deny(mut c, "see what was replaced", head_only) }
     } else if path == "/api/door" {
         // Whether there's a password to put in, and whether this browser did.
         answer(mut c, "200 OK", "application/json", "{\"locked\":${f.door.has_lock()},\"open\":${c.trusted},\"near\":${c.own},\"contained\":${f.start.port > 0}}\n", head_only)
@@ -1893,6 +1896,7 @@ pub fn run(path: str, asked: heparin.Settings, begun: heparin.Start) needs { std
     defer Front.close(move f)
     f.open(mut poll)?
     let kept = "${f.folder}/edits.json"
+    f.shelf.swaps = heparin.swaps.load(f.folder)
     f.edits = heparin.refresh.changes(f.folder)
     if f.edits.channels.len() == 0 && f.edits.hidden_groups.len() == 0 && (std.sys.Fs.read_text(kept) ?? "").len() > 100 {
         // Rather than write over what someone took hours to set up.
@@ -1936,4 +1940,5 @@ test "names that are only known at home" {
 
 test "a page gets its theme" {
     for p in [heparin.web.WATCH, heparin.web.MANAGE, heparin.web.MINE, heparin.web.CATEGORY, heparin.web.SETTINGS, heparin.web.GUIDE, heparin.web.RECORDINGS, heparin.web.LOG] { assert dressed(p, "hotdog").contains("<html lang=\"en\" data-theme=\"hotdog\">") }
+    assert dressed(heparin.web.WATCH, "web", true).contains("<html lang=\"en\" data-theme=\"web\" data-buttons=\"icons\">")
 }

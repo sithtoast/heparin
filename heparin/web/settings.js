@@ -1,6 +1,6 @@
 "use strict";
 const numbers = { streams: "streams", cushion: "cushion", rewind: "rewind", mbit: "mbit", refresh_hours: "hours", port: "port", keep_free: "keep_free", before: "before", after: "after" };
-const checks = { convert: "convert", network: "network", manage_from_network: "manage", stay_awake: "stay_awake", guide_channel: "guide_channel", guide_picture: "guide_picture" };
+const checks = { convert: "convert", player_icons: "player_icons", network: "network", manage_from_network: "manage", stay_awake: "stay_awake", guide_channel: "guide_channel", guide_picture: "guide_picture" };
 const lists = { guides: "guides", groups: "groups" };
 let kept = null, mark = "";
 

@@ -448,6 +448,34 @@ function sift() {
   if (!shown.length) list.inner.replaceChildren(channels.length ? make("p", { text: "No channel or show matches." }) : setUp ? make("p", { text: "There are no channels yet." }) : maySet ? make("p", {}, make("a", { href: "/settings", text: "Put in your playlist or a folder with films" }), document.createTextNode(" to get your channels.")) : make("p", { text: "There's no playlist yet. It can be put in on the computer that this program runs on." }));
 }
 
+/** The channel before this one, as a TV's remote knows it. It's kept in this browser, so it's still there when the page is opened again. */
+let before = null, was = null;
+try { [was, before] = JSON.parse(localStorage.channels); } catch {}
+const last = () => channels.find(c => c.id === before && (!playing || c.id !== playing.id));
+function remember(id) {
+  if (was && was !== id) before = was;
+  was = id;
+  try { localStorage.channels = JSON.stringify([was, before]); } catch {}
+}
+function goBack() { const c = last(); if (c) watch(c); }
+/** Offers it, if it's still there. */
+function offerLast() {
+  const c = last();
+  $("last").hidden = !c;
+  if (c) $("last").title = `Back to ${c.number} ${c.name}`;
+}
+
+/** Whether the player's buttons have icons instead of words. */
+const icons = document.documentElement.dataset.buttons === "icons";
+/** Puts a word on a button, and for its icon whether it's the other one of two. */
+function wording(id, word, on = false) {
+  const b = $(id), w = b.querySelector("span");
+  if (w.textContent !== word) w.textContent = word;
+  b.classList.toggle("on", on);
+  if (icons && !b.hasAttribute("aria-label") && b.title !== word) b.title = word;
+}
+if (icons) for (const b of document.querySelectorAll(".screen button")) b.title = b.getAttribute("aria-label") || b.textContent;
+
 function about() {
   if (!playing) return;
   $("name").textContent = `${playing.number}  ${playing.name}`;
@@ -455,6 +483,8 @@ function about() {
   const next = t.filter(s => !on || s[0] >= on[1]).slice(0, 3);
   const all = on ? details(on) : [], small = badges();
   if (small && all.length) all[all.length - 1].insertBefore(small, all[all.length - 1].querySelector(".plot")); else if (small) all.push(make("div", {}, small));
+  const other = replaced();
+  if (other && all.length) all[all.length - 1].insertBefore(other, all[all.length - 1].querySelector(".badges, .plot")); else if (other) all.push(make("div", {}, other));
   $("now").replaceChildren(...all);
   $("shows").replaceChildren(...next.map(s => make("li", {}, make("time", { text: time(s[0]) }), make("span", { text: [s[2], told.shows.length ? which(s) : s[3]].filter(Boolean).join(" \u00b7 ") }))));
 }
@@ -465,7 +495,7 @@ function tick() { const d = new Date(), h = clock.format(d); if ($("hour").textC
 tick(); setInterval(tick, 1000);
 
 /** All that the guide knows about the channel that plays: `[from, to, title, name of the episode, about, episode, again, day, rating, picture, kinds]`. */
-let told = { id: null, shows: [], at: 0, known: false }, aired = null, shownKind = "", card = 0, fresh = false;
+let told = { id: null, shows: [], at: 0, known: false }, aired = null, shownKind = "", shownOdd = "", card = 0, fresh = false;
 /** The moment that's on the screen, which can be a while ago. */
 function seen() {
   let at = player.moment();
@@ -475,7 +505,7 @@ function seen() {
 /** What's on the screen now, or nothing if the guide doesn't say. */
 function airs() { const t = seen() / 1000; return told.shows.find(s => s[0] <= t && s[1] > t); }
 /** What kinds of video and sound the channel that plays has had, `[{from, what}]`, whether it's converted for browsers, and when that was asked. */
-let carries = { id: null, all: [], converted: false, at: 0, since: 0 };
+let carries = { id: null, all: [], converted: false, swaps: [], at: 0, since: 0 };
 /** Those of the moment that's on the screen. */
 function kinds() {
   const t = seen() / 1000, all = playing && carries.id === playing.id ? carries.all : [];
@@ -489,11 +519,18 @@ function badges() {
 }
 /** Asks for them often until they're known, and then now and then, as they change with breaks and films. */
 async function sniff(c) {
-  if (carries.id !== c.id) carries = { id: c.id, all: [], converted: false, at: 0, since: Date.now() };
+  if (carries.id !== c.id) carries = { id: c.id, all: [], converted: false, swaps: [], at: 0, since: Date.now() };
   if (Date.now() - carries.at < (carries.all.length && Date.now() - carries.since > 15000 ? 10000 : 2000)) return;
   carries.at = Date.now();
-  try { const s = await get(`/api/state/${c.id}`); if (carries.id === c.id) { carries.all = s.carries || []; carries.converted = !!s.converted; } } catch {}
+  try { const s = await get(`/api/state/${c.id}`); if (carries.id === c.id) { carries.all = s.carries || []; carries.converted = !!s.converted; carries.swaps = s.replaced || []; } } catch {}
 }
+/** What's on the screen instead of what was planned, as that couldn't be played. The one that began last counts. */
+function swapped() {
+  const t = seen() / 1000;
+  return playing && carries.id === playing.id ? carries.swaps.filter(s => s.at <= t && s.to > t).sort((a, b) => a.at - b.at).pop() : null;
+}
+/** Says so, with why, or nothing. */
+function replaced() { const s = swapped(); return s && make("p", { class: "replaced", text: replacedSaid(s) }); }
 /** How what's on looks over the picture, as it's chosen in the settings: `amiga`, `satellite`, `hotdog`, `web`, `recorder` or `clean`. */
 let look = "amiga";
 /** The clock on it says when it was on, like the time bar. */
@@ -578,10 +615,12 @@ async function follow() {
     if (!playing || playing.id !== c.id) return;
   }
   if (!told.known) return;
-  const s = airs(), key = `${c.id} ${JSON.stringify(s || null)}${look}`, kind = `${kinds()}${carries.converted}`;
+  const s = airs(), key = `${c.id} ${JSON.stringify(s || null)}${look}`, other = swapped(), kind = `${kinds()}${carries.converted}${other ? replacedSaid(other) : ""}`;
   if (key === aired && kind === shownKind) { past(s); return; }
   shownKind = kind;
-  const begins = !aired || !aired.startsWith(`${c.id} `) || aired.split(",")[0] !== key.split(",")[0];
+  // Something else than planned is worth saying as well.
+  const odd = other ? `${other.at} ${other.title}` : "", news = odd !== "" && odd !== shownOdd; shownOdd = odd;
+  const begins = news || !aired || !aired.startsWith(`${c.id} `) || aired.split(",")[0] !== key.split(",")[0];
   aired = key;
   about();
   const next = s && told.shows.find(x => x[0] >= s[1]);
@@ -590,6 +629,7 @@ async function follow() {
   const small = badges(), words = $("card").querySelector(".inside > div") || $("card").querySelector(":scope > div");
   // They come before what it's about, which can be long.
   if (small && words) words.insertBefore(small, words.querySelector(".plot, .gone"));
+  const line = replaced(); if (line && words) words.insertBefore(line, words.querySelector(".badges, .plot, .gone"));
   past(s);
   if (begins) announce(9);
   if (navigator.mediaSession && window.MediaMetadata) navigator.mediaSession.metadata = new MediaMetadata(s ? { title: s[2], artist: which(s) || c.name, album: c.name, artwork: s[9] ? [{ src: s[9] }] : [] } : { title: c.name, artist: "Heparin" });
@@ -603,6 +643,7 @@ function past(s) {
 
 function watch(c) {
   playing = c;
+  remember(c.id); offerLast();
   history.replaceState(null, "", "#" + c.id);
   document.title = `${c.name} \u2013 Heparin`;
   if (navigator.mediaSession && window.MediaMetadata) navigator.mediaSession.metadata = new MediaMetadata({ title: c.name, artist: "Heparin" });
@@ -651,6 +692,7 @@ async function load() {
     $("record").hidden = !got.may_change; $("manage").hidden = !got.may_change && !got.locked; $("settings").hidden = $("mine").hidden = $("log").hidden = !got.may_set && !got.locked; setUp = got.set_up; maySet = got.may_set || got.locked; rewind = got.rewind || 0;
     groups($("group"), channels);
     if (playing) playing = channels.find(c => c.id === playing.id) || playing;
+    offerLast();
     if (!channels.length && got.reading) setTimeout(load, 1500);
   } catch (e) { if (!channels.length) { says.hidden = false; says.textContent = `The channels can't be loaded: ${e.message}`; setTimeout(load, 5000); } }
   sift(); about();
@@ -671,11 +713,13 @@ const full = () => {
   if (document.fullscreenElement) document.exitFullscreen();
   // Phones and tablets have a player of their own for it.
   else if (matchMedia("(hover: none)").matches && video.webkitSupportsFullscreen && own()) return;
-  else if (s.requestFullscreen) s.requestFullscreen().catch(e => { if (!own()) { $("full").textContent = "No full screen here"; $("full").title = e.message; } });
+  else if (s.requestFullscreen) s.requestFullscreen().catch(e => { if (!own()) { wording("full", "No full screen here"); $("full").title = e.message; if (icons) toast("There\u2019s no full screen here."); } });
   else own();
 };
 $("full").addEventListener("click", full);
+document.addEventListener("fullscreenchange", () => { const on = !!document.fullscreenElement; $("full").classList.toggle("on", on); if (icons) $("full").title = on ? "Leave full screen" : "Full screen"; });
 $("info").addEventListener("click", inform);
+$("last").addEventListener("click", goBack);
 video.addEventListener("dblclick", full);
 $("small").hidden = !document.pictureInPictureEnabled;
 $("small").addEventListener("click", () => (document.pictureInPictureElement ? document.exitPictureInPicture() : video.requestPictureInPicture()).catch(() => {}));
@@ -687,7 +731,7 @@ function bar() {
   $("timebar").hidden = $("back").hidden = $("skip").hidden = !can;
   if (!can) return;
   const behind = player.behind();
-  $("live").textContent = behind ? "Go to live" : "Live"; $("live").setAttribute("aria-pressed", String(!behind));
+  wording("live", behind ? "Go to live" : "Live", behind); $("live").setAttribute("aria-pressed", String(!behind));
   if (dragging) return;
   b.min = Math.floor(r.from); b.max = Math.floor(r.to); b.value = behind ? r.at : r.to;
   said(r.at, r.to);
@@ -707,7 +751,7 @@ $("live").addEventListener("click", () => { player.now(); label(); });
 window.addEventListener("pagehide", () => player.leave());
 if (navigator.mediaSession) for (const [what, does] of [["play", () => player.go_on()], ["pause", () => player.pause()], ["seekbackward", () => jump(-10)], ["seekforward", () => jump(30)]]) try { navigator.mediaSession.setActionHandler(what, does); } catch {}
 
-const label = () => { $("pause").textContent = player.wanted ? "Pause" : "Play"; $("start").hidden = player.wanted || player.id === null; $("mute").textContent = video.muted ? "Sound on" : "Mute"; };
+const label = () => { wording("pause", player.wanted ? "Pause" : "Play", !player.wanted); $("start").hidden = player.wanted || player.id === null; wording("mute", video.muted ? "Sound on" : "Mute", video.muted); };
 // Starting can take longer than it says what's on.
 video.addEventListener("playing", () => { if (fresh) { fresh = false; announce(9); } });
 for (const e of ["play", "pause", "volumechange", "playing"]) video.addEventListener(e, label);
@@ -728,7 +772,7 @@ for (const e of ["click", "focusin"]) $("screen").addEventListener(e, stir);
 $("controls").addEventListener("click", e => { if (e.detail && $("controls").contains(document.activeElement)) document.activeElement.blur(); });
 document.addEventListener("keydown", e => {
   if ($("recording").open || e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
-  const does = { ArrowDown: () => step(1), ArrowUp: () => step(-1), PageDown: () => step(1), PageUp: () => step(-1), ArrowLeft: () => jump(-10), ArrowRight: () => jump(30), k: () => $("pause").click(), f: full, i: inform, m: () => { video.muted = !video.muted; } }[e.key];
+  const does = { ArrowDown: () => step(1), ArrowUp: () => step(-1), PageDown: () => step(1), PageUp: () => step(-1), ArrowLeft: () => jump(-10), ArrowRight: () => jump(30), k: () => $("pause").click(), f: full, i: inform, l: goBack, m: () => { video.muted = !video.muted; } }[e.key];
   if (does) { e.preventDefault(); does(); }
 });
 

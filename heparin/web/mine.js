@@ -1,6 +1,6 @@
 "use strict";
 /** What was saved, what the server says about each channel, and what's planned for it. */
-let kept = null, mark = "", state = new Map(), plans = new Map(), view = "soon", library = null, kind = "", shownIdeas = 12;
+let kept = null, mark = "", state = new Map(), plans = new Map(), view = "soon", swaps = [], library = null, kind = "", shownIdeas = 12;
 const lines = text => text.split("\n").map(s => s.trim()).filter(Boolean);
 const COLORS = 8;
 let nextColor = 0;
@@ -242,11 +242,31 @@ function drawSoon() {
   return make("div", { class: "soon" }, names, make("div", { class: "strip", tabindex: "0", role: "region", "aria-label": "The next 24 hours" }, scale, ...rows));
 }
 
+/** What was shown instead of what was planned, and why, with the newest first. */
+function drawSwaps() {
+  if (!swaps.length) return make("p", { class: "empty", text: "Everything has been shown as planned. When a film or an episode can\u2019t be played, this says what was on instead, and why." });
+  const out = [], day = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" });
+  let last = "";
+  for (const s of swaps) {
+    const d = day.format(new Date(s.at * 1000)), with_ = (t, e) => [make("strong", { text: t }), e && make("span", { text: ` ${e}` })].filter(Boolean);
+    if (d !== last) { last = d; out.push(make("li", { class: "date", text: d })); }
+    // The plan of the last days still says what came instead of what was taken out of it.
+    const then = s.early && (plans.get(s.id) || []).find(a => a[0] <= s.at && a[1] > s.at);
+    out.push(make("li", {}, make("time", { text: `${time(s.at)}\u2013${time(s.to)}` }), make("div", {},
+      make("p", {}, ...with_(s.title, s.episode), make("small", { text: ` on ${s.name}` })),
+      make("p", { class: "why", text: `${s.why[0].toUpperCase()}${s.why.slice(1).replace(/\.$/, "")}.` }),
+      make("p", {}, ...(s.instead ? [document.createTextNode("Instead: "), ...with_(s.instead, s.instead_episode)] : then ? [document.createTextNode("Instead: "), ...with_(then[2], then[5])] : [document.createTextNode(s.early ? "Heparin found out before its time and planned something else." : "Instead: a card that says so")])))));
+  }
+  return make("ol", { class: "swaps" }, ...out);
+}
+
 function draw() {
   const strip = $("view").querySelector(".strip"), at = strip ? strip.scrollLeft : 0;
   $("overview").hidden = !folders().length; $("none").hidden = !!folders().length;
-  $("soon").setAttribute("aria-pressed", view === "soon"); $("week").setAttribute("aria-pressed", view === "week");
-  $("view").replaceChildren(view === "week" ? drawWeek() : drawSoon());
+  $("soon").setAttribute("aria-pressed", view === "soon"); $("week").setAttribute("aria-pressed", view === "week"); $("replaced").setAttribute("aria-pressed", view === "replaced");
+  const recent = swaps.filter(s => s.at > Date.now() / 1000 - 86400).length;
+  $("replaced").textContent = recent ? `Replaced (${recent})` : "Replaced"; $("replaced").title = recent ? `${recent} in the last day` : "";
+  $("view").replaceChildren(view === "week" ? drawWeek() : view === "replaced" ? drawSwaps() : drawSoon());
   const next = $("view").querySelector(".strip"); if (next) next.scrollLeft = at;
 }
 
@@ -393,10 +413,11 @@ async function follow() {
     const s = await get("/status"); busy = s.refreshing;
     state = new Map((s.refresh.folders || []).map(f => [f.id, f]));
     const shows = await Promise.all(ids.map(id => get(`/api/shows/${id}`).catch(() => [])));
+    const others = (await get("/api/replaced").catch(() => ({ all: swaps }))).all.sort((a, b) => b.at - a.at), more = text(others) !== text(swaps); swaps = others;
     const next = new Map(ids.map((id, k) => [id, shows[k]])), minute = Math.floor(Date.now() / 60000);
     for (const c of folders()) films(c, state.get(c.id_), busy);
     // Only what's new is drawn again, as someone may be at it.
-    if (text([...next]) !== text([...plans]) || minute !== follow.minute) { plans = next; follow.minute = minute; for (const c of folders()) c.tell(); if (!$("view").contains(document.activeElement)) draw(); }
+    if (more || text([...next]) !== text([...plans]) || minute !== follow.minute) { plans = next; follow.minute = minute; for (const c of folders()) c.tell(); if (!$("view").contains(document.activeElement)) draw(); }
   } catch { /* It's tried again. */ }
   follow.timer = setTimeout(follow, busy ? 1000 : 10000);
 }
@@ -505,6 +526,7 @@ async function save() {
 $("add").addEventListener("click", () => { const c = folder(FRESH, true); changed(); c.first.focus(); c.scrollIntoView({ block: "start" }); });
 $("soon").addEventListener("click", () => { view = "soon"; draw(); });
 $("week").addEventListener("click", () => { view = "week"; draw(); });
+$("replaced").addEventListener("click", () => { view = "replaced"; draw(); });
 $("moreideas").addEventListener("click", () => { shownIdeas += 24; drawIdeas(); });
 $("seek").addEventListener("click", seek);
 $("signin").addEventListener("click", () => { page = window.open("", "_blank"); if (page) page.opener = null; plexDo({ what: "sign" }); });

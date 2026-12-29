@@ -28,6 +28,7 @@ pub fn open(path: str) -> Reader needs { std.sys.Fs } fails { korotkoff.pcm.Erro
         for t in tracks { r.tracks.push(films.webm.Track { number: t.number }) }
         return Reader { size: r.size, kind: r.kind.clone(), tracks, length: r.length, title: r.title.clone(), artist: r.artist.clone(), mp4: .Some(r) }
     }
+    if !films.webm.is_webm(d) { fail korotkoff.pcm.Error { why: "its file is damaged, or no film at all" } }
     let r: films.webm.Reader = films.webm.open(path)?
     let tracks: Vec<films.webm.Track> = std.mem.replace(mut r.tracks, [])
     Reader { size: r.size, kind: r.kind.clone(), tracks, length: r.length, title: r.title.clone(), artist: r.artist.clone(), webm: .Some(r) }

@@ -171,6 +171,18 @@ details:not([open]) > .wbar { border-bottom: 0; border-radius: calc(var(--round)
 .controls #live { min-width: 104px; }
 .controls #live[aria-pressed=true] { background: var(--main); color: var(--on-main); }
 .fill { flex: 1; }
+/* The player's buttons have words, or icons if that's chosen in the settings. The words stay for screen readers. */
+.icon { display: none; width: 24px; height: 24px; fill: currentColor; }
+.icon .line { fill: none; stroke: currentColor; stroke-width: 2.2; }
+.icon text { font: 700 8px/1 system-ui, sans-serif; text-anchor: middle; }
+button:not(.on) > .icon .on, button.on > .icon .off { display: none; }
+[data-buttons=icons] .screen button {
+  position: relative; min-width: var(--tall); padding: 0 8px;
+  > .icon { display: block; margin: auto; }
+  > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+[data-buttons=icons] .screen .start { width: 88px; min-height: 72px; > .icon { width: 44px; height: 44px; } }
+[data-buttons=icons] .screen .controls #live { min-width: var(--tall); }
 /* With room for it, the controls are below the picture. */
 @media (min-width: 861px) and (min-height: 481px) {
   .screen:not(:fullscreen) {
@@ -193,6 +205,8 @@ details:not([open]) > .wbar { border-bottom: 0; border-radius: calc(var(--round)
 .badges .made { border-color: transparent; padding: 0; }
 .onair .badges { margin-top: 8px; font-size: var(--small); color: var(--say); }
 .onair .badges .made { color: var(--soft); }
+.onair .replaced { color: var(--say); font-size: var(--small); }
+.card .replaced { font-size: .9em; }
 .card { display: none; position: absolute; inset: auto 0 0 0; color: #fff; opacity: 0; pointer-events: none; transition: opacity .3s, bottom .2s; font-size: clamp(.9375rem, 1.1vw, 2rem); line-height: 1.4; --low: 108px; }
 .screen:fullscreen .card { display: flex; }
 .card.up { opacity: 1; }
@@ -643,6 +657,12 @@ dialog .tick input, .ways input, .days input { width: 18px; height: 18px; min-he
 button[aria-pressed=true] { background: var(--picked); color: var(--on-picked); font-weight: 600; }
 button[aria-pressed=true] small { color: inherit; }
 #view { margin-top: 12px; }
+.swaps { list-style: none; margin: 0; padding: 0; }
+.swaps li { display: grid; grid-template-columns: 11em minmax(0, 1fr); gap: 4px 16px; padding: 10px 0; border-top: var(--thin) solid var(--line); }
+.swaps .date { display: block; font-weight: 700; color: var(--head); border-top: 0; }
+.swaps time { color: var(--soft); font-variant-numeric: tabular-nums; }
+.swaps p { margin: 0; overflow-wrap: anywhere; } .swaps .why { color: var(--say); }
+@media (max-width: 560px) { .swaps li { grid-template-columns: minmax(0, 1fr); } }
 .mine .empty { padding: 20px 0; }
 .soon { display: grid; grid-template-columns: minmax(88px, 160px) minmax(0, 1fr); border: var(--thin) solid var(--line); border-radius: var(--round); background: var(--page); overflow: hidden; }
 .soon .names { border-right: var(--thin) solid var(--line); }

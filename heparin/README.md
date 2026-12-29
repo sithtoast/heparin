@@ -25,6 +25,8 @@ They look like an Amiga's desktop, with everything in windows and long texts in 
 
 The buttons are below the picture, or over it in full screen and on a phone. Below that it says [which episode is on](#what-it-says-about-shows), and small badges say what kind of video and sound it has, such as `1080i`, `MPEG-2` and `AC-3 5.1`. They're about what the channel sends or what your file is; `converted` means that Heparin converts the video for the browser. A broadcast doesn't always say that it's in HDR, so that badge can be missing. In full screen a small panel says it over the picture for some seconds when something begins. **Info** or the `i` key brings it up at any time, with the badges and what it's about, and puts it away again.
 
+**Last channel** or the `l` key goes back to the channel you watched before, and forth again. If you'd rather have icons than words on the player's buttons, that's under **Settings > Watching**.
+
 **Guide** has all channels by time, up to two weeks ahead as far as your guide goes. Choose a show to read what it's about, and to record it or every episode. What's planned has a ring, and what's being recorded a dot. The arrow keys go from show to show, and the search finds what's on in the next hours.
 
 **Recordings** has what's recorded, what's being recorded and what's coming up. See [below](#recording). The Watch page has a Record button too.
@@ -95,6 +97,7 @@ They're in [`tv.json`](tv.json). The Settings page changes them, or you can do i
 | `guide_music` | A folder with MP3 files to play on it. Without one it's silent |
 | `guide_picture` | `false` leaves out the live picture on it |
 | `look` | How [what's on](#what-it-says-about-shows) is shown over the picture: `amiga`, `satellite`, `hotdog`, `web`, `recorder` or `clean` |
+| `player_icons` | `true` puts icons instead of words on the buttons of the player on the Watch page |
 | `theme` | How these pages look: `amiga`, `satellite`, `hotdog`, `web`, `recorder` or `clean` |
 | `folders` | Folders with films that are [channels](#channels-from-folders), each with `path`, `name`, `number`, `shuffle` for no particular order, and `turns` for shows that take turns, with `run` episodes of each in a row. With both, the turns come in another order each round. Also `more` folders, `slots` with [blocks](#channels-from-folders) (`show`, or `name` and `shows` with their own `order` and `run`; `days`, `start` and `length` in minutes, `only`), `every` for round starting times, `trailers` for the folder with ads, `breaks` and `break_length` in minutes, `logo`, and `corner` to show that in the picture |
 | `library` | Folders with your films and shows, to look for [suggestions](#suggestions) |
@@ -189,6 +192,7 @@ A folder with films or episodes becomes a channel that shows them one after the 
 - **The video** is always the same: 1080p in H.264 at about 9 megabits a second, with stereo sound. Smaller and older films are made bigger, 4K smaller. Everything is converted for that, also files that players could show as they are, as many players stop or start over when the kind of video changes between two films. Each film keeps its own number of pictures a second.
 - This computer makes it, and only while someone watches. It doesn't count towards `streams`.
 - When a film can't be opened, as when its disk is away, the channel says so and tries again each minute, or every few seconds if it's on Plex.
+- **When something can't be shown as planned**, the Watch page and the panel over the picture say what's on instead, and why. **My channels > Replaced** lists that for the last 30 days, and it's in the log.
 
 Under **More folders** a channel gets others besides its first, so with a folder for each show you choose what's on it. A line there can also be a single film, and one that begins with `plex:` is a show or film on your Plex server. The parts of a schedule:
 
@@ -345,6 +349,7 @@ Without a story of its own, an episode gets that of its show. Other players get 
 | | |
 |---|---|
 | `many_test.py [--convert]` | Six channels with two viewers each, an outage, and a channel whose program is killed |
+| `replaced_test.py` | What it says when a film can't be shown: on the pages, in the log, and after a restart. Also the player's icons |
 | `kinds_test.py` | What it says about the kinds of video and sound: nine kinds of channel, and films one after the other |
 | `docker_test.py` | The container: first start, who it runs as, the password, watching, recording, stopping and starting again. It needs Docker and the image |
 | `docker_chip_test.py` | The container with a made-up video chip: converting for browsers and players, the guide channel, films, and a chip that can't encode. It also needs the driver from `angiogram/test/nvidia`, whose folder `DRIVER` names |

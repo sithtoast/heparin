@@ -10,3 +10,9 @@ const poster = s => /^(https?:\/\/|\/art\/)/.test(s[9] || "") && make("img", { s
 function details(s) {
   return [poster(s), make("div", {}, make("h2", { text: s[2] }), which(s) && make("p", { class: "which", text: which(s) }), make("p", { class: "info", text: facts(s) }), s[4] && make("p", { class: "plot", text: s[4] }))].filter(Boolean);
 }
+/** What a channel shows instead of what was planned, as that couldn't be played, in a sentence. */
+const bold = (title, episode) => `\u201c${title}\u201d${episode ? ` (${episode})` : ""}`;
+function replacedSaid(s) {
+  const old = bold(s.title, s.episode), why = s.why.replace(/\.$/, "");
+  return s.early ? `This is on instead of ${old}: ${why}.` : s.instead ? `${bold(s.instead, s.instead_episode)} is on instead of ${old}: ${why}.` : `${old} can\u2019t be shown right now: ${why}.`;
+}

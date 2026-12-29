@@ -2,6 +2,13 @@
 
 What's new in each version of Heparin and its app, newest first. Both have the same number.
 
+## 0.32.0 (2026-12-29)
+
+- New: when a film or an episode on one of your own channels can't be played, Heparin says what's on instead, and why. The Watch page and the panel over the picture have it for as long as it's so. **My channels > Replaced** lists what happened in the last 30 days, and the log has each one once. Until now, the log only had it for films that others share, and for your own files the reason was lost.
+- New: the player on the Watch page can have icons instead of words on its buttons: **Settings > Watching**.
+- New: **Last channel** in the player goes back to the channel you watched before, and pressing it again goes forth. The `l` key does the same. On Apple TV, the player's bar has a button for it.
+- Changed: a file that's missing or damaged is called that. Until now, a damaged MP4 was called an MKV.
+
 ## 0.31.0 (2026-12-29)
 
 - New: in the container, an NVIDIA chip also decodes your films in MPEG-4 (DivX and Xvid), VC-1 and VP9, if it can. That leaves the processor more time. Newer chips do VP8 and AV1, too. If the chip can't do a film, or stops on the way, Heparin goes on without it, and nothing should be missing. So far this was only tested with a made-up driver, and not with a real chip. If a film looks wrong now, please say which.

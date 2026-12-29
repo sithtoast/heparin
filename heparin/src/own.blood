@@ -61,10 +61,16 @@ struct Out {
     logo: Vec<heparin.png.Stamp> = [],
     /// Why Plex stopped giving a film.
     trouble: str = "",
+    /// Why the last film couldn't be shown, or not to its end.
+    why: str = "",
+    /// What the film that's about to begin is shown instead of, one or none.
+    swap: Vec<heparin.swaps.Swap> = [],
     /// The next film that others share, and from where on it's shown, in ns: when to begin with that, in ticks.
     soon: Option<(str, i64, i64)> = .None,
     /// The one that's being got ready before its time.
     next: str = "",
+    /// The same as it's in the plan, one or none.
+    coming: Vec<heparin.folders.Airing> = [],
     /// The kinds of picture and sound of what's shown now, as last told.
     carries: Vec<str> = [],
 }
@@ -89,8 +95,30 @@ fn Out.tell(mut o: Out, at: i64, what: Vec<str>) needs { std.sys.Stdio } {
     std.sys.Stdio.write_out("carries ${std.json.encode(Carries { from: (o.wall + at / 90) / 1000, what: what.clone() })}\n") ?? ()
 }
 
+/// Notes that `a` isn't shown from `at` until `end`, both in ticks, but `b`, or only a card.
+fn Out.missed(mut o: Out, a: heparin.folders.Airing, b: Option<heparin.folders.Airing>, at: i64, end: i64, why: str, lent: bool, quiet: bool) {
+    let w = heparin.swaps.Swap { at: (o.wall + at / 90) / 1000, to: (o.wall + end / 90) / 1000, from: a.from, title: a.title.clone(), episode: "${a.episode} ${a.sub}".trim(), why: why.clone(), lent, quiet }
+    if b is .Some(b) { w.instead = b.title.clone(); w.instead_episode = "${b.episode} ${b.sub}".trim() }
+    o.swap = [w]
+}
+
+/// Tells the program that started this one, now that it's so.
+fn Out.tell_missed(mut o: Out, at: i64) needs { std.sys.Stdio } {
+    for w in o.swap { let s = w.clone(); s.at = (o.wall + at / 90) / 1000; std.sys.Stdio.write_out("replaced ${std.json.encode(s)}\n") ?? () }
+    o.swap.clear()
+}
+
 /// Says that a server wouldn't give a file, so that it's left out of the plan.
 fn refused(path: str, from: i64, instead: Vec<heparin.folders.Airing>) needs { std.sys.Stdio } { std.sys.Stdio.write_out("refused ${std.json.encode(heparin.folders.Refusal { path: path.clone(), from, instead: instead.clone() })}\n") ?? () }
+
+/// The next film is taken out of the plan, as its server wouldn't give it.
+fn Out.refused_early(o: Out, why: str) needs { std.sys.Stdio } {
+    refused(o.next, 0, [])
+    for a in o.coming {
+        let s = heparin.swaps.Swap { at: a.from, to: a.to, from: a.from, title: a.title.clone(), episode: "${a.episode} ${a.sub}".trim(), why: why.clone(), early: true, lent: true }
+        std.sys.Stdio.write_out("replaced ${std.json.encode(s)}\n") ?? ()
+    }
+}
 
 /// Waits until it's time for what's shown at `at`. Afterwards `over` says whether to begin anew.
 fn Out.wait(mut o: Out, at: i64) needs { std.sys.Clock } {
@@ -106,7 +134,7 @@ fn Out.give(mut o: Out, at: i64, mut voice: Vec<films.voice.Voice>, key: bool, m
     o.wait(at)
     if o.over { return }
     if o.soon is .Some((path, from, due)) { if at >= due { heparin.plex.Far.prepare(path, from); o.next = path.clone(); o.soon = .None } }
-    if o.next != "" { if heparin.plex.Far.ready(o.next) is .Some(why) { if heparin.folders.is_refusal(why) { refused(o.next, 0, []) }; o.next = "" } }
+    if o.next != "" { if heparin.plex.Far.ready(o.next) is .Some(why) { if heparin.folders.is_refusal(why) { o.refused_early(why) }; o.next = "" } }
     let until = (at + 3000).to_u64() * 8 / 15
     o.sound.clear()
     if until > o.heard {
@@ -169,6 +197,10 @@ fn card(name: str, lines: [str]) -> std.bytes.Bytes needs { std.tasks.Tasks } {
     out
 }
 
+const GONE: str = "its file isn't there, or its disk isn't connected"
+/// Whether a file on this computer can't be found.
+fn is_gone(path: str) -> bool needs { std.sys.Fs } { path.starts_with("/") && (try { let _ = std.sys.Fs.stat(path)?; false } catch { std.sys.IoError { .. } => true }) }
+
 /// The film's pictures until the airing is over. Returns whether there were any.
 fn Out.film(mut o: Out, a: heparin.folders.Airing, path: str, mut encoder: angiogram.Encoder, mut maker: relay.sound.Maker, to: std.os.Fd) -> bool needs { angiogram.Chip, relay.sound.Mac, std.tasks.Tasks, std.sys.Net, std.sys.Fs, std.sys.Clock, heparin.plex.Far, std.sys.Stdio } fails { std.sys.IoError, angiogram.Error } {
     let (from, end) = ((a.from * 1000 - o.wall) * 90, (a.to * 1000 - o.wall) * 90)
@@ -178,11 +210,12 @@ fn Out.film(mut o: Out, a: heparin.folders.Airing, path: str, mut encoder: angio
     let stop = if a.stop > 0 { std.num.min(start + a.stop.to_i64() * 90, end) } else { end }
     let offset = (begin - start) * 100000 / 9
     let voice: Vec<films.voice.Voice> = []
-    let good = try { voice.push(films.voice.open(path)?); true } catch { korotkoff.pcm.Error { .. } => false }
-    if !good { return false }
+    o.why = ""
+    let wrong = try { voice.push(films.voice.open(path)?); "" } catch { korotkoff.pcm.Error { why } => if why == "" { "it can't be read" } else { why } }
+    if wrong != "" { o.why = if is_gone(path) { GONE.clone() } else { wrong }; return false }
     // Its sound begins where that of the one before ended.
     voice[0].seek(offset + (o.heard.to_i64() * 15 / 8 - begin) * 100000 / 9)
-    let opened: Option<films.pictures.Pictures> = try { .Some(films.pictures.open(path)?) } catch { korotkoff.pcm.Error { .. } => .None }
+    let opened: Option<films.pictures.Pictures> = try { .Some(films.pictures.open(path)?) } catch { korotkoff.pcm.Error { why } => { o.why = if why == "" { "it can't be read" } else { why }; .None } }
     let .Some(p) = move opened else { return false }
     defer films.pictures.Pictures.close(move p)
     p.seek(offset)
@@ -198,7 +231,7 @@ fn Out.film(mut o: Out, a: heparin.folders.Airing, path: str, mut encoder: angio
         if at >= stop { break }
         if at < o.at + CLOSE { continue }
         o.stay(at, mut voice, mut encoder, mut maker, to)?
-        if !any { o.tell(at, labels(p, voice[0])) }
+        if !any { o.tell(at, labels(p, voice[0])); o.tell_missed(at) }
         fit.show(s, mut o.pixels)
         if o.logo.len() > 0 && a.kind != "extra" { o.logo[0].on(mut o.pixels, WIDE, HIGH, WIDE - EDGE - o.logo[0].w, HIGH - EDGE - o.logo[0].h) }
         o.give(at, mut voice, !any, mut encoder, mut maker, to)?
@@ -208,6 +241,7 @@ fn Out.film(mut o: Out, a: heparin.folders.Airing, path: str, mut encoder: angio
     if a.stop > 0 { voice.clear() }
     // Often the sound goes on for a moment.
     if any && !p.failed { o.stay(end, mut voice, mut encoder, mut maker, to)? }
+    if p.failed { o.why = "its pictures are damaged" } else if !any { o.why = "no pictures could be read from it" }
     any && !p.failed
 }
 
@@ -233,11 +267,14 @@ pub fn run(job: Job) needs { angiogram.Chip, relay.sound.Mac, std.tasks.Tasks, s
         // The plan may have changed in the meantime.
         let plan = heparin.folders.load(job.folder, job.id)
         o.logo.clear()
+        o.swap.clear()
         if plan.way.corner { try { o.logo.push(heparin.png.read(std.sys.Fs.read("${job.folder}/${heparin.folders.logo(job.id)}")?)?.stamp(LOGO.0, LOGO.1, SOLID)) } catch { _ => () } }
         let now = (wall + std.num.max(o.at + CLOSE, 0) / 90) / 1000
         let a = plan.at(now)
         o.soon = .None
         if a is .Some(a) { if plan.next_lent(a) is .Some(b) {
+            // What's being got ready already is still what was asked for then.
+            if o.next == "" { o.coming = [b.clone()] }
             let early = if a.file == b.file { EARLY_SAME } else { EARLY }
             o.soon = .Some((plan.path_of(b), b.skip.to_i64() * 1000000, (b.from * 1000 - wall) * 90 - early * 90000))
             if !plan.is_lent(a) && b.from > now + IDLE { heparin.plex.Far.release() }
@@ -253,17 +290,16 @@ pub fn run(job: Job) needs { angiogram.Chip, relay.sound.Mac, std.tasks.Tasks, s
                 if o.at + STAYS * 2 > over { o.at = std.num.max(o.at, over - CLOSE); continue }
                 let from = a.skip.to_i64() * 1000000 + (wall + std.num.max(o.at + CLOSE, 0) / 90 - a.from * 1000) * 1000000
                 let moment: Vec<str> = ["In a moment:", a.title.clone(), "${a.episode} ${a.sub}".trim()]
-                let why = if skip { "it ended the program twice" } else { o.expect(path, from, job.name, moment, mut encoder, mut maker, to)? }
-                if why == "" && !o.over { if o.film(a, path, mut encoder, mut maker, to)? { continue }; if !o.over { why = if o.trouble != "" { o.trouble.clone() } else { "it can't be read" } } }
+                let why = if skip { "playing it ended the program twice" } else { o.expect(path, from, job.name, moment, mut encoder, mut maker, to)? }
+                if why == "" && !o.over { if o.film(a, path, mut encoder, mut maker, to)? { continue }; if !o.over { why = if o.trouble != "" { o.trouble.clone() } else if o.why != "" { o.why.clone() } else { "it can't be read" } } }
+                let fell = skip
                 if o.over { continue }
                 skip = false
-                // The program that started this one writes it into the log.
-                std.sys.Stdio.write_out("instead ${a.title}: $why\n") ?? ()
                 heparin.plex.Far.release()
                 let now = (wall + std.num.max(o.at + CLOSE, 0) / 90) / 1000
                 if now >= a.to { continue }
                 // What's lost here isn't tried again before that's over, as nobody wants to be torn out of it.
-                if plan.stand_in(a, now) is .Some(b) { if heparin.folders.is_refusal(why) { refused(path, a.from, [b.clone()]) }; if o.film(b, plan.path_of(b), mut encoder, mut maker, to)? { continue } }
+                if plan.stand_in(a, now) is .Some(b) { if heparin.folders.is_refusal(why) { refused(path, a.from, [b.clone()]) }; o.missed(a, .Some(b.clone()), 0, (b.to * 1000 - wall) * 90, why, true, fell); if o.film(b, plan.path_of(b), mut encoder, mut maker, to)? { continue } }
                 o.trouble = ""
                 let sorry: Vec<str> = ["This can't be shown right now:", a.title.clone(), "It's shared, and its server is away."]
                 if why == heparin.plex.TAKEN { sorry[2] = "Another channel shows something shared." }
@@ -271,6 +307,8 @@ pub fn run(job: Job) needs { angiogram.Chip, relay.sound.Mac, std.tasks.Tasks, s
                 let end = (std.num.min(now + 30, a.to) * 1000 - wall) * 90
                 let at = std.num.max(o.at + CLOSE, 0)
                 o.tell(at, [])
+                o.missed(a, .None, at, end, why, true, fell)
+                o.tell_missed(at)
                 if at < end { o.give(at, mut silent, true, mut encoder, mut maker, to)?; o.stay(end, mut silent, mut encoder, mut maker, to)? }
                 if !o.over { o.at = std.num.max(o.at, end - CLOSE) }
                 continue
@@ -280,6 +318,10 @@ pub fn run(job: Job) needs { angiogram.Chip, relay.sound.Mac, std.tasks.Tasks, s
             // The program that started this one writes it into the log.
             if o.trouble != "" { std.sys.Stdio.write_out("trouble ${a.title}: ${o.trouble}\n") ?? () }
             let pause: i64 = if o.trouble != "" { 5 } else { 60 }
+            if !good && !o.over {
+                let until = std.num.min(if skip { a.to } else { now + pause }, a.to)
+                o.missed(a, .None, 0, (until * 1000 - wall) * 90, if skip { "playing it ended the program twice" } else if o.trouble != "" { o.trouble.clone() } else if o.why != "" { o.why.clone() } else { "it can't be read" }, false, skip || o.trouble != "")
+            }
             // What's wrong with a file now may be over soon, as when its disk wasn't there.
             let sorry: Vec<str> = ["This can't be shown right now:", a.title.clone(), "${a.episode} ${a.sub}".trim()]
             (good, if a.kind == "extra" { plan.coming(now, twelve) } else { sorry }, std.num.min(if skip { a.to } else { now + pause }, a.to))
@@ -293,6 +335,7 @@ pub fn run(job: Job) needs { angiogram.Chip, relay.sound.Mac, std.tasks.Tasks, s
         let end = (end * 1000 - wall) * 90
         let at = std.num.max(o.at + CLOSE, 0)
         o.tell(at, [])
+        o.tell_missed(at)
         if at < end { o.give(at, mut silent, true, mut encoder, mut maker, to)?; o.stay(end, mut silent, mut encoder, mut maker, to)? }
         // So that the next round begins with what comes then.
         if !o.over { o.at = std.num.max(o.at, end - CLOSE) }

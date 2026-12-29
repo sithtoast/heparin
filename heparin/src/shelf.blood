@@ -33,6 +33,9 @@ pub struct Shelf {
     films: Vec<Film>,
     /// Folder channels whose program ended by itself, and when.
     falls: Vec<(str, u64)> = [],
+    /// What was shown instead of what was planned, and when that was last written down.
+    swaps: heparin.swaps.Swaps = heparin.swaps.Swaps {},
+    swaps_at: u64 = 0,
     marks: u64 = 0,
     /// Programs that tidy up.
     chores: Vec<std.sys.IoChild>,
@@ -451,7 +454,10 @@ fn Front.hear_films(mut f: Front) needs { std.sys.Process, std.sys.Fs, std.sys.C
                     if heparin.folders.refuse(f.folder, one) { if f.quick { if f.take_job() is .Some(c) { std.sys.IoChild.abort(move c) } }; f.rebuild_at = f.now }
                 }
             }
-            if line.starts_with("instead ") && (f.shelf.films[i].told == 0 || f.now > f.shelf.films[i].told + 300000 * MS) { f.shelf.films[i].told = f.now; f.log.add(true, name, "shows something else instead of the shared ${heparin.log.clean(line[8..].clone(), 300)}") }
+            if line.starts_with("replaced ") {
+                let told: Option<heparin.swaps.Swap> = try { .Some(std.json.decode<heparin.swaps.Swap>(line[9..].clone())?) } catch { _ => .None }
+                if told is .Some(t) { f.replaced(f.shelf.films[i].own, name, t) }
+            }
             if line.starts_with("carries ") {
                 let told: Option<heparin.own.Carries> = try { .Some(std.json.decode<heparin.own.Carries>(line[8..].clone())?) } catch { _ => .None }
                 if told is .Some(t) { if f.find_run(f.shelf.films[i].own, false) is .Some(k) { f.runs[k].carry(t.from, t.what) } }
@@ -464,6 +470,18 @@ fn Front.hear_films(mut f: Front) needs { std.sys.Process, std.sys.Fs, std.sys.C
             if take_film(mut f.shelf.films, i) is .Some(r) { let Film { child, .. } = move r; std.sys.IoChild.abort(move child) }
         } else { i += 1 }
     }
+}
+
+/// Keeps what a channel shows instead of what was planned, and writes it into the log once.
+fn Front.replaced(mut f: Front, id: str, name: str, told: heparin.swaps.Swap) needs { std.sys.Fs, std.sys.Process } {
+    let s = told.clone()
+    s.id = id.clone()
+    s.name = name.clone()
+    s.why = heparin.log.clean(s.why, 300)
+    let news = f.shelf.swaps.put(s)
+    if news && !s.quiet { f.log.add(true, name, s.said()) }
+    // Another try only makes it longer, which isn't worth writing it down each time.
+    if news || f.now > f.shelf.swaps_at + 60000 * MS { f.shelf.swaps_at = f.now; f.shelf.swaps.save(f.folder) }
 }
 
 /// Ends the programs of channels with something shared. Whoever watches gets a new one, which goes by the settings of now.

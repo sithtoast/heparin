@@ -187,7 +187,7 @@ try:
         check(wait(lambda: any(a["from"] == ran["from"] and not a["title"].startswith("Ran") for a in plan()), 20), "the plan says what's shown instead", [(a["title"], a["from"] - ran["from"]) for a in plan()][:4]); now = time.time()
         on = next(x for x in json.loads(s.get(f"/api/shows/{own}")[1]) if x[1] > now); check(not on[2].startswith("Ran") and on[0] == ran["from"], "and so does the guide", (on, ran["title"]))
         p = plan(); check(not any(a["title"].startswith("Ran") and a["to"] > now for a in p) and all(a["to"] == b["from"] for a, b in zip(p, p[1:])) and folders()[0]["whys"] == [{"why": "the server that it's on can't send it", "n": 1}], "it's left out from then on", folders()[0])
-        v.join(); x = seen_of(f"{D}/r.ts", 57); check(x == ([1920], 0, [], []), "it plays without a gap", x); n = sum("/parts/40/" in a for a in shared); check(0 < n < 20, "and isn't asked for again and again", n)
+        v.join(); x = seen_of(f"{D}/r.ts", 57); check(x == ([1920], 0, [], []), "it plays without a gap", x); x = json.loads(s.get("/api/replaced")[1])["all"]; check(x and x[0]["title"].startswith("Ran") and x[0]["instead"] and x[0]["from"] == ran["from"] and "500" in x[0]["why"], "the pages say why", x); n = sum("/parts/40/" in a for a in shared); check(0 < n < 20, "and isn't asked for again and again", n)
         f = json.load(open(f"{D}/tv-data/refused.json")); f["all"][0]["at"] -= 90000; json.dump(f, open(f"{D}/tv-data/refused.json", "w")); friend["mode"] = ""; g = got()["settings"]["folders"]; g[0]["name"] = "Mixed"; settings(folders=g)
         check(wait(lambda: folders()[0]["films"] == 3, 30), "a day later it gets another chance", folders()[0]); raise SystemExit
     if part in ("share", "away"):
@@ -215,6 +215,7 @@ try:
             for j in range(2): x = seen_of(f"{D}/{j}.ts", [71, 67][j]); check(x == ([1920], 0, [], []), f"channel {j + 1} plays without a gap", x)
             said = [l for l in log().splitlines() if "instead of the shared" in l]
             check(any("/parts/40/" in a for a in shared) and said and all("one at a time" in l for l in said) and len({l.split("! ")[1].split(":")[0] for l in said}) >= 1, "only one shows what's shared, and the other something of the user's own", said)
+            x = json.loads(s.get("/api/replaced")[1])["all"]; check(x and all(a["title"].startswith("Ran") and a["lent"] and a["instead"] and not a["instead"].startswith("Ran") and "one at a time" in a["why"] for a in x), "the pages say what was on instead, and why", x)
             check(not any(l.split("! ")[1].startswith("One") and l.split("! ")[1].split(":")[0] in {m.split("! ")[1].split(":")[0] for m in said if "Two" in m} for l in said), "they don't both go without")
             # A channel goes on for 15 s after the last one left.
             n1 = len(shared); time.sleep(17); quiet = len(shared); time.sleep(5); check(len(shared) == quiet, "nothing is fetched when nobody watches", shared[n1:][-3:])
@@ -225,6 +226,9 @@ try:
             # Its server is away.
             friend["mode"] = "off"; v = Viewer(s, s.ids()["One"], 45, f"{D}/2.ts"); w = Viewer(s, s.ids()["Only"], 30, f"{D}/3.ts"); v.join(); w.join(); more = [l for l in log().splitlines() if "instead of the shared" in l]
             x = seen_of(f"{D}/2.ts", 42); y = seen_of(f"{D}/3.ts", 27); check(x == ([1920], 0, [], []) and y == x and any("One:" in l and "503" in l or "One:" in l and "taking" not in l for l in more), "without its server something of the user's own is on, or a card", (x, y, more))
+            # That one still had its film. Whoever comes later sees a card.
+            v = Viewer(s, s.ids()["Only"], 24); v.join()
+            x = json.loads(s.get("/api/replaced")[1])["all"]; check(any(a["name"] == "One" and a["instead"] for a in x) and any(a["name"] == "Only" and not a["instead"] for a in x) and all(a["why"] for a in x), "which the pages say, too", x)
             # It moves, and signing in again finds it.
             _, F2 = serve(Friend); tv["friend"] = F2; friend["mode"] = ""; do("sign"); check(wait(lambda: got()["settings"]["shared"][0]["base"] == F2, 30), "its new address is found by signing in again"); wait(lambda: state()["done"])
             where = {"log": "fri-End_7" in log(), "status": "fri-End_7" in json.dumps(s.status()), "addresses": any("fri-End_7" in x for x in shared), "arguments": "fri-End_7" in seen, "own": home["tokens"], "friend": friend["tokens"]}

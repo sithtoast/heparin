@@ -9,28 +9,48 @@ enum Playing: Identifiable {
 /// Shows the system's own player, which can pause and go back in live TV, and send it to a TV or a small window.
 @MainActor final class Stage: NSObject, ObservableObject, AVPlayerViewControllerDelegate {
     private var view: AVPlayerViewController?, play: Playback?, small = false
+    /// The channel that was watched last, and the one before it.
+    private var now: Channel?, before: Channel?
 
     func show(_ what: Playing, on server: Server) {
         guard let base = server.base, let top = Self.top else { return }
         end()
-        let about = switch what {
-        case .channel(let c): (server.shows(c).first?.title ?? c.name, c.name)
-        case .recording(let r): (r.called, r.sub.isEmpty ? r.name : r.sub)
-        }
+        let about = Self.about(what, server)
         let p = Playback(), v = AVPlayerViewController()
+        view = v; play = p
         v.player = p.player; v.delegate = self; v.allowsPictureInPicturePlayback = true
         let words = UIHostingController(rootView: Words(play: p))
         words.view.backgroundColor = .clear; words.view.isUserInteractionEnabled = false
         v.loadViewIfNeeded()
         if let over = v.contentOverlayView { words.view.frame = over.bounds; words.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]; over.addSubview(words.view); v.addChild(words); words.didMove(toParent: v) }
         #if os(tvOS)
-        // A button in the player's own bar. What it asks for comes when the bar goes away, so that the two never share the screen.
-        if case .channel = what { v.transportBarCustomMenuItems = [UIAction(title: "What's on", image: UIImage(systemName: "text.below.photo")) { [weak p] _ in p?.inform() }] }
+        if case .channel(let c) = what { remember(c); buttons(on: server) }
         #endif
-        view = v; play = p
         top.present(v, animated: true)
         p.start(what, base: base, about: about)
     }
+    private static func about(_ what: Playing, _ server: Server) -> (String, String) {
+        switch what {
+        case .channel(let c): (server.shows(c).first?.title ?? c.name, c.name)
+        case .recording(let r): (r.called, r.sub.isEmpty ? r.name : r.sub)
+        }
+    }
+    #if os(tvOS)
+    private func remember(_ c: Channel) { if now?.id != c.id { before = now; now = c } }
+    /// Buttons in the player's own bar. What's on comes when the bar goes away, so that the two never share the screen.
+    private func buttons(on server: Server) {
+        var all = [UIAction(title: "What's on", image: UIImage(systemName: "text.below.photo")) { [weak self] _ in self?.play?.inform() }]
+        if let c = before { all.insert(UIAction(title: "Back to \(c.number) \(c.name)", image: UIImage(systemName: "arrow.uturn.backward")) { [weak self] _ in self?.back(to: c, on: server) }, at: 0) }
+        view?.transportBarCustomMenuItems = all
+    }
+    /// Goes to the channel before this one, in the same player.
+    private func back(to c: Channel, on server: Server) {
+        guard let play, let base = server.base else { return }
+        remember(c); play.stop()
+        play.start(.channel(c), base: base, about: Self.about(.channel(c), server))
+        buttons(on: server)
+    }
+    #endif
     private func end() { play?.stop(); play = nil; view = nil; small = false }
 
     private static var top: UIViewController? {
@@ -74,6 +94,8 @@ struct Card: View {
     let look: Look, on: Told, channel: Channel, next: Told?, picture: UIImage?, now: Double, more: Bool
     /// What kinds of video and sound it has, for those who ask.
     var signs: [String] = []
+    /// Why something else is on than what was planned, or nothing.
+    var instead = ""
     var about: String { more ? on.about : "" }
     var body: some View {
         switch look {
@@ -92,6 +114,7 @@ struct Card: View {
     }
     /// The signs in a row, each in its frame.
     @ViewBuilder func badges(_ color: Color, edge: Color? = nil, back: Color = .clear, line: CGFloat = 2, round: CGFloat = 6, face: Font = .system(size: 24, weight: .semibold)) -> some View {
+        if !instead.isEmpty { Text(instead).font(face).foregroundStyle(back == .clear ? color : back).lineLimit(3).fixedSize(horizontal: false, vertical: true).padding(.top, 4) }
         if more && !signs.isEmpty {
             HStack(spacing: 12) {
                 ForEach(signs, id: \.self) { s in
@@ -380,6 +403,8 @@ struct Words: View {
     func start(_ w: Playing, base b: URL, about a: (String, String)) {
         guard what == nil else { return }
         what = w; base = b; about = a
+        // It may have played another channel before.
+        tries = 0; says = nil; place = nil; shows = []; asked = .distantPast; aired = nil; art = nil; wish = false
         try? AVAudioSession.sharedInstance().setActive(true)
         player.allowsExternalPlayback = true
         steady = player.observe(\.timeControlStatus) { [weak self] p, _ in Task { @MainActor in if p.timeControlStatus == .playing { self?.tries = 0; self?.says = nil } } }
@@ -461,16 +486,29 @@ struct Words: View {
         guard case .channel(let c)? = what else { return }
         hide?.cancel(); signs?.cancel()
         card = aired.map { o in Card(look: look, on: o, channel: c, next: shows.first { $0.from >= o.to }, picture: art?.0 == o.picture ? art?.1 : nil, now: moment, more: more) }
-        if more, card != nil, let base { signs = Task { if let all = await Self.signs(base, c.id, moment), !Task.isCancelled { card?.signs = all } } }
+        if card != nil, let base { signs = Task { if let s = await Self.state(base, c.id), !Task.isCancelled { card?.signs = s.signs(at: moment); card?.instead = s.instead(at: moment) } } }
         hide = Task { try? await Task.sleep(for: .seconds(seconds)); if !Task.isCancelled { card = nil } }
     }
 
     private var signs: Task<Void, Never>?
-    /// What kinds of video and sound the channel had at that moment.
-    private static func signs(_ base: URL, _ id: String, _ at: Double) async -> [String]? {
-        struct State: Decodable { struct Part: Decodable { let from: Double, what: [String] }; let carries: [Part] }
-        guard let d = try? await Server.read(base.appending(path: "api/state/\(id)"), patience: 4), let s = try? JSONDecoder().decode(State.self, from: d) else { return nil }
-        return (s.carries.last { $0.from <= at } ?? s.carries.first)?.what
+    /// What the computer says about a channel.
+    private struct State: Decodable {
+        struct Part: Decodable { let from: Double, what: [String] }
+        struct Swap: Decodable { let at, to: Double, title, episode, instead, instead_episode, why: String, early: Bool }
+        let carries: [Part], replaced: [Swap]?
+        /// What kinds of video and sound it had at that moment.
+        func signs(at: Double) -> [String] { (carries.last { $0.from <= at } ?? carries.first)?.what ?? [] }
+        /// What was planned then and couldn't be played, and why.
+        func instead(at: Double) -> String {
+            guard let s = replaced?.filter({ $0.at <= at && $0.to > at }).max(by: { $0.at < $1.at }) else { return "" }
+            func name(_ title: String, _ episode: String) -> String { "\u{201c}\(title)\u{201d}\(episode.isEmpty ? "" : " (\(episode))")" }
+            let old = name(s.title, s.episode)
+            return s.early ? "This is on instead of \(old): \(s.why)." : s.instead.isEmpty ? "\(old) can\u{2019}t be shown right now: \(s.why)." : "\(name(s.instead, s.instead_episode)) is on instead of \(old): \(s.why)."
+        }
+    }
+    private static func state(_ base: URL, _ id: String) async -> State? {
+        guard let d = try? await Server.read(base.appending(path: "api/state/\(id)"), patience: 4) else { return nil }
+        return try? JSONDecoder().decode(State.self, from: d)
     }
 
     private func again(_ error: Error?) {
@@ -478,10 +516,13 @@ struct Words: View {
         if case .recording = what, player.currentTime().seconds > 1 { place = player.currentTime().seconds }
         tries += 1
         retry = Task {
-            says = "\(await why() ?? error?.localizedDescription ?? "It broke off.")\nTrying again\u{2026}"
+            let w = await why()
+            guard !Task.isCancelled else { return }
+            says = "\(w ?? error?.localizedDescription ?? "It broke off.")\nTrying again\u{2026}"
             try? await Task.sleep(for: .seconds(min(Double(tries), 5)))
+            guard !Task.isCancelled else { return }
             retry = nil
-            if !Task.isCancelled { begin() }
+            begin()
         }
     }
 
@@ -509,7 +550,7 @@ struct Words: View {
     }
 
     func stop() {
-        loop?.cancel(); retry?.cancel(); follows?.cancel(); hide?.cancel(); signs?.cancel(); card = nil; steady = nil; watch = []; notes.forEach(NotificationCenter.default.removeObserver); notes = []
+        loop?.cancel(); retry?.cancel(); retry = nil; follows?.cancel(); hide?.cancel(); signs?.cancel(); card = nil; steady = nil; watch = []; notes.forEach(NotificationCenter.default.removeObserver); notes = []
         if case .recording(let r)? = what { keep(r) }
         player.pause(); player.replaceCurrentItem(with: nil)
         if case .channel(let c)? = what, let base {
