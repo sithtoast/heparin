@@ -137,7 +137,7 @@ struct AmigaCard: View {
             }
         }
         .font(font()).foregroundStyle(Self.white).padding(d(2)).background(Self.blue).border(Self.white, width: d(2))
-        .frame(maxWidth: card.more ? 1740 : 1000).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 90).padding(.bottom, 60)
+        .frame(maxWidth: card.more ? 1740 : 1000).frame(maxWidth: .infinity).padding(.horizontal, 90).padding(.bottom, 60)
     }
 
     /// The window's bar: the button that closes it, the channel, the time, and the two that change which window is in front.
