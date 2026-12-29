@@ -134,8 +134,14 @@ Nothing is uploaded: the image is in that file. It works on any processor with 6
 
 On Unraid:
 
-1. Copy the file to the server, for example to `appdata`, and [`docker/my-heparin.xml`](docker/my-heparin.xml) into `/boot/config/plugins/dockerMan/templates-user`.
-2. In Unraid's terminal, `docker load -i /mnt/user/appdata/heparin-VERSION-docker.tar.gz`.
+1. Copy the file to the server, for example to `appdata`.
+2. In Unraid's terminal, load it, and the first time also take the template out of it ([`docker/my-heparin.xml`](docker/my-heparin.xml)):
+
+   ```sh
+   docker load -i /mnt/user/appdata/heparin-VERSION-docker.tar.gz
+   docker run --rm --entrypoint cat heparin:latest /my-heparin.xml > /boot/config/plugins/dockerMan/templates-user/my-heparin.xml
+   ```
+
 3. **Docker > Add Container**, choose `heparin` as the template, put in a password and the folders, and apply.
 4. Open `http://` and the server's address with `:8090/settings`, and put in your playlist.
 

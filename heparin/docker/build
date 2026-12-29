@@ -14,8 +14,9 @@ printf '#!/bin/sh\nexec clang --sysroot="%s" -fuse-ld=lld -Wno-unused-command-li
 python3 web/pack.py
 # Without `generic` it needs a processor from 2013 or later (AVX2).
 (cd .. && BLOOD_CPU="${BLOOD_CPU:-generic}" BLOOD_CC="$work/cc" blood build heparin.main --target x86_64-unknown-linux-gnu -o "$work/image/heparin")
-cp docker/Dockerfile docker/start "$work/image/"
-docker build --platform linux/amd64 -t "heparin:$version" -t heparin:latest "$work/image"
+cp docker/Dockerfile docker/start docker/my-heparin.xml "$work/image/"
+docker build --platform linux/amd64 --label "org.opencontainers.image.version=$version" -t heparin:latest "$work/image"
 mkdir -p build
-docker save "heparin:$version" heparin:latest | gzip > "build/heparin-$version-docker.tar.gz"
+# Only this one name: Unraid looks at the first name of each image, and would otherwise look for `latest` on Docker Hub.
+docker save heparin:latest | gzip > "build/heparin-$version-docker.tar.gz"
 ls -lh "build/heparin-$version-docker.tar.gz"

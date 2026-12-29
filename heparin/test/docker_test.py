@@ -49,6 +49,7 @@ class Far(Provider):
 D = tempfile.mkdtemp(); p = Far(D)
 def begin(*more): docker("run", "-d", "--platform", "linux/amd64", "--name", NAME, "-p", f"127.0.0.1:{port}:8090", "-v", f"{NAME}-c:/config", "-v", f"{NAME}-r:/recordings", "-e", "TZ=America/New_York", *more, IMAGE)
 try:
+    t = docker("run", "--rm", "--platform", "linux/amd64", "--entrypoint", "cat", IMAGE, "/my-heparin.xml"); check(t.strip() == open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "docker", "my-heparin.xml")).read().strip(), "Unraid's template is in it")
     begin(); check(wait(lambda: ask("/")[0] == 200), "it starts with empty folders")
     check(json.loads(ask("/api/door")[1]) == {"locked": False, "open": False, "near": False, "contained": True} and "HEPARIN_PASSWORD" in docker("logs", NAME), "without a password it's closed, and says what's missing")
     docker("rm", "-f", NAME); begin("-e", f"HEPARIN_PASSWORD={WORD}"); wait(lambda: ask("/")[0] == 200)

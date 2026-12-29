@@ -14,6 +14,8 @@ FROM base
 # curl fetches playlists, guides and pictures; tini passes on signals and tidies up after ended programs.
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl tini tzdata && rm -rf /var/lib/apt/lists/*
 COPY heparin start /usr/local/bin/
+# So that Unraid's template can be taken from here.
+COPY my-heparin.xml /
 # PUID and PGID are Unraid's `nobody` and `users`.
 ENV PUID=99 PGID=100 HEPARIN_PORT=8090 HEPARIN_RECORDINGS=/recordings
 EXPOSE 8090

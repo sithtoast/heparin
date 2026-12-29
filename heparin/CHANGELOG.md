@@ -2,6 +2,11 @@
 
 What's new in each version of Heparin and its app, newest first. Both have the same number.
 
+## 0.25.1 (2026-12-29)
+
+- Fixed: Unraid could look for the container's image on Docker Hub, where it isn't, although it had been loaded from the file. The image had two names, and Unraid only looks at the first.
+- New: the image has Unraid's template in it, so there's only one file to copy. The README has the command.
+
 ## 0.25.0 (2026-12-29)
 
 - New: in a container on Linux, channels with Dolby (AC-3 and E-AC-3), MP2 or MP3 sound have sound in browsers and in the app, too. Until now they were silent there. The AAC that this takes comes from an encoder of its own, all in Blood. On a Mac, macOS goes on doing that.
