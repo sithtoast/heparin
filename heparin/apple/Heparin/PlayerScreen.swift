@@ -23,6 +23,10 @@ enum Playing: Identifiable {
         words.view.backgroundColor = .clear; words.view.isUserInteractionEnabled = false
         v.loadViewIfNeeded()
         if let over = v.contentOverlayView { words.view.frame = over.bounds; words.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]; over.addSubview(words.view); v.addChild(words); words.didMove(toParent: v) }
+        #if os(tvOS)
+        // A button in the player's own bar. What it asks for comes when the bar goes away, so that the two never share the screen.
+        if case .channel = what { v.transportBarCustomMenuItems = [UIAction(title: "What's on", image: UIImage(systemName: "text.below.photo")) { [weak p] _ in p?.inform() }] }
+        #endif
         view = v; play = p
         top.present(v, animated: true)
         p.start(what, base: base, about: about)
@@ -46,7 +50,7 @@ enum Playing: Identifiable {
     #if os(tvOS)
     // The player says what's on itself then, and more about it under Info.
     nonisolated func playerViewController(_ v: AVPlayerViewController, willTransitionToVisibilityOfTransportBar visible: Bool, with c: AVPlayerViewControllerAnimationCoordinator) {
-        MainActor.assumeIsolated { if visible { play?.card = nil } }
+        MainActor.assumeIsolated { play?.bar = visible }
     }
     #endif
     nonisolated func playerViewControllerWillStartPictureInPicture(_ v: AVPlayerViewController) { MainActor.assumeIsolated { small = true } }
@@ -65,9 +69,10 @@ enum Playing: Identifiable {
 /// How what's on looks over the picture, as it's chosen on the Settings page.
 enum Look: String, Decodable { case amiga, satellite, clean }
 
-/// What's on, over the picture of a TV for some seconds, when it begins.
+/// What's on, over the picture of a TV for some seconds, when it begins. What it's about is only there when someone asks (`more`).
 struct Card: View {
-    let look: Look, on: Told, channel: Channel, next: Told?, picture: UIImage?, now: Double
+    let look: Look, on: Told, channel: Channel, next: Told?, picture: UIImage?, now: Double, more: Bool
+    var about: String { more ? on.about : "" }
     var body: some View {
         switch look {
         case .amiga: AmigaCard(card: self)
@@ -75,22 +80,27 @@ struct Card: View {
         case .clean: clean
         }
     }
+    /// The picture, as large as it can be within this width and one and a half times that in height.
+    func art(_ picture: UIImage, _ width: CGFloat) -> some View {
+        let s = picture.size, by = min(width / max(s.width, 1), width * 1.5 / max(s.height, 1))
+        return Image(uiImage: picture).resizable().frame(width: s.width * by, height: s.height * by)
+    }
     var gone: Double { min(max((now - on.from) / max(on.to - on.from, 1), 0), 1) }
 
     private var clean: some View {
         HStack(alignment: .bottom, spacing: 40) {
-            if let picture { Image(uiImage: picture).resizable().scaledToFit().frame(width: 220).frame(maxHeight: 330, alignment: .bottom).clipShape(RoundedRectangle(cornerRadius: 12)) }
+            if let picture { art(picture, more ? 180 : 120).clipShape(RoundedRectangle(cornerRadius: 12)) }
             VStack(alignment: .leading, spacing: 8) {
                 Text("\(channel.number)  \(channel.name)").font(.callout).opacity(0.8)
                 Text(on.title).font(.title2.bold()).lineLimit(2)
                 if !on.which.isEmpty { Text(on.which).font(.headline).lineLimit(2) }
                 Text(on.facts).font(.callout).opacity(0.8).lineLimit(1)
-                if !on.about.isEmpty { Text(on.about).font(.body).lineLimit(4) }
+                if !about.isEmpty { Text(about).font(.body).lineLimit(3) }
                 if let next { Text("Next, at \(time(next.from)): \(next.title)").font(.callout).opacity(0.8).lineLimit(1) }
             }.frame(maxWidth: 1200, alignment: .leading)
             Spacer(minLength: 0)
         }
-        .foregroundStyle(.white).padding(.horizontal, 90).padding(.bottom, 70).padding(.top, 160)
+        .foregroundStyle(.white).padding(.horizontal, 90).padding(.bottom, 60).padding(.top, 90)
         .background(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.85), location: 0.5)], startPoint: .top, endPoint: .bottom))
     }
 }
@@ -113,12 +123,12 @@ struct AmigaCard: View {
         VStack(spacing: 0) {
             bar
             HStack(alignment: .top, spacing: d(16)) {
-                if let picture = card.picture { Image(uiImage: picture).resizable().scaledToFit().frame(maxWidth: 200, maxHeight: 300).border(Self.white, width: d(2)) }
+                if let picture = card.picture { card.art(picture, card.more ? 180 : 84).border(Self.white, width: d(2)) }
                 VStack(alignment: .leading, spacing: d(3)) {
-                    Text(card.on.title).font(font(2)).foregroundStyle(Self.orange).lineLimit(2)
-                    if !card.on.which.isEmpty { Text(card.on.which).lineLimit(2) }
-                    Text(card.on.facts).foregroundStyle(Self.pale).lineLimit(1)
-                    if !card.on.about.isEmpty { Text(card.on.about).lineLimit(4) }
+                    Text(card.on.title).font(font(1.5)).foregroundStyle(Self.orange).lineLimit(card.more ? 2 : 1)
+                    if !card.on.which.isEmpty { Text(card.on.which).lineLimit(card.more ? 2 : 1) }
+                    Text(card.more ? card.on.facts : "\(time(card.on.from)) to \(time(card.on.to))").foregroundStyle(Self.pale).lineLimit(1)
+                    if !card.about.isEmpty { Text(card.about).lineLimit(3) }
                     GeometryReader { g in Self.orange.frame(width: (g.size.width - d(4)) * card.gone).padding(d(2)) }.frame(height: d(14)).border(Self.white, width: d(2)).padding(.top, d(5))
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }.padding(d(10))
@@ -126,7 +136,8 @@ struct AmigaCard: View {
                 Text("\(time(next.from))  \(next.title)").lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, d(10)).padding(.top, d(6)).padding(.bottom, d(4)).background(Self.night)
             }
         }
-        .font(font()).foregroundStyle(Self.white).padding(d(2)).background(Self.blue).border(Self.white, width: d(2)).padding(.horizontal, 90).padding(.bottom, 60)
+        .font(font()).foregroundStyle(Self.white).padding(d(2)).background(Self.blue).border(Self.white, width: d(2))
+        .frame(maxWidth: card.more ? 1740 : 1000).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 90).padding(.bottom, 60)
     }
 
     /// The window's bar: the button that closes it, the channel, the time, and the two that change which window is in front.
@@ -163,20 +174,20 @@ struct SatelliteCard: View {
         VStack(spacing: 0) {
             Self.light.frame(height: 5)
             HStack(spacing: 28) {
-                Text(card.channel.number).font(font(44, bold: true)).foregroundStyle(Self.yellow)
+                Text(card.channel.number).font(font(38, bold: true)).foregroundStyle(Self.yellow)
                 Text(card.channel.name).font(font(30, bold: true)).lineLimit(1)
                 Spacer(minLength: 20)
                 Text("\(Self.day.string(from: Date(timeIntervalSince1970: card.now)))  \(time(card.now))").lineLimit(1).fixedSize()
-            }.padding(.horizontal, 90).padding(.vertical, 10).background(Self.dark)
+            }.padding(.horizontal, 90).padding(.vertical, 6).background(Self.dark)
             HStack(alignment: .top, spacing: 40) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(card.on.title).font(font(44, bold: true)).foregroundStyle(Self.yellow).lineLimit(2)
-                    if !card.on.which.isEmpty { Text(card.on.which).font(font(29, bold: true)).lineLimit(2) }
+                    Text(card.on.title).font(font(40, bold: true)).foregroundStyle(Self.yellow).lineLimit(card.more ? 2 : 1)
+                    if !card.on.which.isEmpty { Text(card.on.which).font(font(29, bold: true)).lineLimit(card.more ? 2 : 1) }
                     if !card.on.more.isEmpty { Text(card.on.more).foregroundStyle(Self.pale).lineLimit(1) }
-                    if !card.on.about.isEmpty { Text(card.on.about).lineLimit(3) }
+                    if !card.about.isEmpty { Text(card.about).lineLimit(3) }
                 }.frame(maxWidth: .infinity, alignment: .leading)
-                if let picture = card.picture { Image(uiImage: picture).resizable().scaledToFit().frame(maxWidth: 150, maxHeight: 225).border(Self.light, width: 3) }
-            }.padding(.horizontal, 90).padding(.vertical, 18)
+                if let picture = card.picture { card.art(picture, card.more ? 140 : 84).border(Self.light, width: 3) }
+            }.padding(.horizontal, 90).padding(.vertical, 14)
             GeometryReader { g in
                 HStack(spacing: 4) {
                     cell(card.on, on: true).frame(width: card.next == nil ? g.size.width : (g.size.width - 4) * 0.6)
@@ -215,7 +226,10 @@ struct Words: View {
     @Published private(set) var says: String?
     private var what: Playing?, base: URL?, about = ("", ""), tries = 0, place: Double?
     /// What's on, while it's shown over the picture.
-    @Published var card: Card?
+    @Published private(set) var card: Card?
+    /// Whether the player's own bar is there. It says what's on itself then.
+    var bar = false { didSet { if bar { card = nil } else if wish { wish = false; show(20, more: true) } } }
+    private var wish = false
     private var look = Look.amiga, shows: [Told] = [], asked = Date.distantPast, aired: Told?, art: (String, UIImage)?, hide: Task<Void, Never>?, follows: Task<Void, Never>?
     private var steady: NSKeyValueObservation?, watch: [NSKeyValueObservation] = [], notes: [NSObjectProtocol] = [], loop: Task<Void, Never>?, retry: Task<Void, Never>?
     /// With this the computer knows that this one still needs the channel, also while it's paused.
@@ -297,10 +311,15 @@ struct Words: View {
         if let on, !on.picture.isEmpty, art?.0 != on.picture, let url = URL(string: on.picture, relativeTo: base), let d = try? await Server.read(url, patience: 6), let i = UIImage(data: d) { art = (on.picture, i) }
         guard !Task.isCancelled, what != nil, aired == on else { return }
         player.currentItem?.externalMetadata = words()
-        guard begins else { return }
+        if begins && !bar { show(9) }
+    }
+    /// Someone asks what's on.
+    func inform() { if bar { wish = true } else { show(20, more: true) } }
+    private func show(_ seconds: Double, more: Bool = false) {
+        guard case .channel(let c)? = what else { return }
         hide?.cancel()
-        card = on.map { o in Card(look: look, on: o, channel: c, next: shows.first { $0.from >= o.to }, picture: art?.0 == o.picture ? art?.1 : nil, now: moment) }
-        hide = Task { try? await Task.sleep(for: .seconds(9)); if !Task.isCancelled { card = nil } }
+        card = aired.map { o in Card(look: look, on: o, channel: c, next: shows.first { $0.from >= o.to }, picture: art?.0 == o.picture ? art?.1 : nil, now: moment, more: more) }
+        hide = Task { try? await Task.sleep(for: .seconds(seconds)); if !Task.isCancelled { card = nil } }
     }
 
     private func again(_ error: Error?) {

@@ -37,6 +37,7 @@ pub const WATCH: str = r##"<!DOCTYPE html>
         <button id="mute">Mute</button>
         <input id="volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volume">
         <span class="fill"></span>
+        <button id="info" aria-pressed="false">Info</button>
         <button id="small" hidden>Small window</button>
         <button id="full">Full screen</button>
       </div>
@@ -1390,8 +1391,16 @@ const looks = {
     ].filter(Boolean))];
   },
 };
-/** Shows for some seconds what's on, over the picture. That's only seen in full screen, as it's below the picture otherwise. */
-function announce(seconds) { $("card").classList.add("up"); clearTimeout(card); card = setTimeout(() => $("card").classList.remove("up"), seconds * 1000); }
+/** Shows for some seconds what's on, over the picture, and what it's about if there's to be more. That's only seen in full screen, as it's below the picture otherwise. */
+function announce(seconds, more = false) {
+  const put = (up, more) => { $("card").classList.toggle("up", up); $("card").classList.toggle("more", more); $("info").setAttribute("aria-pressed", String(up && more)); };
+  clearTimeout(card);
+  put(seconds > 0, more);
+  // It keeps its size while it fades away.
+  if (seconds > 0) card = setTimeout(() => put(false, more), seconds * 1000);
+}
+/** Someone asks what's on, or has read it. */
+const inform = () => $("info").getAttribute("aria-pressed") === "true" ? announce(0, true) : announce(20, true);
 
 /** Follows what's on: asks for the guide of this channel now and then, and says when something new begins. */
 async function follow() {
@@ -1500,6 +1509,7 @@ const full = () => {
   else own();
 };
 $("full").addEventListener("click", full);
+$("info").addEventListener("click", inform);
 video.addEventListener("dblclick", full);
 $("small").hidden = !document.pictureInPictureEnabled;
 $("small").addEventListener("click", () => (document.pictureInPictureElement ? document.exitPictureInPicture() : video.requestPictureInPicture()).catch(() => {}));
@@ -1548,9 +1558,11 @@ const stir = () => { $("screen").classList.add("stirred"); clearTimeout(still); 
 // Safari on phones drops a tap when the page changes under the finger, so there the controls only come after it.
 for (const e of ["pointermove", "pointerdown"]) $("screen").addEventListener(e, x => { if (x.pointerType !== "touch") stir(); });
 for (const e of ["click", "focusin"]) $("screen").addEventListener(e, stir);
+// The controls stay for whoever goes through them with the keyboard. After a click they'd stay too, over the whole film.
+$("controls").addEventListener("click", e => { if (e.detail && $("controls").contains(document.activeElement)) document.activeElement.blur(); });
 document.addEventListener("keydown", e => {
   if ($("recording").open || e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
-  const does = { ArrowDown: () => step(1), ArrowUp: () => step(-1), PageDown: () => step(1), PageUp: () => step(-1), ArrowLeft: () => jump(-10), ArrowRight: () => jump(30), k: () => $("pause").click(), f: full, i: () => announce(9), m: () => { video.muted = !video.muted; } }[e.key];
+  const does = { ArrowDown: () => step(1), ArrowUp: () => step(-1), PageDown: () => step(1), PageUp: () => step(-1), ArrowLeft: () => jump(-10), ArrowRight: () => jump(30), k: () => $("pause").click(), f: full, i: inform, m: () => { video.muted = !video.muted; } }[e.key];
   if (does) { e.preventDefault(); does(); }
 });
 
@@ -2858,22 +2870,35 @@ code { font: .875rem/1.4 ui-monospace, Menlo, Consolas, monospace; overflow-wrap
 .onair h2 { font-size: 1.125rem; font-weight: 600; margin: 0; }
 .onair p { margin: 4px 0 0; max-width: 75ch; overflow-wrap: anywhere; }
 .onair .info { color: var(--soft); font-size: .875rem; }
-.card { display: none; position: absolute; inset: auto 0 0 0; color: #fff; opacity: 0; pointer-events: none; transition: opacity .3s, bottom .2s; font-size: clamp(1rem, 1.35vw, 2.25rem); line-height: 1.4; --low: 108px; }
+.card { display: none; position: absolute; inset: auto 0 0 0; color: #fff; opacity: 0; pointer-events: none; transition: opacity .3s, bottom .2s; font-size: clamp(.9375rem, 1.1vw, 2rem); line-height: 1.4; --low: 108px; }
 .screen:fullscreen .card { display: flex; }
-.card.up, .screen.stirred .card { opacity: 1; }
-.card img { width: clamp(90px, 11vw, 320px); flex: none; }
-.card h2 { font-size: 1.75em; line-height: 1.2; font-weight: 700; margin: 0; }
+.card.up { opacity: 1; }
+/* By itself it only says what's on. What it's about comes when someone asks. */
+.card:not(.more) .plot { display: none; }
+.card img { width: 4em; flex: none; }
+.card.more img { width: 6.5em; }
+.card h2 { font-size: 1.5em; line-height: 1.2; font-weight: 700; margin: 0; }
 .card p { margin: .25em 0 0; overflow-wrap: anywhere; }
-.card .plot { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.card .plot { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .card .title-bar { display: flex; align-items: center; white-space: pre; }
 .card .title-bar .station { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .card .inside { display: flex; }
 .card .inside > div { min-width: 0; flex: 1; }
 .card:is([data-look=amiga], [data-look=satellite]) > div { min-width: 0; flex: 1; }
-/* These two make room for the controls when they're there. */
-.screen.stirred .card:is([data-look=amiga], [data-look=satellite]) { bottom: var(--low); }
+/* While the controls are there it waits, or sits right above them if someone asked for it. */
+.screen:is(.stirred, :has(.controls:focus-within)) .card { bottom: var(--low); }
+.screen:is(.stirred, :has(.controls:focus-within)) .card:not(.more) { opacity: 0; }
+.screen:is(.stirred, :has(.controls:focus-within)) .card:is([data-look=amiga], [data-look=clean]) { padding-bottom: 8px; }
+/* In full screen the controls take one row if they fit. */
+.controls #info { display: none; }
+.screen:fullscreen #info { display: inline-block; }
+@media (min-width: 1200px) {
+  .screen:fullscreen .controls .timebar { flex: 1 1 300px; }
+  .screen:fullscreen .timebar:not([hidden]) ~ .fill { display: none; }
+  .screen:fullscreen .card { --low: 64px; }
+}
 
-.card[data-look=clean] { gap: clamp(16px, 2vw, 40px); align-items: flex-end; padding: clamp(80px, 14vh, 200px) max(4vw, 24px) max(6vh, 116px); background: linear-gradient(transparent, rgb(0 0 0 / .8) 55%); }
+.card[data-look=clean] { gap: clamp(16px, 2vw, 40px); align-items: flex-end; padding: clamp(40px, 7vh, 120px) max(4vw, 24px) max(4vh, 16px); background: linear-gradient(transparent, rgb(0 0 0 / .8) 45%); }
 .card[data-look=clean] img { border-radius: 8px; }
 .card[data-look=clean] p { max-width: 70ch; }
 .card[data-look=clean] .which { font-size: 1.15em; font-weight: 600; }
@@ -2883,9 +2908,10 @@ code { font: .875rem/1.4 ui-monospace, Menlo, Consolas, monospace; overflow-wrap
 /* The guide channel's window. Its letters are 16 dots high, so a dot is a sixteenth of an em, and sizes are whole dots. */
 @font-face { font-family: "Heparin Letters"; src: url("/letters.ttf") format("truetype"); }
 .card[data-look=amiga] { --dot: .0625em; padding: 0 max(4vw, 12px) max(4vh, 12px); font: 400 16px/1.25 "Heparin Letters", ui-monospace, Menlo, Consolas, monospace; font-synthesis: none; }
-@media (min-width: 900px) and (min-height: 500px) { .card[data-look=amiga] { font-size: 24px; } }
-@media (min-width: 1700px) and (min-height: 900px) { .card[data-look=amiga] { font-size: 32px; } }
-@media (min-width: 3000px) and (min-height: 1600px) { .card[data-look=amiga] { font-size: 64px; } }
+@media (min-width: 1700px) and (min-height: 900px) { .card[data-look=amiga] { font-size: 24px; } }
+@media (min-width: 3000px) and (min-height: 1600px) { .card[data-look=amiga] { font-size: 48px; } }
+.card .window { max-width: 44em; }
+.card.more .window { max-width: 60em; }
 .card .window { background: #0055aa; border: calc(2 * var(--dot)) solid #fff; }
 .window .title-bar { background: #fff; color: #0055aa; height: calc(16 * var(--dot)); line-height: 1; }
 .window .title-bar .station { padding: 0 calc(6 * var(--dot)); }
@@ -2900,7 +2926,7 @@ code { font: .875rem/1.4 ui-monospace, Menlo, Consolas, monospace; overflow-wrap
 .window .order::after { left: calc(7 * var(--dot)); top: calc(5 * var(--dot)); }
 .window .order:not(:last-child)::before, .window .order:last-child::after { background: #000022; }
 .window .inside { gap: 1em; padding: .625em; }
-.window img { width: 6em; align-self: flex-start; border: calc(2 * var(--dot)) solid #fff; }
+.window img { align-self: flex-start; border: calc(2 * var(--dot)) solid #fff; }
 .window h2 { font-size: 2em; line-height: 1.125; font-weight: 400; color: #ff8800; }
 .window p { margin: calc(3 * var(--dot)) 0 0; }
 .window .info { color: #b0d0f0; }
@@ -2918,8 +2944,7 @@ code { font: .875rem/1.4 ui-monospace, Menlo, Consolas, monospace; overflow-wrap
 .banner h2 { font-size: 1.5em; color: #ffd447; }
 .banner .which { font-weight: 700; }
 .banner .info { color: #c3dcf7; }
-.banner .plot { -webkit-line-clamp: 3; }
-.banner img { width: clamp(64px, 7vw, 220px); border: 2px solid #86b6ea; }
+.banner img { border: 2px solid #86b6ea; }
 .banner .cells { display: flex; gap: 3px; padding: 0 max(4vw, 16px) max(3vh, 12px); }
 .banner .cells > div { flex: 2 1 0; min-width: 0; padding: .4em .7em; background: #1b5ba6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .banner .cells > .airing { flex-grow: 3; background: #86b6ea; color: #031a38; font-weight: 700; }
@@ -2953,9 +2978,7 @@ code { font: .875rem/1.4 ui-monospace, Menlo, Consolas, monospace; overflow-wrap
   .find { grid-template-columns: minmax(0, 1fr) minmax(0, .7fr); padding: 8px 12px; }
   .controls #volume { display: none; }
   .card { --low: 164px; }
-  .card[data-look=clean] { padding-bottom: 156px; }
   .window .inside { gap: .625em; }
-  .window img { width: 4.5em; }
   .controls { padding: 24px 8px 8px; gap: 6px; }
   .controls button { padding: 0 10px; }
 }
@@ -2965,10 +2988,11 @@ code { font: .875rem/1.4 ui-monospace, Menlo, Consolas, monospace; overflow-wrap
   .screen { max-height: calc(100dvh - 48px); height: calc(100dvh - 48px); aspect-ratio: auto; }
   .about { display: none; }
   .card { display: flex; --low: 100px; }
-  .card[data-look=clean] { padding: 32px 16px 108px; }
-  .card img { width: 72px; }
+  .controls #info { display: inline-block; }
+  .card[data-look=clean] { padding: 32px 16px 12px; }
   .card .plot { -webkit-line-clamp: 2; }
-  .card:is([data-look=amiga], [data-look=satellite]) img { width: 56px; }
+  .card.more img { width: 56px; }
+  .card :is(.next, .cells) { display: none; }
   .find { grid-template-columns: 1fr; }
 }
 

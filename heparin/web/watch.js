@@ -500,8 +500,16 @@ const looks = {
     ].filter(Boolean))];
   },
 };
-/** Shows for some seconds what's on, over the picture. That's only seen in full screen, as it's below the picture otherwise. */
-function announce(seconds) { $("card").classList.add("up"); clearTimeout(card); card = setTimeout(() => $("card").classList.remove("up"), seconds * 1000); }
+/** Shows for some seconds what's on, over the picture, and what it's about if there's to be more. That's only seen in full screen, as it's below the picture otherwise. */
+function announce(seconds, more = false) {
+  const put = (up, more) => { $("card").classList.toggle("up", up); $("card").classList.toggle("more", more); $("info").setAttribute("aria-pressed", String(up && more)); };
+  clearTimeout(card);
+  put(seconds > 0, more);
+  // It keeps its size while it fades away.
+  if (seconds > 0) card = setTimeout(() => put(false, more), seconds * 1000);
+}
+/** Someone asks what's on, or has read it. */
+const inform = () => $("info").getAttribute("aria-pressed") === "true" ? announce(0, true) : announce(20, true);
 
 /** Follows what's on: asks for the guide of this channel now and then, and says when something new begins. */
 async function follow() {
@@ -610,6 +618,7 @@ const full = () => {
   else own();
 };
 $("full").addEventListener("click", full);
+$("info").addEventListener("click", inform);
 video.addEventListener("dblclick", full);
 $("small").hidden = !document.pictureInPictureEnabled;
 $("small").addEventListener("click", () => (document.pictureInPictureElement ? document.exitPictureInPicture() : video.requestPictureInPicture()).catch(() => {}));
@@ -658,9 +667,11 @@ const stir = () => { $("screen").classList.add("stirred"); clearTimeout(still); 
 // Safari on phones drops a tap when the page changes under the finger, so there the controls only come after it.
 for (const e of ["pointermove", "pointerdown"]) $("screen").addEventListener(e, x => { if (x.pointerType !== "touch") stir(); });
 for (const e of ["click", "focusin"]) $("screen").addEventListener(e, stir);
+// The controls stay for whoever goes through them with the keyboard. After a click they'd stay too, over the whole film.
+$("controls").addEventListener("click", e => { if (e.detail && $("controls").contains(document.activeElement)) document.activeElement.blur(); });
 document.addEventListener("keydown", e => {
   if ($("recording").open || e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
-  const does = { ArrowDown: () => step(1), ArrowUp: () => step(-1), PageDown: () => step(1), PageUp: () => step(-1), ArrowLeft: () => jump(-10), ArrowRight: () => jump(30), k: () => $("pause").click(), f: full, i: () => announce(9), m: () => { video.muted = !video.muted; } }[e.key];
+  const does = { ArrowDown: () => step(1), ArrowUp: () => step(-1), PageDown: () => step(1), PageUp: () => step(-1), ArrowLeft: () => jump(-10), ArrowRight: () => jump(30), k: () => $("pause").click(), f: full, i: inform, m: () => { video.muted = !video.muted; } }[e.key];
   if (does) { e.preventDefault(); does(); }
 });
 

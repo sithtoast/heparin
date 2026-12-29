@@ -21,7 +21,7 @@ To try the pages without a provider, `python3 heparin/test/demo.py` makes up som
 
 **Watch** plays any channel in the browser, with what's on now and next. Video that browsers can't play (MPEG-2, HEVC, interlaced) is converted, and so is sound other than AAC; the rest stays as it is. It reconnects by itself. You can pause live TV and [go back in it](#pausing-and-going-back).
 
-Below the picture it says [which episode is on](#what-it-says-about-shows). In full screen that's over the picture for some seconds when something begins, whenever the controls are there, and when you press `i`.
+Below the picture it says [which episode is on](#what-it-says-about-shows). In full screen a small panel says it over the picture for some seconds when something begins. **Info** or the `i` key brings it up at any time, with what it's about, and puts it away again.
 
 **Recordings** has what's recorded, what's being recorded and what's coming up. See [below](#recording). The Watch page has a Record button too.
 
@@ -189,7 +189,7 @@ When there's less than `keep_free` on the disk, only the last minute or so is ke
 
 To put the app on your device, open `apple/Heparin.xcodeproj` in Xcode, choose your team under Signing & Capabilities, connect the device and press Run. With a free Apple account that has to be done again each week.
 
-On Apple TV, what's on is shown over the picture for some seconds when it begins. Swiping down shows it again, under Info. On the others the player says the title and the episode, and it goes along when you send the picture to a TV.
+On Apple TV, what's on is shown over the picture for some seconds when it begins. **What's on** in the player's bar brings it up again, with what it's about, as soon as the bar goes away. The player has it under Info too. On the others the player says the title and the episode, and it goes along when you send the picture to a TV.
 
 The Apple TV version has only been compiled, not run yet. Recordings in MPEG-2 don't play in the app, as Apple's player doesn't know it. The Watch page's player converts them, and `convert` avoids it for new ones.
 
