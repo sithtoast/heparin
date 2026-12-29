@@ -88,11 +88,11 @@ code { font: .875rem/1.4 ui-monospace, Menlo, Consolas, monospace; overflow-wrap
 .card .title-bar .station { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .card .inside { display: flex; }
 .card .inside > div { min-width: 0; flex: 1; }
-.card:is([data-look=amiga], [data-look=satellite]) > div { min-width: 0; flex: 1; }
+.card:is([data-look=amiga], [data-look=satellite], [data-look=hotdog]) > div { min-width: 0; flex: 1; }
 /* While the controls are there it waits, or sits right above them if someone asked for it. */
 .screen:is(.stirred, :has(.controls:focus-within)) .card { bottom: var(--low); }
 .screen:is(.stirred, :has(.controls:focus-within)) .card:not(.more) { opacity: 0; }
-.screen:is(.stirred, :has(.controls:focus-within)) .card:is([data-look=amiga], [data-look=clean]) { padding-bottom: 8px; }
+.screen:is(.stirred, :has(.controls:focus-within)) .card:is([data-look=amiga], [data-look=hotdog], [data-look=clean]) { padding-bottom: 8px; }
 /* In full screen the controls take one row if they fit. */
 .controls #info { display: none; }
 .screen:fullscreen #info { display: inline-block; }
@@ -154,6 +154,28 @@ code { font: .875rem/1.4 ui-monospace, Menlo, Consolas, monospace; overflow-wrap
 .banner .cells > .airing { flex-grow: 3; background: #86b6ea; color: #031a38; font-weight: 700; }
 .banner .when { margin-right: 1em; font-variant-numeric: tabular-nums; }
 @media (max-width: 600px) { .banner .cells { flex-direction: column; } .banner .cells > div { flex: none; } }
+
+/* The color scheme "Hot Dog Stand" of Windows 3.1. Its lines are a sixteenth of an em. */
+.card[data-look=hotdog] { --dot: max(1px, .0625em); justify-content: center; padding: 0 max(4vw, 12px) max(4vh, 12px); font: 700 clamp(.875rem, 1.05vw, 2rem)/1.35 Arial, Helvetica, sans-serif; }
+.card .hotdog { max-width: 46em; padding: calc(3 * var(--dot)); background: #f00; border: var(--dot) solid #000; }
+.card.more .hotdog { max-width: 64em; }
+.hotdog > * { border: solid #000; border-width: 0 var(--dot); }
+.hotdog .title-bar { height: 1.375em; border-width: var(--dot); background: #000; line-height: 1; }
+.hotdog .station { flex: 1; text-align: center; padding: 0 .5em; }
+.hotdog .title-bar i { flex: none; align-self: stretch; width: 1.3em; position: relative; background: #c0c0c0; box-shadow: inset var(--dot) var(--dot) #fff, inset calc(-1 * var(--dot)) calc(-1 * var(--dot)) #808080; }
+.hotdog .title-bar .system { box-shadow: none; }
+.hotdog .least { border-right: var(--dot) solid #000; box-sizing: content-box; }
+.hotdog .title-bar i::before { content: ""; position: absolute; inset: 0; margin: auto; width: .5em; height: .28em; background: #000; clip-path: polygon(0 0, 100% 0, 50% 100%); }
+.hotdog .title-bar .most::before { clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.hotdog .title-bar .system::before { width: .8em; height: .2em; clip-path: none; background: #fff; border: var(--dot) solid #000; box-shadow: var(--dot) var(--dot) #808080; }
+.hotdog .inside { gap: 1em; padding: .6em .75em .75em; }
+.hotdog img { align-self: flex-start; border: var(--dot) solid #000; }
+.hotdog h2 { font-size: 1.6em; line-height: 1.15; color: #ff0; }
+.hotdog .gone { display: block; height: .9em; margin-top: .5em; border: var(--dot) solid #000; border-radius: 0; background: #fff; }
+.hotdog .gone i { border-radius: 0; background: #ff0; border-right: var(--dot) solid #000; }
+.hotdog .strip { display: flex; gap: 1em; padding: .3em .75em; border-width: var(--dot); background: #ff0; color: #000; }
+.hotdog .next { flex: 1; min-width: 0; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.hotdog .clock { margin-left: auto; }
 @media (prefers-reduced-motion: reduce) { .card { transition: none; } }
 .shows { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
 .shows li { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr); gap: 12px; color: var(--soft); }
@@ -196,7 +218,7 @@ code { font: .875rem/1.4 ui-monospace, Menlo, Consolas, monospace; overflow-wrap
   .card[data-look=clean] { padding: 32px 16px 12px; }
   .card .plot { -webkit-line-clamp: 2; }
   .card.more img { width: 56px; }
-  .card :is(.next, .cells) { display: none; }
+  .card :is(.window .next, .cells) { display: none; }
   .find { grid-template-columns: 1fr; }
 }
 

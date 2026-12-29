@@ -97,7 +97,7 @@ pub struct Settings {
     guide_picture: bool = true,
     /// A folder with MP3 files to play on it, or nothing.
     guide_music: str = "",
-    /// How what's on is shown over the picture, in the browser and on Apple TV: `amiga`, `satellite` or `clean`.
+    /// How what's on is shown over the picture, in the browser and on Apple TV: `amiga`, `satellite`, `hotdog` or `clean`.
     look: str = "amiga",
     /// Folders with films and episodes, each of which is a channel.
     folders: Vec<Folder> = [],
@@ -136,7 +136,7 @@ pub fn wrong(s: Settings) -> str {
     if s.keep_free > 100000 { return "`keep_free` can't be more than 100000" }
     if s.recordings != "" && !s.recordings.starts_with("/") && !s.recordings.starts_with("~/") { return "`recordings` has to be a whole path that begins with / or ~/" }
     if s.guide_music != "" && !s.guide_music.starts_with("/") && !s.guide_music.starts_with("~/") { return "`guide_music` has to be a whole path that begins with / or ~/" }
-    if s.look != "amiga" && s.look != "satellite" && s.look != "clean" { return "`look` is `amiga`, `satellite` or `clean`" }
+    if s.look != "amiga" && s.look != "satellite" && s.look != "hotdog" && s.look != "clean" { return "`look` is `amiga`, `satellite`, `hotdog` or `clean`" }
     if s.library.len() > 100 { return "there can't be more than 100 folders in `library`" }
     for p in s.library { if !p.starts_with("/") && !p.starts_with("~/") { return "each folder with films and shows has to be a whole path that begins with / or ~/" } }
     if s.plex != "" && !s.plex.starts_with("http://") && !s.plex.starts_with("https://") { return "the address of Plex has to start with http:// or https://" }

@@ -471,7 +471,7 @@ const poster = s => /^(https?:\/\/|\/art\/)/.test(s[9] || "") && make("img", { s
 function details(s) {
   return [poster(s), make("div", {}, make("h2", { text: s[2] }), which(s) && make("p", { class: "which", text: which(s) }), make("p", { class: "info", text: facts(s) }), s[4] && make("p", { class: "plot", text: s[4] }))].filter(Boolean);
 }
-/** How what's on looks over the picture, as it's chosen in the settings: `amiga`, `satellite` or `clean`. */
+/** How what's on looks over the picture, as it's chosen in the settings: `amiga`, `satellite`, `hotdog` or `clean`. */
 let look = "amiga";
 /** The clock on it says when it was on, like the time bar. */
 const hours = () => make("span", { class: "clock" });
@@ -489,6 +489,15 @@ const looks = {
     if (s) all[all.length - 1].append(make("span", { class: "gone" }, make("i")));
     const bar = make("div", { class: "title-bar" }, make("i", { class: "close" }), make("span", { class: "station", text: `${c.number} ${c.name}` }), make("i", { class: "stripes" }), hours(), make("i", { class: "order" }), make("i", { class: "order" }));
     return [make("div", { class: "window" }, ...[bar, make("div", { class: "inside" }, ...all), next && make("p", { class: "next", text: `${time(next[0])}  ${next[2]}` })].filter(Boolean))];
+  },
+  // A window of Windows 3.1, in its loudest colors.
+  hotdog(c, s, next) {
+    const all = s ? details(s) : [make("div", {}, make("h2", { text: c.name }))];
+    if (s) all[all.length - 1].append(make("span", { class: "gone" }, make("i")));
+    return [make("div", { class: "hotdog" },
+      make("div", { class: "title-bar" }, make("i", { class: "system" }), make("span", { class: "station", text: `${c.number} ${c.name}` }), make("i", { class: "least" }), make("i", { class: "most" })),
+      make("div", { class: "inside" }, ...all),
+      make("div", { class: "strip" }, make("span", { class: "next", text: next ? `${time(next[0])}  ${next[2]}` : "" }), hours()))];
   },
   satellite(c, s, next) {
     const words = s ? [make("h2", { text: s[2] }), which(s) && make("p", { class: "which", text: which(s) }), facts(s, false) && make("p", { class: "info", text: facts(s, false) }), s[4] && make("p", { class: "plot", text: s[4] })] : [make("h2", { text: c.name })];

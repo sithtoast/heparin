@@ -67,7 +67,7 @@ enum Playing: Identifiable {
 }
 
 /// How what's on looks over the picture, as it's chosen on the Settings page.
-enum Look: String, Decodable { case amiga, satellite, clean }
+enum Look: String, Decodable { case amiga, satellite, hotdog, clean }
 
 /// What's on, over the picture of a TV for some seconds, when it begins. What it's about is only there when someone asks (`more`).
 struct Card: View {
@@ -77,6 +77,7 @@ struct Card: View {
         switch look {
         case .amiga: AmigaCard(card: self)
         case .satellite: SatelliteCard(card: self)
+        case .hotdog: HotDogCard(card: self)
         case .clean: clean
         }
     }
@@ -200,6 +201,50 @@ struct SatelliteCard: View {
     private func cell(_ s: Told, on: Bool) -> some View {
         HStack(spacing: 24) { Text("\(time(s.from)) - \(time(s.to))").fixedSize(); Text(s.title); Spacer(minLength: 0) }
             .font(font(27, bold: on)).lineLimit(1).padding(.horizontal, 18).frame(maxHeight: .infinity).background(on ? Self.light : Self.mid).foregroundStyle(on ? shade(0x031a38) : .white)
+    }
+}
+
+/// A window of Windows 3.1, in its color scheme "Hot Dog Stand". Its lines are two points wide.
+struct HotDogCard: View {
+    let card: Card
+    private static let red = shade(0xff0000), yellow = shade(0xffff00), gray = shade(0xc0c0c0), dim = shade(0x808080), line: CGFloat = 2
+    private func font(_ size: CGFloat) -> Font { .custom("Arial-BoldMT", fixedSize: size) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                ZStack { Self.gray; Self.dim.frame(width: 26, height: 8).offset(x: 2, y: 2); Color.white.frame(width: 26, height: 8).border(.black, width: Self.line) }.frame(width: 44)
+                Text("\(card.channel.number) \(card.channel.name)").lineLimit(1).padding(.horizontal, 16).frame(maxWidth: .infinity)
+                button(up: false); Color.black.frame(width: Self.line); button(up: true)
+            }.frame(height: 42).background(.black)
+            HStack(alignment: .top, spacing: 28) {
+                if let picture = card.picture { card.art(picture, card.more ? 170 : 90).border(.black, width: Self.line) }
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(card.on.title).font(font(46)).foregroundStyle(Self.yellow).lineLimit(card.more ? 2 : 1)
+                    if !card.on.which.isEmpty { Text(card.on.which).lineLimit(card.more ? 2 : 1) }
+                    Text(card.more ? card.on.facts : "\(time(card.on.from)) to \(time(card.on.to))").lineLimit(1)
+                    if !card.about.isEmpty { Text(card.about).lineLimit(3) }
+                    GeometryReader { g in HStack(spacing: 0) { Self.yellow.frame(width: (g.size.width - 3 * Self.line) * card.gone); Color.black.frame(width: Self.line); Color.white }.padding(Self.line) }
+                        .frame(height: 26).border(.black, width: Self.line).padding(.top, 8)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }.padding(.horizontal, 22).padding(.vertical, 16)
+            Color.black.frame(height: Self.line)
+            HStack(spacing: 28) {
+                Text(card.next.map { "\(time($0.from))  \($0.title)" } ?? "").frame(maxWidth: .infinity, alignment: .leading)
+                Text(time(card.now)).fixedSize()
+            }.lineLimit(1).foregroundStyle(.black).padding(.horizontal, 22).padding(.vertical, 8).background(Self.yellow)
+        }
+        .font(font(29)).foregroundStyle(.white).padding(Self.line).border(.black, width: Self.line).padding(6).background(Self.red).border(.black, width: Self.line)
+        .frame(maxWidth: card.more ? 1740 : 1000).frame(maxWidth: .infinity).padding(.horizontal, 90).padding(.bottom, 60)
+    }
+    /// The one that makes the window as large as the screen, or an icon of it.
+    private func button(up: Bool) -> some View {
+        ZStack {
+            Self.gray
+            VStack(spacing: 0) { Color.white.frame(height: Self.line); Spacer(minLength: 0); Self.dim.frame(height: Self.line) }
+            HStack(spacing: 0) { Color.white.frame(width: Self.line); Spacer(minLength: 0); Self.dim.frame(width: Self.line) }
+            Path { p in p.move(to: CGPoint(x: 0, y: up ? 9 : 0)); p.addLine(to: CGPoint(x: 18, y: up ? 9 : 0)); p.addLine(to: CGPoint(x: 9, y: up ? 0 : 9)); p.closeSubpath() }.fill(.black).frame(width: 18, height: 9)
+        }.frame(width: 44)
     }
 }
 

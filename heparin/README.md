@@ -61,7 +61,7 @@ They're in [`tv.json`](tv.json). The Settings page changes them, or you can do i
 | `guide_channel` | `false` leaves out the guide channel |
 | `guide_music` | A folder with MP3 files to play on it. Without one it's silent |
 | `guide_picture` | `false` leaves out the live picture on it |
-| `look` | How [what's on](#what-it-says-about-shows) is shown over the picture: `amiga`, `satellite` or `clean` |
+| `look` | How [what's on](#what-it-says-about-shows) is shown over the picture: `amiga`, `satellite`, `hotdog` or `clean` |
 | `folders` | Folders with films that are [channels](#channels-from-folders), each with `path`, `name`, `number`, `shuffle` for no particular order, and `turns` for shows that take turns, with `run` episodes of each in a row. With both, the turns come in another order each round. Also `more` folders, `slots` with [blocks](#channels-from-folders) (`show`, or `name` and `shows` with their own `order` and `run`; `days`, `start` and `length` in minutes, `only`), `every` for round starting times, `trailers` for the folder with ads, `breaks` and `break_length` in minutes, `logo`, and `corner` to show that in the picture |
 | `library` | Folders with your films and shows, to look for [suggestions](#suggestions) |
 | `plex`, `plex_token` | The address of your Plex server, and what it lets Heparin in with. [Signing in](#plex) fills them in |
@@ -220,10 +220,11 @@ The name of the episode, its number, what it's about, when it was first shown, f
 - **Films and shows on Plex**: from Plex, also for those that others share. An episode has the picture of its show, as its own could give something away.
 - **Files in folders**: from the `.nfo` file with the same name next to each, or `movie.nfo`, as Kodi and others write them. What's missing comes from what Plex knows about the show, if it's there too.
 
-Over the picture it has one of three looks, chosen on the Settings page (`look`), for full screen in the browser and for Apple TV:
+Over the picture it has one of four looks, chosen on the Settings page (`look`), for full screen in the browser and for Apple TV:
 
 - **Amiga**: a window like those on the guide channel, with the same letters
 - **Satellite box**: a blue bar across the bottom, as on boxes of around 2000, with what's on now and next in a row
+- **Hot Dog Stand**: a window in the red, yellow and black of the Windows 3.1 color scheme with that name
 - **Clean**: plain text over a darker picture
 
 Apple's own time bar and Info stay as they are, and other players don't show it.
