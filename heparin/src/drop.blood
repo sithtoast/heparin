@@ -49,8 +49,9 @@ fn there_and_back(ms: i64, whole: i64) -> f64 {
 }
 
 /// The drop at a moment, in milliseconds.
-pub fn Drop.picture(d: Drop, ms: i64) -> heparin.canvas.Canvas {
+pub fn Drop.picture(d: Drop, ms: i64, look: heparin.canvas.Look = .Amiga) -> heparin.canvas.Canvas {
     let c = d.wall.clone()
+    c.look = look
     let up = (ms % BOUNCE).to_f64() / BOUNCE.to_f64()
     let x = 26 + (there_and_back(ms, ACROSS) * 26.0).to_i64()
     let y = HIGH.to_i64() - 33 - (4.0 * up * (1.0 - up) * 30.0).to_i64()

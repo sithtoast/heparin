@@ -19,6 +19,7 @@ struct Home: View {
             if server.base == nil { FindServer() } else {
                 TabView {
                     ChannelList(play: { stage.show(.channel($0), on: server) }).tabItem { Label("Watch", systemImage: "tv") }
+                    GuideGrid(play: { stage.show(.channel($0), on: server) }).tabItem { Label("Guide", systemImage: "calendar") }
                     RecordingList(play: { stage.show(.recording($0), on: server) }).tabItem { Label("Recordings", systemImage: "recordingtape") }
                     ServerPage().tabItem { Label("Server", systemImage: "desktopcomputer") }
                 }

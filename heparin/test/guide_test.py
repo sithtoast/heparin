@@ -74,7 +74,15 @@ try:
     check(post("/api/edit", {"ids": [ID], "name": "What's on"})[0] == 200 and post("/api/move", {"id": ID, "number": "99"})[0] == 200 and list(s.ids())[-1] == "What's on", "its name and number can be changed", list(s.ids()))
     check(settings(guide_channel=False)[0] == 200 and "What's on" not in s.ids() and wait(lambda: b"heparin.guide" not in s.get("/guide.xml")[1]), "it can be turned off")
     check(settings(guide_channel=True, guide_music="")[0] == 200 and "What's on" in s.ids() and wait(lambda: b"heparin.guide" in s.get("/guide.xml")[1]), "and on again, as it was")
-    s.get(f"/live/{ID}/leave")  # A phone that only goes away may be asleep, and is waited for.
+    # Each look, while someone watches.
+    v = Viewer(s, G, 26, D + "/l.ts"); time.sleep(3)
+    for k in ("hotdog", "satellite", "web", "recorder"): check(settings(guide_look=k)[0] == 200, "the look " + k); time.sleep(4)
+    v.join(); f = look(D + "/l.ts"); mean = lambda x: sum(x[::97]) / (len(x) / 97); bars = [mean(part(x, 0, 6, W, 20)) for x in f[::30]]; kinds = [bars[0]]
+    for b in bars:
+        if abs(b - kinds[-1]) > 2.5: kinds.append(b)
+    check(len(casts()) == 1 and len(kinds) >= 4 and min(gaps(v), 9) < 1.5, "it changes while someone watches, without a break", [round(k) for k in kinds])
+    if os.environ.get("LOOKS"): [run("ffmpeg", "-v", "error", "-y", "-ss", str(t), "-i", D + "/l.ts", "-frames:v", "1", os.environ["LOOKS"] + f"/g{t}.png") for t in range(1, 26, 3)]
+    settings(guide_look="amiga"); s.get(f"/live/{ID}/leave")  # A phone that only goes away may be asleep, and is waited for.
     check(wait(lambda: not casts() and not s.status()["running"], 45), "nothing goes on once nobody watches", s.status()["running"])
     v = Viewer(s, G, 3, D + "/q.ts"); v.join(); q = run("ffmpeg", "-i", D + "/q.ts", "-af", "volumedetect", "-vn", "-f", "null", "-").stderr.decode()
     check(v.code == 200 and re.search(r"max_volume: -(9\d|\d{3})", q), "without a folder it's silent", (re.findall(r"max_volume: \S+", q) or [q[-200:]])[0])

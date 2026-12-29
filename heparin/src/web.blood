@@ -16,7 +16,7 @@ pub const WATCH: str = r##"<!DOCTYPE html>
 <body class="watch">
 <header class="top">
   <span class="brand">Heparin</span>
-  <nav aria-label="Pages"><a href="/" aria-current="page">Watch</a><a href="/recordings">Recordings</a><a href="/channels" id="manage" hidden>Channels</a><a href="/mine" id="mine" hidden>My channels</a><a href="/settings" id="settings" hidden>Settings</a><a href="/log" id="log" hidden>Log</a></nav>
+  <nav aria-label="Pages"><a href="/" aria-current="page">Watch</a><a href="/guide">Guide</a><a href="/recordings">Recordings</a><a href="/channels" id="manage" hidden>Channels</a><a href="/mine" id="mine" hidden>My channels</a><a href="/settings" id="settings" hidden>Settings</a><a href="/log" id="log" hidden>Log</a></nav>
 </header>
 <main>
   <section class="stage" aria-label="Player">
@@ -59,6 +59,7 @@ pub const WATCH: str = r##"<!DOCTYPE html>
 <dialog id="recording" aria-labelledby="recordname"><div class="offer"><h2 id="recordname"></h2><ul class="found" id="offers"></ul><p class="wrong" id="recordwrong" role="alert"></p><div class="row end"><a href="/recordings" id="recordmore">Other times and series</a><button id="recordcancel">Cancel</button></div></div></dialog>
 <div class="toast" id="toast" role="status"></div>
 <script src="/common.js"></script>
+<script src="/shows.js"></script>
 <script src="/watch.js"></script>
 </body>
 </html>
@@ -79,7 +80,7 @@ pub const MANAGE: str = r##"<!DOCTYPE html>
 <body class="manage">
 <header class="top">
   <span class="brand">Heparin</span>
-  <nav aria-label="Pages"><a href="/">Watch</a><a href="/recordings">Recordings</a><a href="/channels" aria-current="page">Channels</a><a href="/mine" id="mine" hidden>My channels</a><a href="/settings" id="settings" hidden>Settings</a><a href="/log" id="log" hidden>Log</a></nav>
+  <nav aria-label="Pages"><a href="/">Watch</a><a href="/guide">Guide</a><a href="/recordings">Recordings</a><a href="/channels" aria-current="page">Channels</a><a href="/mine" id="mine" hidden>My channels</a><a href="/settings" id="settings" hidden>Settings</a><a href="/log" id="log" hidden>Log</a></nav>
 </header>
 <main>
   <p class="locked" id="locked" hidden>Channels can only be changed on the computer that this program runs on. To allow it from here as well, turn on “Let them change channels” in the settings on that computer.</p>
@@ -172,7 +173,7 @@ pub const SETTINGS: str = r##"<!DOCTYPE html>
 <body class="manage">
 <header class="top">
   <span class="brand">Heparin</span>
-  <nav aria-label="Pages"><a href="/">Watch</a><a href="/recordings">Recordings</a><a href="/channels">Channels</a><a href="/mine">My channels</a><a href="/settings" aria-current="page">Settings</a><a href="/log">Log</a></nav>
+  <nav aria-label="Pages"><a href="/">Watch</a><a href="/guide">Guide</a><a href="/recordings">Recordings</a><a href="/channels">Channels</a><a href="/mine">My channels</a><a href="/settings" aria-current="page">Settings</a><a href="/log">Log</a></nav>
 </header>
 <main class="narrow">
   <p class="locked" id="locked" hidden>Settings can only be seen and changed on the computer that this program runs on, at an address that starts with <code>http://127.0.0.1</code>. They hold your provider's address, which often has your password in it.</p>
@@ -205,9 +206,11 @@ pub const SETTINGS: str = r##"<!DOCTYPE html>
         <option value="amiga">Amiga</option>
         <option value="satellite">Satellite box</option>
         <option value="hotdog">Hot Dog Stand</option>
+        <option value="web">Web on TV</option>
+        <option value="recorder">Early recorder</option>
         <option value="clean">Clean</option>
       </select>
-      <p id="lookhelp">For full screen in the browser and the app on Apple TV. Amiga matches the guide channel, Satellite box is like those of around 2000, Hot Dog Stand has the loudest colors of Windows 3.1, and Clean is plain text. Players that are open take a few minutes to change.</p>
+      <p id="lookhelp">For full screen in the browser and the app on Apple TV. Satellite box, Web on TV and Early recorder are like what stood under TVs around 2000, Hot Dog Stand has the loudest colors of Windows 3.1, and Clean is plain text. The guide channel has a look of its own, further down. Players that are open take a few minutes to change.</p>
       <label class="check"><input type="checkbox" id="convert" aria-describedby="converthelp"> Convert video for players</label>
       <p id="converthelp">For players that show stripes or can't play some channels. This doesn't matter for the Watch page, which converts what it needs.</p>
       <label for="mbit">Megabits a second when converting</label>
@@ -218,6 +221,15 @@ pub const SETTINGS: str = r##"<!DOCTYPE html>
       <h2>Guide channel</h2>
       <label class="check"><input type="checkbox" id="guide_channel" aria-describedby="guidechannelhelp"> Show a channel with what's on</label>
       <p id="guidechannelhelp">All your channels go by with what they show, as on old cable TV. This computer makes it, so it doesn't count as one of your provider's. Its name and number can be changed on the Channels page.</p>
+      <label for="guide_look">Its look</label>
+      <select id="guide_look" aria-describedby="guidelookhelp">
+        <option value="amiga">Amiga</option>
+        <option value="satellite">Satellite box</option>
+        <option value="hotdog">Hot Dog Stand</option>
+        <option value="web">Web on TV</option>
+        <option value="recorder">Early recorder</option>
+      </select>
+      <p id="guidelookhelp">It changes at once, also while someone watches. What was made before still shows for some seconds.</p>
       <label class="check"><input type="checkbox" id="guide_picture" aria-describedby="guidepicturehelp"> With a live picture</label>
       <p id="guidepicturehelp">It shows your own films, and channels that someone is watching anyway. It never takes a stream from your provider for this.</p>
       <label for="guide_music">Folder with music for it</label>
@@ -290,7 +302,7 @@ pub const MINE: str = r##"<!DOCTYPE html>
 <body class="manage">
 <header class="top">
   <span class="brand">Heparin</span>
-  <nav aria-label="Pages"><a href="/">Watch</a><a href="/recordings">Recordings</a><a href="/channels">Channels</a><a href="/mine" aria-current="page">My channels</a><a href="/settings">Settings</a><a href="/log">Log</a></nav>
+  <nav aria-label="Pages"><a href="/">Watch</a><a href="/guide">Guide</a><a href="/recordings">Recordings</a><a href="/channels">Channels</a><a href="/mine" aria-current="page">My channels</a><a href="/settings">Settings</a><a href="/log">Log</a></nav>
 </header>
 <main class="mine">
   <p class="locked" id="locked" hidden>Your own channels can only be changed on the computer that this program runs on, at an address that starts with <code>http://127.0.0.1</code>, as the page names folders on it.</p>
@@ -371,7 +383,7 @@ pub const CATEGORY: str = r##"<!DOCTYPE html>
 <body class="manage">
 <header class="top">
   <span class="brand">Heparin</span>
-  <nav aria-label="Pages"><a href="/">Watch</a><a href="/recordings">Recordings</a><a href="/channels">Channels</a><a href="/mine" aria-current="true">My channels</a><a href="/settings">Settings</a><a href="/log">Log</a></nav>
+  <nav aria-label="Pages"><a href="/">Watch</a><a href="/guide">Guide</a><a href="/recordings">Recordings</a><a href="/channels">Channels</a><a href="/mine" aria-current="true">My channels</a><a href="/settings">Settings</a><a href="/log">Log</a></nav>
 </header>
 <main class="category">
   <p class="locked" id="locked" hidden>Your films and shows can only be seen on the computer that this program runs on, at an address that starts with <code>http://127.0.0.1</code>.</p>
@@ -633,7 +645,7 @@ pub const LOG: str = r##"<!DOCTYPE html>
 <body class="manage">
 <header class="top">
   <span class="brand">Heparin</span>
-  <nav aria-label="Pages"><a href="/">Watch</a><a href="/recordings">Recordings</a><a href="/channels">Channels</a><a href="/mine">My channels</a><a href="/settings">Settings</a><a href="/log" aria-current="page">Log</a></nav>
+  <nav aria-label="Pages"><a href="/">Watch</a><a href="/guide">Guide</a><a href="/recordings">Recordings</a><a href="/channels">Channels</a><a href="/mine">My channels</a><a href="/settings">Settings</a><a href="/log" aria-current="page">Log</a></nav>
 </header>
 <main class="log">
   <h1>Log</h1>
@@ -666,7 +678,7 @@ pub const RECORDINGS: str = r##"<!DOCTYPE html>
 <body class="manage">
 <header class="top">
   <span class="brand">Heparin</span>
-  <nav aria-label="Pages"><a href="/">Watch</a><a href="/recordings" aria-current="page">Recordings</a><a href="/channels" id="manage" hidden>Channels</a><a href="/mine" id="mine" hidden>My channels</a><a href="/settings" id="settings" hidden>Settings</a><a href="/log" id="log" hidden>Log</a></nav>
+  <nav aria-label="Pages"><a href="/">Watch</a><a href="/guide">Guide</a><a href="/recordings" aria-current="page">Recordings</a><a href="/channels" id="manage" hidden>Channels</a><a href="/mine" id="mine" hidden>My channels</a><a href="/settings" id="settings" hidden>Settings</a><a href="/log" id="log" hidden>Log</a></nav>
 </header>
 <main class="recordings">
   <section class="film" id="film" aria-label="Player" hidden>
@@ -739,6 +751,282 @@ pub const RECORDINGS: str = r##"<!DOCTYPE html>
 <script src="/recordings.js"></script>
 </body>
 </html>
+"##
+
+pub const GUIDE: str = r##"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Guide – Heparin</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="manifest" href="/app.webmanifest">
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<meta name="apple-mobile-web-app-title" content="Heparin">
+</head>
+<body class="manage">
+<header class="top">
+  <span class="brand">Heparin</span>
+  <nav aria-label="Pages"><a href="/">Watch</a><a href="/guide" aria-current="page">Guide</a><a href="/recordings">Recordings</a><a href="/channels" id="manage" hidden>Channels</a><a href="/mine" id="mine" hidden>My channels</a><a href="/settings" id="settings" hidden>Settings</a><a href="/log" id="log" hidden>Log</a></nav>
+</header>
+<main class="tvguide">
+  <div class="bar">
+    <h1>Guide</h1>
+    <input type="search" id="search" placeholder="Search channels and shows" aria-label="Search channels and shows" autocomplete="off">
+    <select id="group" aria-label="Group" hidden></select>
+    <label class="tick" id="bare" hidden><input type="checkbox" id="all"> Also without listings</label>
+  </div>
+  <section id="hits" aria-label="Shows found" hidden><ul class="tapes" id="found"></ul></section>
+  <p class="none" id="says" role="status">Loading&hellip;</p>
+  <section id="grid" aria-label="What's on" hidden>
+    <div class="ruler">
+      <div class="row"><select id="day" aria-label="Day"></select><button id="earlier" aria-label="Earlier">&lsaquo;</button><button id="today">Now</button><button id="later" aria-label="Later">&rsaquo;</button></div>
+      <div class="ticks" id="ticks" aria-hidden="true"></div>
+    </div>
+    <div class="list" id="list"></div>
+  </section>
+</main>
+<dialog id="show" aria-labelledby="showname">
+  <form method="dialog">
+    <div class="about-show" id="about"></div>
+    <p id="state" role="status"></p>
+    <p class="wrong" id="wrong" role="alert"></p>
+    <div class="row end" id="does"></div>
+  </form>
+</dialog>
+<div class="toast" id="toast" role="status"></div>
+<script src="/common.js"></script>
+<script src="/shows.js"></script>
+<script src="/guide.js"></script>
+</body>
+</html>
+"##
+
+pub const GUIDE_JS: str = r##""use strict";
+const HALF = 1800, DAYS = 14, TALL = 60;
+let channels = [], soon = {}, shelf = null, from = 0, follows = true, open = null;
+/** What the guide has for each channel, by its ID: `{ at, shows }`. It's asked for when its row comes in sight. */
+const full = new Map(), waits = [];
+let asking = 0;
+
+const now = () => Date.now() / 1000;
+const half = t => Math.floor(t / HALF) * HALF;
+const span = () => { const w = $("list").clientWidth || window.innerWidth; return HALF * (w < 560 ? 3 : w < 900 ? 4 : w < 1300 ? 6 : 8); };
+const dayName = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "short" });
+/** The same clock time some days later, also where the clocks change in between. */
+const plus = (t, n) => { const d = new Date(t * 1000); d.setDate(d.getDate() + n); return d.getTime() / 1000; };
+const apart = (a, b) => Math.round((new Date(a * 1000).setHours(0, 0, 0, 0) - new Date(b * 1000).setHours(0, 0, 0, 0)) / 86400000);
+const dayOf = t => ({ 0: "Today", 1: "Tomorrow" })[apart(t, now())] || dayName.format(new Date(t * 1000));
+const listing = c => { const f = full.get(c.id); return f && f.shows || soon[c.guide] || []; };
+const first = s => s && s[0].toUpperCase() + s.slice(1);
+
+/** What's planned for a show, or being recorded: `{ item, tape, rule, part }`. */
+function plan(c, s) {
+  if (!shelf) return {};
+  const all = shelf.planned.filter(i => i.channel === c.id && i.from === s[0] && i.title === s[2]), item = all.find(i => !i.why) || all[0];
+  const tape = shelf.tapes.find(t => t.state === "recording" && t.channel === c.id && t.from <= s[0] + 60 && t.ends >= s[1] && t.title === s[2]);
+  const rule = shelf.rules.find(r => !r.timed && (!r.channel || r.channel === c.id) && plain(r.title) === plain(s[2]));
+  // One by time covers what's on then.
+  const part = shelf.planned.find(i => !i.why && i !== item && i.channel === c.id && i.from <= s[0] && i.to >= s[1]);
+  return { item, tape, rule, part };
+}
+const kindOfPlan = p => p.tape ? "taping" : (p.item && !p.item.why) || p.part ? "planned" : "";
+
+/* The rows */
+function fill(box, c) {
+  const to = from + span(), list = listing(c).filter(s => s[1] > from && s[0] < to), t = now(), loaded = full.has(c.id) && full.get(c.id).shows;
+  if (!list.length) { box.replaceChildren(make("p", { text: loaded || !c.guide ? "No listings" : "Loading\u2026" })); return; }
+  box.replaceChildren(...list.map(s => {
+    const a = Math.max(s[0], from), b = Math.min(s[1], to), is = kindOfPlan(plan(c, s)), what = which(s);
+    const e = make("button", { type: "button", "data-part": `s${s[0]}`, class: [s[0] <= t && s[1] > t && "airing", is, s[0] < from && "early", s[1] > to && "late"].filter(Boolean).join(" "), title: s[2],
+      "aria-label": [s[2], what, `${time(s[0])} to ${time(s[1])}`, is === "taping" ? "being recorded" : is ? "will be recorded" : ""].filter(Boolean).join(", "), onclick: () => show(c, s) }, make("b", { text: s[2] }), what && make("small", { text: what }));
+    e.style.left = (a - from) / (to - from) * 100 + "%"; e.style.width = (b - a) / (to - from) * 100 + "%";
+    return e;
+  }));
+  if (t > from && t < to) { const line = make("i", { class: "at" }); line.style.left = (t - from) / (to - from) * 100 + "%"; box.append(line); }
+}
+const rows = new Rows($("list"), TALL, c => {
+  const box = make("div", { class: "airs" }), e = make("div", { class: "line", role: "group", "aria-label": `${c.number} ${c.name}` },
+    make("a", { class: "who", href: `/#${c.id}`, title: `Watch ${c.name}` }, logo(c), make("span", { class: "words" }, make("span", { class: "number", text: c.number }), make("span", { text: c.name }))), box);
+  fill(box, c); want(c, e);
+  return e;
+});
+/** Asks for all that the guide has for a channel, if that isn't there yet or is old. What went out of sight meanwhile waits. */
+function want(c, e) {
+  const f = full.get(c.id);
+  if (!c.guide || (f && (f.busy || Date.now() - f.at < 600000))) return;
+  waits.push([c, e]); queueMicrotask(ask);
+}
+function ask() {
+  while (asking < 4 && waits.length) {
+    const [c, e] = waits.pop();
+    if (e.isConnected) fetchShows(c);
+  }
+}
+async function fetchShows(c) {
+  const f = full.get(c.id);
+  if (f && (f.busy || Date.now() - f.at < 600000)) return f.busy;
+  const one = { at: Date.now(), shows: f && f.shows };
+  full.set(c.id, one); asking++;
+  one.busy = get(`/api/shows/${c.id}`).then(l => { one.shows = l.sort((a, b) => a[0] - b[0]); }, () => { one.at = Date.now() - 590000; }).then(() => {
+    one.busy = null; asking--;
+    if (full.size > 600) for (const k of [...full.keys()].slice(0, 200)) if (k !== c.id) full.delete(k);
+    const e = [...$("list").querySelectorAll(".line")].find(x => x.dataset.key === c.id);
+    if (e) keepFocus(e, () => fill(e.querySelector(".airs"), c));
+    ask();
+  });
+  return one.busy;
+}
+/** Does something that makes the shows of a row anew, and leaves the keyboard on the same one. */
+function keepFocus(e, does) {
+  const at = e.contains(document.activeElement) && document.activeElement.dataset.part;
+  does();
+  const b = at && e.querySelector(`[data-part="${at}"]`); if (b) b.focus({ preventScroll: true });
+}
+
+/** The times above, the days, and all rows. */
+function draw() {
+  if (follows) from = half(now());
+  const to = from + span(), n = (to - from) / HALF;
+  $("ticks").replaceChildren(...[...Array(n)].map((_, k) => make("span", { text: time(from + k * HALF) })));
+  const t = now(), day = apart(from, t);
+  $("day").replaceChildren(...[...Array(DAYS)].map((_, k) => make("option", { value: k, text: dayOf(plus(t, k)) }))); $("day").value = day;
+  $("earlier").disabled = from <= half(t); $("later").disabled = apart(to, t) >= DAYS; $("today").disabled = from === half(t);
+  rows.again();
+}
+/** Goes to another time, but not back to what's over. */
+function go(t) { const first = half(now()); from = Math.max(first, half(t)); follows = from === first; draw(); }
+
+/** Which channels are there, and what the search finds. */
+function sift() {
+  const q = plain($("search").value.trim()), g = $("group").value, listed = c => (soon[c.guide] || []).length > 0, some = channels.some(listed);
+  $("bare").hidden = !some || channels.every(listed);
+  const of = channels.filter(c => !g || c.group === g), mine = of.filter(c => (!some || $("all").checked || listed(c)) && (!q || c.plain.includes(q) || c.number === q));
+  $("hits").hidden = !q;
+  if (q) {
+    const t = now(), all = of.flatMap(c => listing(c).filter(s => s[1] > t && plain(`${s[2]} ${s[3] || ""}`).includes(q)).map(s => [c, s])).sort((a, b) => a[1][0] - b[1][0]);
+    $("found").replaceChildren(...all.slice(0, 40).map(([c, s]) => {
+      const is = kindOfPlan(plan(c, s));
+      return make("li", {}, make("div", { class: "words" }, make("span", { class: "name", text: s[2] }), which(s) && make("span", { class: "sub", text: which(s) }), make("span", { class: "on", text: `${c.name} \u00b7 ${dayOf(s[0])}, ${time(s[0])} to ${time(s[1])}${is === "taping" ? " \u00b7 being recorded" : is ? " \u00b7 will be recorded" : ""}` })),
+        make("button", { type: "button", text: "Details", "aria-label": `Details of ${s[2]} on ${c.name} at ${time(s[0])}`, onclick: () => show(c, s) }));
+    }));
+    if (!all.length) $("found").replaceChildren(make("li", { class: "none", text: "No show in the next hours matches. To record one whenever it comes, add it by name on the Recordings page." }));
+  }
+  $("grid").hidden = !mine.length;
+  $("says").hidden = mine.length > 0 || !!q; $("says").textContent = channels.length ? "No channels here." : "There are no channels yet.";
+  rows.items = mine; draw();
+}
+
+/* One show */
+async function show(c, s) {
+  open = { c, s }; $("wrong").textContent = "";
+  tell();
+  if (!$("show").open) $("show").showModal();
+  // Those from the search only have a title.
+  if (s.length < 5) { await fetchShows(c); const whole = listing(c).find(x => x[0] === s[0] && x[2] === s[2]); if (whole && open && open.s === s) { open.s = whole; tell(); } }
+}
+function tell() {
+  const { c, s } = open, p = plan(c, s), t = now(), may = shelf && shelf.may_change, says = [];
+  const about = details(s); about[about.length - 1].querySelector("h2").id = "showname";
+  about[about.length - 1].querySelector(".info").textContent = [`${c.number} ${c.name}`, `${dayOf(s[0])}, ${time(s[0])} to ${time(s[1])}`, facts(s, false)].filter(Boolean).join(" \u00b7 ");
+  $("about").replaceChildren(...about);
+  const over = s[1] <= t, shared = p.item && p.item.why === "shared", planned = p.item && !p.item.why, does = [];
+  if (over) says.push("It's over.");
+  else if (p.tape) says.push("It's being recorded.");
+  else if (planned) says.push(p.item.clash ? `It will be recorded, but that's more at once than your provider allows (${shelf.streams}). It starts as soon as a channel is free.` : "It will be recorded.");
+  else if (shared) says.push("It's shared with you, so it can only be watched.");
+  else if (p.part) says.push(`It will be recorded with ${p.part.title || p.part.name}, ${time(p.part.from)} to ${time(p.part.to)}.`);
+  else if (p.item) says.push({ skipped: "You took this one out.", had: "It's recorded already, or comes earlier.", again: "It's a repeat, so it's left out.", same: "It's recorded from another channel." }[p.item.why] || "");
+  if (p.rule && !shared) says.push(p.rule.channel ? "Every episode on this channel is recorded." : "Every episode on any channel is recorded.");
+  const looks = p.rule && !p.item && !p.tape && !over && shelf.looking;
+  if (looks) says.push("Looking in the guide\u2026");
+  if (shelf && !may && !over) says.push("Only the computer that Heparin runs on may record. Its Settings can let others do so.");
+  $("state").textContent = says.join(" ");
+  const button = (text, path, what, done, main) => make("button", { type: "button", class: main && "main", text, onclick: e => take(e.target, path, what, done) });
+  if (may && !over && !shared) {
+    if (p.rule) does.push(button("End the series", "/api/unrule", { id: p.rule.id }, "Ended"));
+    else does.push(button("Every episode", "/api/rule", { title: s[2], channel: c.id }, "The series is on"));
+    if (p.tape) does.push(button("Stop recording", "/api/stop", { id: p.tape.id }, "Stopped"));
+    else if (planned) does.push(button("Don't record", "/api/skip", { key: p.item.key, skip: true }, "Taken out"));
+    else if (p.item) does.push(button("Record it", "/api/skip", { key: p.item.key, skip: false }, "It's planned", true));
+    else if (!p.part && !looks) does.push(button("Record", "/api/record", { channel: c.id, title: s[2], sub: s[3] || "", about: s[4] || "", episode: s[5] || "", from: s[0], to: s[1] }, "It's planned", true));
+  }
+  if (s[0] <= t && !over) does.push(make("a", { class: "button", href: `/#${c.id}`, text: "Watch" }));
+  $("does").replaceChildren(make("button", { text: "Close" }), ...does);
+}
+async function take(button, path, what, done) {
+  for (const b of $("does").querySelectorAll("button")) b.disabled = true;
+  try { await send(path, what); $("wrong").textContent = ""; toast(done); } catch (e) { $("wrong").textContent = first(e.message) + "."; }
+  await plans();
+  if (open) { tell(); const b = $("does").querySelector("button"); if (b) b.focus(); }
+}
+
+/* Keeping up */
+async function plans() {
+  clearTimeout(plans.timer);
+  const was = shelf && JSON.stringify([shelf.planned, shelf.rules, shelf.tapes.map(t => [t.id, t.state])]);
+  try { shelf = await get("/api/recordings"); } catch {}
+  if (shelf) {
+    $("manage").hidden = !shelf.may_change; $("settings").hidden = $("mine").hidden = $("log").hidden = !shelf.may_set;
+    if (was !== JSON.stringify([shelf.planned, shelf.rules, shelf.tapes.map(t => [t.id, t.state])])) { sift(); if (open && $("show").open) tell(); }
+  }
+  plans.timer = setTimeout(() => document.hidden ? (plans.late = true) : plans(), shelf && shelf.looking ? 2000 : 15000);
+}
+async function load() {
+  clearTimeout(load.timer);
+  try {
+    const [a, b] = await Promise.all([get("/api/channels"), get("/api/soon").catch(() => soon)]);
+    channels = a.channels; soon = b; for (const c of channels) c.plain = plain(c.name);
+    groups($("group"), channels); sift();
+  } catch (e) { if (!channels.length) { $("says").hidden = false; $("says").textContent = `The guide can't be loaded: ${e.message}`; } }
+  load.timer = setTimeout(load, channels.length ? 300000 : 5000);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { draw(); if (plans.late) { plans.late = false; plans(); } } });
+setInterval(() => { if (!document.hidden && channels.length) draw(); }, 60000);
+
+/** With the arrow keys from show to show, and past the edge to another time. */
+$("list").addEventListener("keydown", e => {
+  const at = e.target.closest(".airs button"), way = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 }[e.key];
+  if (!at || !way || e.altKey || e.ctrlKey || e.metaKey) return;
+  e.preventDefault();
+  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+    const next = way > 0 ? at.nextElementSibling : at.previousElementSibling;
+    if (next && next.tagName === "BUTTON") { next.focus(); return; }
+    const key = at.closest(".line").dataset.key, was = from;
+    go(from + way * (span() - HALF));
+    if (from === was) return;
+    const all = [...$("list").querySelectorAll(".line")].find(x => x.dataset.key === key), b = all && all.querySelectorAll(".airs button");
+    if (b && b.length) b[way > 0 ? 0 : b.length - 1].focus();
+    return;
+  }
+  const row = at.closest(".line"), x = at.getBoundingClientRect().left + 8, i = +row.dataset.at + way;
+  const other = [...$("list").querySelectorAll(".line")].find(l => +l.dataset.at === i);
+  if (!other) return;
+  const all = [...other.querySelectorAll(".airs button")], b = all.find(z => z.getBoundingClientRect().right > x) || all[all.length - 1];
+  if (b) { b.focus({ preventScroll: true }); b.scrollIntoView({ block: "nearest" }); }
+});
+$("search").addEventListener("input", sift); $("group").addEventListener("change", sift); $("all").addEventListener("change", sift);
+$("earlier").addEventListener("click", () => go(from - span() + HALF)); $("later").addEventListener("click", () => go(from + span() - HALF)); $("today").addEventListener("click", () => go(0));
+$("day").addEventListener("change", () => go(plus(from, +$("day").value - apart(from, now()))));
+$("show").addEventListener("close", () => { if (!$("show").open) open = null; });
+let wide = 0;
+new ResizeObserver(() => { const n = span(); if (n !== wide) { wide = n; if (channels.length) draw(); } }).observe($("list"));
+load(); plans();
+"##
+
+pub const SHOWS_JS: str = r##""use strict";
+/* What the guide says about a show: `[from, to, title, name of the episode, about, episode, again, day, rating, picture, kinds]`. */
+const which = s => [/^S\d/.test(s[5]) && s[5], s[3]].filter(Boolean).join(" ");
+const days = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" }), weekday = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "numeric", day: "numeric" });
+function facts(s, times = true) {
+  const day = s[7] || "";
+  return [times && `${time(s[0])} to ${time(s[1])}`, day.length === 10 && !isNaN(Date.parse(day)) ? `First shown ${days.format(new Date(day))}` : day.slice(0, 4), s[8], s[10]].filter(Boolean).join(" \u00b7 ");
+}
+const poster = s => /^(https?:\/\/|\/art\/)/.test(s[9] || "") && make("img", { src: s[9], alt: "", referrerpolicy: "no-referrer", onerror: e => e.target.remove() });
+function details(s) {
+  return [poster(s), make("div", {}, make("h2", { text: s[2] }), which(s) && make("p", { class: "which", text: which(s) }), make("p", { class: "info", text: facts(s) }), s[4] && make("p", { class: "plot", text: s[4] }))].filter(Boolean);
+}
 "##
 
 pub const COMMON_JS: str = r##""use strict";
@@ -1353,17 +1641,7 @@ function seen() {
 }
 /** What's on the screen now, or nothing if the guide doesn't say. */
 function airs() { const t = seen() / 1000; return told.shows.find(s => s[0] <= t && s[1] > t); }
-const which = s => [/^S\d/.test(s[5]) && s[5], s[3]].filter(Boolean).join(" ");
-const days = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" }), weekday = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "numeric", day: "numeric" });
-function facts(s, times = true) {
-  const day = s[7] || "";
-  return [times && `${time(s[0])} to ${time(s[1])}`, day.length === 10 && !isNaN(Date.parse(day)) ? `First shown ${days.format(new Date(day))}` : day.slice(0, 4), s[8], s[10]].filter(Boolean).join(" \u00b7 ");
-}
-const poster = s => /^(https?:\/\/|\/art\/)/.test(s[9] || "") && make("img", { src: s[9], alt: "", referrerpolicy: "no-referrer", onerror: e => e.target.remove() });
-function details(s) {
-  return [poster(s), make("div", {}, make("h2", { text: s[2] }), which(s) && make("p", { class: "which", text: which(s) }), make("p", { class: "info", text: facts(s) }), s[4] && make("p", { class: "plot", text: s[4] }))].filter(Boolean);
-}
-/** How what's on looks over the picture, as it's chosen in the settings: `amiga`, `satellite`, `hotdog` or `clean`. */
+/** How what's on looks over the picture, as it's chosen in the settings: `amiga`, `satellite`, `hotdog`, `web`, `recorder` or `clean`. */
 let look = "amiga";
 /** The clock on it says when it was on, like the time bar. */
 const hours = () => make("span", { class: "clock" });
@@ -1390,6 +1668,26 @@ const looks = {
       make("div", { class: "title-bar" }, make("i", { class: "system" }), make("span", { class: "station", text: `${c.number} ${c.name}` }), make("i", { class: "least" }), make("i", { class: "most" })),
       make("div", { class: "inside" }, ...all),
       make("div", { class: "strip" }, make("span", { class: "next", text: next ? `${time(next[0])}  ${next[2]}` : "" }), hours()))];
+  },
+  // Like the boxes that put the web on TVs around 2000: slate with golden words, and round corners.
+  web(c, s, next) {
+    const all = s ? details(s) : [make("div", {}, make("h2", { text: c.name }))];
+    if (s) all[all.length - 1].append(make("span", { class: "gone" }, make("i")));
+    return [make("div", { class: "webbox" },
+      make("div", { class: "title-bar" }, make("span", { class: "station", text: `${c.number}  ${c.name}` }), hours()),
+      make("div", { class: "inside" }, ...all),
+      make("div", { class: "strip" }, make("span", { class: "next", text: next ? `Next, at ${time(next[0])}: ${next[2]}` : "" })))];
+  },
+  // Like the first recorders with a hard disk: a green bar with a mark at each quarter, between the times when it begins and ends.
+  recorder(c, s, next) {
+    const all = s ? details(s) : [make("div", {}, make("h2", { text: c.name }))], info = all[all.length - 1].querySelector(".info");
+    if (info) info.textContent = facts(s, false);
+    return [make("div", { class: "recorder" }, ...[
+      make("div", { class: "title-bar" }, make("span", { class: "number", text: c.number }), make("span", { class: "station", text: c.name }), hours()),
+      make("div", { class: "inside" }, ...all),
+      s && make("div", { class: "track" }, make("span", { text: time(s[0]) }), make("span", { class: "gone" }, make("i")), make("span", { text: time(s[1]) })),
+      next && make("p", { class: "next", text: `${time(next[0])}  ${next[2]}` }),
+    ].filter(Boolean))];
   },
   satellite(c, s, next) {
     const words = s ? [make("h2", { text: s[2] }), which(s) && make("p", { class: "which", text: which(s) }), facts(s, false) && make("p", { class: "info", text: facts(s, false) }), s[4] && make("p", { class: "plot", text: s[4] })] : [make("h2", { text: c.name })];
@@ -1797,14 +2095,14 @@ const lines = text => text.split("\n").map(s => s.trim()).filter(Boolean);
 /** What's in the fields. */
 function read() {
   // What has a page of its own stays as it is.
-  const s = { ...kept, playlist: $("playlist").value.trim(), recordings: $("recordings").value.trim(), guide_music: $("guide_music").value.trim(), look: $("look").value };
+  const s = { ...kept, playlist: $("playlist").value.trim(), recordings: $("recordings").value.trim(), guide_music: $("guide_music").value.trim(), look: $("look").value, guide_look: $("guide_look").value };
   for (const [k, id] of Object.entries(lists)) s[k] = lines($(id).value);
   for (const [k, id] of Object.entries(numbers)) s[k] = $(id).valueAsNumber;
   for (const [k, id] of Object.entries(checks)) s[k] = $(id).checked;
   return s;
 }
 function fill(s) {
-  $("playlist").value = s.playlist; $("recordings").value = s.recordings; $("guide_music").value = s.guide_music; $("look").value = s.look;
+  $("playlist").value = s.playlist; $("recordings").value = s.recordings; $("guide_music").value = s.guide_music; $("look").value = s.look; $("guide_look").value = s.guide_look;
   for (const [k, id] of Object.entries(lists)) { $(id).value = s[k].join("\n"); $(id).rows = Math.min(8, Math.max(2, s[k].length + 1)); }
   for (const [k, id] of Object.entries(numbers)) $(id).value = s[k];
   for (const [k, id] of Object.entries(checks)) $(id).checked = s[k];
@@ -1816,7 +2114,7 @@ const dirty = () => kept !== null && !same(read(), kept);
 function changed() {
   const d = dirty();
   $("save").disabled = $("undo").disabled = !d;
-  $("manage").disabled = !$("network").checked; $("guide_music").disabled = $("guide_picture").disabled = !$("guide_channel").checked;
+  $("manage").disabled = !$("network").checked; $("guide_music").disabled = $("guide_picture").disabled = $("guide_look").disabled = !$("guide_channel").checked;
   if (d) say("");
 }
 function say(text, wrong) { $("says").textContent = text; $("says").classList.toggle("wrong", !!wrong); }
@@ -2894,11 +3192,11 @@ code { font: .875rem/1.4 ui-monospace, Menlo, Consolas, monospace; overflow-wrap
 .card .title-bar .station { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .card .inside { display: flex; }
 .card .inside > div { min-width: 0; flex: 1; }
-.card:is([data-look=amiga], [data-look=satellite], [data-look=hotdog]) > div { min-width: 0; flex: 1; }
+.card:not([data-look=clean]) > div { min-width: 0; flex: 1; }
 /* While the controls are there it waits, or sits right above them if someone asked for it. */
 .screen:is(.stirred, :has(.controls:focus-within)) .card { bottom: var(--low); }
 .screen:is(.stirred, :has(.controls:focus-within)) .card:not(.more) { opacity: 0; }
-.screen:is(.stirred, :has(.controls:focus-within)) .card:is([data-look=amiga], [data-look=hotdog], [data-look=clean]) { padding-bottom: 8px; }
+.screen:is(.stirred, :has(.controls:focus-within)) .card:not([data-look=satellite]) { padding-bottom: 8px; }
 /* In full screen the controls take one row if they fit. */
 .controls #info { display: none; }
 .screen:fullscreen #info { display: inline-block; }
@@ -2982,6 +3280,40 @@ code { font: .875rem/1.4 ui-monospace, Menlo, Consolas, monospace; overflow-wrap
 .hotdog .strip { display: flex; gap: 1em; padding: .3em .75em; border-width: var(--dot); background: #ff0; color: #000; }
 .hotdog .next { flex: 1; min-width: 0; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 .hotdog .clock { margin-left: auto; }
+/* Like the boxes that put the web on TVs around 2000 */
+.card:is([data-look=web], [data-look=recorder]) { justify-content: center; padding: 0 max(4vw, 12px) max(4vh, 12px); font-size: clamp(.875rem, 1.05vw, 2rem); line-height: 1.35; }
+.card[data-look=web] { font-family: Arial, Helvetica, sans-serif; }
+.card :is(.webbox, .recorder) { max-width: 46em; overflow: hidden; }
+.card.more :is(.webbox, .recorder) { max-width: 64em; }
+.card .webbox { background: linear-gradient(#465778, #222a3e); border: 2px solid; border-color: #8c9cbc #10141f #10141f #8c9cbc; border-radius: 1.1em; }
+.webbox .title-bar { gap: 1em; padding: .35em 1.1em; background: #1e2538; border-bottom: 2px solid #f8c848; font-weight: 700; }
+.webbox .station { flex: 1; color: #f8c848; text-shadow: 1px 1px #000; }
+.webbox .inside { gap: 1em; padding: .7em 1.1em; }
+.webbox img { align-self: flex-start; border: 3px solid #f8c848; border-radius: .5em; }
+.webbox h2 { text-shadow: 2px 2px rgb(0 0 0 / .55); }
+.webbox .which { font-weight: 700; }
+.webbox .info { color: #b8c4d8; }
+.webbox .gone { display: block; height: .7em; margin-top: .6em; border: 1px solid #10141f; border-radius: 1em; background: #141a28; }
+.webbox .gone i { border-radius: 1em; background: linear-gradient(#ffe08a, #d89a1c); }
+.webbox .strip { display: flex; padding: .3em 1.1em .35em; background: #1e2538; color: #d5deee; }
+.webbox .strip:not(:has(.next:not(:empty))) { display: none; }
+:is(.webbox, .recorder) .next { min-width: 0; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+/* Like the first recorders with a hard disk */
+.card[data-look=recorder] { font-family: ui-rounded, "Trebuchet MS", Verdana, sans-serif; }
+.card .recorder { padding: .6em 1.1em .7em; background: linear-gradient(170deg, rgb(74 60 168 / .96), rgb(20 24 84 / .96) 60%, rgb(14 60 92 / .96)); border: 2px solid #96a0f0; border-radius: 1.1em; }
+.recorder .title-bar { gap: .7em; font-weight: 700; }
+.recorder .number { padding: 0 .6em; border-radius: 1em; background: #ffe060; color: #18144a; }
+.recorder .clock { margin-left: auto; }
+.recorder .inside { gap: 1em; padding: .4em 0 .6em; }
+.recorder img { align-self: flex-start; border: 2px solid #96a0f0; border-radius: .4em; }
+.recorder h2 { color: #ffe060; }
+.recorder .which { font-weight: 700; }
+.recorder .info { color: #ced0f6; }
+.recorder .track { display: flex; align-items: center; gap: .7em; font-size: .9em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.recorder .gone { display: block; flex: 1; position: relative; height: 1.1em; border: 2px solid #fff; border-radius: .3em; background: #0e0a28; }
+.recorder .gone i { border-radius: 0; background: linear-gradient(#7be08c, #1f9a45); border-right: 3px solid #fff; box-sizing: border-box; }
+.recorder .gone::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(90deg, transparent 0 calc(25% - 1px), rgb(255 255 255 / .8) calc(25% - 1px) 25%); }
+.recorder .next { margin: .5em 0 0; color: #ced0f6; }
 @media (prefers-reduced-motion: reduce) { .card { transition: none; } }
 .shows { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
 .shows li { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr); gap: 12px; color: var(--soft); }
@@ -3024,7 +3356,7 @@ code { font: .875rem/1.4 ui-monospace, Menlo, Consolas, monospace; overflow-wrap
   .card[data-look=clean] { padding: 32px 16px 12px; }
   .card .plot { -webkit-line-clamp: 2; }
   .card.more img { width: 56px; }
-  .card :is(.window .next, .cells) { display: none; }
+  .card :is(.window .next, .recorder .next, .webbox .strip, .cells) { display: none; }
   .find { grid-template-columns: 1fr; }
 }
 
@@ -3371,6 +3703,47 @@ main.category ~ .toast, .mine ~ .toast { bottom: 84px; }
 .settings .slot .tagbar, .settings .slot .adds, .settings .fieldsend { display: flex; }
 /* A long choice in a menu doesn't make the form wider than a phone. */
 .settings .own .folder, .settings .own details, .settings .own .slots, .settings .own .slot { grid-template-columns: minmax(0, 1fr); }
+
+/* The guide */
+.manage main.tvguide { max-width: 1600px; --who: 220px; }
+.tvguide .bar { margin: 0 0 12px; }
+.tvguide .bar h1 { margin-right: 12px; }
+.tvguide .bar input[type=search] { flex: 1 1 200px; }
+.tvguide #hits { margin-bottom: 16px; }
+.ruler { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; background: var(--back); padding: 8px 0; border-bottom: 1px solid var(--line); }
+.ruler .row { flex: 0 0 var(--who); flex-wrap: nowrap; gap: 4px; padding-right: 8px; min-width: 0; }
+.ruler .row select { flex: 1; min-width: 0; padding: 0 4px; }
+.ruler .row button { padding: 0 10px; }
+.ticks { flex: 1; display: flex; min-width: 0; }
+.ticks span { flex: 1 1 0; min-width: 0; padding-left: 8px; border-left: 1px solid var(--line); font-size: .875rem; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tvguide .list { border-radius: 0 0 10px 10px; border-top: 0; }
+.line { position: absolute; left: 0; right: 0; height: 60px; display: flex; border-bottom: 1px solid var(--line); }
+.who { flex: 0 0 var(--who); min-width: 0; display: flex; gap: 10px; align-items: center; padding: 0 8px 0 10px; color: inherit; text-decoration: none; }
+@media (hover: hover) { .who:hover { background: var(--press); } }
+.who .number { color: var(--soft); font-size: .8125rem; font-variant-numeric: tabular-nums; }
+.airs { flex: 1; position: relative; min-width: 0; overflow: hidden; }
+.airs p { padding: 18px 10px; color: var(--soft); font-size: .9375rem; }
+.airs button { position: absolute; top: 3px; bottom: 3px; min-height: 0; padding: 0 10px; border: 0; border-radius: 6px; background: var(--back); box-shadow: inset 0 0 0 1px var(--line); display: grid; align-content: center; text-align: left; overflow: hidden; border-right: 3px solid transparent; background-clip: padding-box; }
+.airs button > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.airs b { font-weight: 500; font-size: .9375rem; }
+.airs small { color: var(--soft); }
+.airs .airing { background-color: var(--press); }
+.airs .airing b { font-weight: 600; }
+.airs :is(.planned, .taping) { background-color: var(--tint); box-shadow: inset 0 0 0 1px var(--main); }
+.airs :is(.planned, .taping) b::before { content: ""; display: inline-block; width: .6em; height: .6em; margin-right: .45em; border-radius: 50%; border: 2px solid var(--main); box-sizing: border-box; }
+.airs .taping b::before { background: var(--main); }
+.airs button:focus-visible { outline-offset: -3px; }
+.airs .early { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.airs .late { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.airs .at { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--main); pointer-events: none; }
+.about-show { display: flex; gap: 16px; align-items: flex-start; }
+.about-show > div { min-width: 0; flex: 1; display: grid; gap: 6px; }
+.about-show img { width: 110px; border-radius: 8px; flex: none; }
+.about-show .which { font-weight: 600; }
+.about-show .info, #state { color: var(--soft); font-size: .9375rem; }
+#state:empty { display: none; }
+@media (max-width: 900px) { .manage main.tvguide { --who: 150px; } .who .logo { display: none; } .ruler { flex-wrap: wrap; gap: 8px 0; } .ruler .row { flex: 1 0 100%; padding: 0; } .ruler .row select { flex: 0 1 220px; } .ticks { margin-left: var(--who); } }
+@media (max-width: 560px) { .manage main.tvguide { --who: 96px; padding-inline: 8px; } .who { padding: 0 6px; font-size: .875rem; } .airs button { padding: 0 7px; } .ticks span { padding-left: 5px; font-size: .8125rem; } .about-show img { width: 76px; } #does { justify-content: stretch; } #does > * { flex: 1 1 40%; justify-content: center; } }
 "##
 
 pub const MANIFEST: str = r##"{ "name": "Heparin", "short_name": "Heparin", "start_url": "/", "display": "standalone", "background_color": "#101216", "theme_color": "#101216", "icons": [{ "src": "/icon.png", "sizes": "180x180", "type": "image/png" }] }

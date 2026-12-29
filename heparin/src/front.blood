@@ -900,6 +900,12 @@ fn Front.reply(mut f: Front, mut c: Client, now: u64) needs { std.sys.Fs, std.sy
         page(mut c, "text/javascript", heparin.web.TITLES_JS, head_only)
     } else if path == "/settings" {
         page(mut c, "text/html", heparin.web.SETTINGS, head_only)
+    } else if path == "/guide" {
+        page(mut c, "text/html", heparin.web.GUIDE, head_only)
+    } else if path == "/guide.js" {
+        page(mut c, "text/javascript", heparin.web.GUIDE_JS, head_only)
+    } else if path == "/shows.js" {
+        page(mut c, "text/javascript", heparin.web.SHOWS_JS, head_only)
     } else if path == "/recordings" {
         page(mut c, "text/html", heparin.web.RECORDINGS, head_only)
     } else if path == "/recordings.js" {
@@ -1385,7 +1391,7 @@ fn Front.tell(mut f: Front) needs { std.sys.Fs } {
     if f.settings.guide_channel && f.settings.guide_picture { for i in 0..f.runs.len() { if !f.runs[i].web && !heparin.folders.is_made(f.runs[i].id) { on.push(f.runs[i].id.clone()) } } }
     let l = heparin.lineup.Lineup {}
     heparin.folders.join(mut l, f.settings.folders)
-    let text = std.json.encode(heparin.board.Said { running: on, folders: l.channels })
+    let text = std.json.encode(heparin.board.Said { running: on, folders: l.channels, look: f.settings.guide_look.clone() })
     if text == f.told { return }
     f.told = text
     try { std.sys.Fs.write_atomic("${f.folder}/running.json", std.bytes.of_str(f.told))? } catch { std.sys.IoError { .. } => () }

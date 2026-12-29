@@ -1,4 +1,4 @@
-/// What the guide channel shows, in the style of an Amiga from 1987: the time, something that's on now, and below it all channels going by with what's on in the
+/// What the guide channel shows, in the style of an Amiga from 1987 or in another look of `heparin.canvas`: the time, something that's on now, and below it all channels going by with what's on in the
 /// next hour and a half. It's drawn from the files that `heparin.refresh` keeps, and looks after them, so changes show soon.
 namespace heparin.board
 
@@ -86,11 +86,12 @@ pub struct Board {
     /// The channel that a live picture is wanted of, or nothing, and that picture.
     wants: str = "",
     photo: Vec<heparin.canvas.Shown> = [],
+    look: heparin.canvas.Look = .Amiga,
 }
 
 /// What the main program says in `running.json`.
 @derive(std.Json)
-pub struct Said { running: Vec<str> = [], folders: Vec<heparin.lineup.Channel> = [] }
+pub struct Said { running: Vec<str> = [], folders: Vec<heparin.lineup.Channel> = [], look: str = "amiga" }
 
 /// Whether there can be a picture of a channel without asking the provider for it.
 fn Board.is_seen(b: Board, id: str) -> bool { if id.starts_with("own-") { return true }; for r in b.running { if r == id { return true } }; false }
@@ -121,6 +122,8 @@ fn written(path: str) -> i64 needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?
 fn Board.look(mut b: Board) needs { std.sys.Fs } {
     let said = try { std.json.decode<Said>(std.sys.Fs.read_text("${b.folder}/running.json")?)? } catch { _ => Said {} }
     b.running = said.running.clone()
+    let look = heparin.canvas.look_of(said.look)
+    if look != b.look { b.look = look; b.tiles = Map.new<u64, heparin.canvas.Shown>(); b.top_at = 0 }
     if std.json.encode(said.folders) != std.json.encode(b.folders) { b.folders = said.folders.clone(); b.written.clear() }
     let now: Vec<i64> = []
     for name in ["channels.json", "edits.json", "shows.json"] { now.push(written("${b.folder}/$name")) }
@@ -208,18 +211,18 @@ fn Board.place(b: Board, t: i64) -> u64 {
 
 /// One channel: its number and name, and what it shows.
 fn Board.row(b: Board, n: u64, now: i64) -> heparin.canvas.Canvas needs { std.sys.Fs } {
-    let c = heparin.canvas.new(WIDE, ROW, heparin.canvas.NIGHT)
+    let c = heparin.canvas.new(WIDE, ROW, heparin.canvas.NIGHT, b.look)
     if n == b.rows.len() {
         // Between the last channel and the first.
         c.copper(0, ROW - 2)
         let text = if b.rows.len() == 0 { "There are no channels yet" } else { "${count(b.rows.len())} on Heparin" }
-        c.write(b.letters, (WIDE - b.letters.width(text)) / 2, 13, text, heparin.canvas.NIGHT)
+        c.write(b.letters, (WIDE - b.letters.width(text)) / 2, 13, text, heparin.canvas.TIMES)
         return c
     }
     let r = Row { number: b.rows[n].number.clone(), name: b.rows[n].name.clone(), guide: b.rows[n].guide.clone() }
-    c.box(0, 0, NAME - 2, ROW - 2, heparin.canvas.WHITE)
-    c.write(b.letters, 8, 4, r.number, heparin.canvas.NIGHT)
-    c.write(b.letters, 8, 22, b.letters.fit(r.name, NAME - 12), heparin.canvas.BLUE)
+    if b.look == .Web || b.look == .Recorder { c.framed(0, 0, NAME - 2, ROW - 2, heparin.canvas.PLATE, heparin.canvas.PLATE) } else { c.box(0, 0, NAME - 2, ROW - 2, heparin.canvas.PLATE) }
+    c.write(b.letters, 8, 4, r.number, heparin.canvas.NUMBER)
+    c.write(b.letters, 8, 22, b.letters.fit(r.name, NAME - 12), heparin.canvas.NAME)
     let end = b.window + HALF_HOUR * 3
     let done = b.window
     let list = b.shows(r.guide, b.window, end)
@@ -239,13 +242,14 @@ fn Board.row(b: Board, n: u64, now: i64) -> heparin.canvas.Canvas needs { std.sy
         let wide = stop - x
         if wide < 4 { continue }
         let on = s.from <= now && s.to > now
-        if on { c.framed(x, 0, wide - 2, ROW - 2, heparin.canvas.BLUE, heparin.canvas.WHITE) } else { c.framed(x, 0, wide - 2, ROW - 2, heparin.canvas.DEEP, heparin.canvas.EDGE) }
+        if on { c.framed(x, 0, wide - 2, ROW - 2, heparin.canvas.BLUE, heparin.canvas.FRAME) } else { c.framed(x, 0, wide - 2, ROW - 2, heparin.canvas.DEEP, heparin.canvas.EDGE) }
         let (early, late) = (s.from < b.window, s.to > end)
         let left: u64 = if early { 18 } else { 8 }
         let right: u64 = if late { 16 } else { 6 }
         if wide < 40 { continue }
-        if early { c.arrow(x + 6, 13, true, heparin.canvas.ORANGE) }
-        if late { c.arrow(stop - 15, 13, false, heparin.canvas.ORANGE) }
+        let arrow = if on { heparin.canvas.ORANGE } else { heparin.canvas.ARROW }
+        if early { c.arrow(x + 6, 13, true, arrow) }
+        if late { c.arrow(stop - 15, 13, false, arrow) }
         if wide > left + right + heparin.letters.CELL * 5 { b.words(mut c, x + left, wide - left - right, s.title, if on { heparin.canvas.WHITE } else { heparin.canvas.PALE }) }
         if s.to >= end { break }
     }
@@ -290,13 +294,13 @@ fn Board.feature(mut b: Board, now: i64) needs { std.sys.Fs } {
 
 /// What stays on top: the time, something that's on now, and the times above the channels.
 fn Board.head(b: Board, now: i64) -> heparin.canvas.Canvas needs { std.sys.Clock } {
-    let c = heparin.canvas.new(WIDE, TOP, heparin.canvas.NIGHT)
+    let c = heparin.canvas.new(WIDE, TOP, heparin.canvas.NIGHT, b.look)
     let l = b.letters
     // The sky, and the bar at the top of the screen.
     for y in 0..TOP { c.box(0, y, WIDE, 1, heparin.canvas.SKY + (y * heparin.canvas.STEPS / TOP).to_u8()) }
-    c.box(0, 0, WIDE, heparin.canvas.BAR, heparin.canvas.WHITE)
-    c.write(l, 8, 2, "Heparin release ${heparin.VERSION}.  ${count(b.rows.len())}", heparin.canvas.BLUE)
-    c.order(WIDE - 46, 0)
+    c.box(0, 0, WIDE, heparin.canvas.BAR, heparin.canvas.HEAD)
+    c.write(l, 8, 2, "${if b.look == .Amiga { "Heparin release ${heparin.VERSION}." } else { "Heparin ${heparin.VERSION}" }}  ${count(b.rows.len())}", heparin.canvas.HEADING)
+    c.order(WIDE - (if b.look == .HotDog { 38 } else { 46 }), 0)
 
     let t = moment(now)
     c.window(l, EDGE, WINDOWS, CLOCK, TALL, "Clock")
@@ -323,7 +327,9 @@ fn Board.head(b: Board, now: i64) -> heparin.canvas.Canvas needs { std.sys.Clock
         let (from, y) = if seen { (x, 104u64) } else { (x + l.width(when) + 12, 82u64) }
         let long = x + room - from
         if s.from > 0 { c.framed(from, y, long, 14, heparin.canvas.BLUE, heparin.canvas.WHITE) }
-        if s.from > 0 { c.box(from + 2, y + 2, ((long - 4).to_i64() * std.num.clamp(now - s.from, 0, s.to - s.from) / std.num.max(s.to - s.from, 1)).to_u64(), 10, heparin.canvas.ORANGE) }
+        if s.from > 0 { c.box(from + 2, y + 2, ((long - 4).to_i64() * std.num.clamp(now - s.from, 0, s.to - s.from) / std.num.max(s.to - s.from, 1)).to_u64(), 10, heparin.canvas.DONE) }
+        // A recorder's bar has a mark at each quarter.
+        if s.from > 0 && b.look == .Recorder { for i in 1..4u64 { c.box(from + long * i / 4, y + 2, 1, 10, heparin.canvas.WHITE) } }
         let lines = if seen { [] } else { l.wrap(s.about, room, 2) }
         for i in 0..lines.len() { c.write(l, x, 100 + i * heparin.letters.LINE, lines[i], heparin.canvas.WHITE) }
     } else {
@@ -338,10 +344,10 @@ fn Board.head(b: Board, now: i64) -> heparin.canvas.Canvas needs { std.sys.Clock
     let high = TOP - BAR
     c.copper(high, BAR - 2)
     c.box(0, TOP - 2, WIDE, 2, heparin.canvas.NIGHT)
-    c.write(l, 8, high + 3, "Channel", heparin.canvas.NIGHT)
+    c.write(l, 8, high + 3, "Channel", heparin.canvas.TIMES)
     for i in 0..3u64 {
         c.box(NAME + i * HALF - 2, high, 2, BAR, heparin.canvas.NIGHT)
-        c.write(l, NAME + i * HALF + 8, high + 3, b.time(b.window + i.to_i64() * HALF_HOUR), heparin.canvas.NIGHT)
+        c.write(l, NAME + i * HALF + 8, high + 3, b.time(b.window + i.to_i64() * HALF_HOUR), heparin.canvas.TIMES)
     }
     c
 }
@@ -385,7 +391,7 @@ pub fn Board.picture(mut b: Board, ms: i64, mut out: std.bytes.Bytes) needs { st
             y += high
         }
     }
-    b.drop.picture(ms).shown().onto(mut out, start, WIDE, HIGH, DROP, WINDOWS + heparin.canvas.BAR, heparin.drop.WIDE)
+    b.drop.picture(ms, b.look).shown().onto(mut out, start, WIDE, HIGH, DROP, WINDOWS + heparin.canvas.BAR, heparin.drop.WIDE)
     if b.photo.len() > 0 { b.photo[0].onto(mut out, start, WIDE, HIGH, PHOTO.0, PHOTO.1, PHOTO_WIDE) }
     b.count += 1
     if rows > SHORT || b.count % 2 == 0 { b.at += 1 }
@@ -407,5 +413,15 @@ test "times on the board" {
         let out = std.bytes.Bytes.new()
         for i in 0..100i64 { out.clear(); b.picture(noon * 1000 + i * 33, mut out) }
         assert out.len() == WIDE * HIGH * 6
+        // In another look too, and it differs.
+        let was = out.clone()
+        b.look = .HotDog
+        b.top_at = 0
+        b.tiles = Map.new<u64, heparin.canvas.Shown>()
+        out.clear()
+        b.picture(noon * 1000, mut out)
+        let other: u64 = 0
+        for i in 0..was.len() { if out.byte(i) != was.byte(i) { other += 1 } }
+        assert out.len() == was.len() && other > was.len() / 4
     }
 }

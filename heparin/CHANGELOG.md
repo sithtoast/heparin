@@ -2,6 +2,14 @@
 
 What's new in each version of Heparin and its app, newest first. Both have the same number.
 
+## 0.17.0 (2026-12-28)
+
+- New: a **Guide** page with all channels by time, up to two weeks ahead. Choose a show to read what it's about, and record it or every episode of it. What's planned is marked, and can be taken out there too.
+- New: the same guide in the app for iPhone, iPad and Apple TV, with recording. For that, **Let them change channels and recordings** has to be on in the settings.
+- New: the guide channel can have another look, chosen on the Settings page: **Hot Dog Stand**, **Satellite box** or one of the two new ones. It changes while someone watches.
+- New: two looks, also for what's on over the picture: **Web on TV**, like the boxes that put the web on TVs around 2000, and **Early recorder**, like the first recorders with a hard disk.
+- Fixed: on Apple TV, what a show is about could end after one line.
+
 ## 0.16.0 (2026-12-28)
 
 - New: **Hot Dog Stand**, a fourth look for what's on over the picture, in the red, yellow and black of Windows 3.1. It's in the browser and the Apple TV app, and is chosen on the Settings page.

@@ -112,9 +112,13 @@ try:
         g = json.loads(s.get("/api/settings")[1]); post("/api/settings", {"mark": g["mark"], "settings": {**g["settings"], "look": "hotdog"}})
         check(wait(lambda: chosen() == "hotdog", 10), "Hot Dog Stand", chosen())
         g = json.loads(s.get("/api/settings")[1])
-        try: post("/api/settings", {"mark": g["mark"], "settings": {**g["settings"], "look": "pink"}}); no = False
-        except urllib.error.HTTPError as e: no = e.code == 400
-        check(no and chosen() == "hotdog", "one that there isn't")
+        for bad_one in ({"look": "pink"}, {"guide_look": "clean"}):
+            try: post("/api/settings", {"mark": g["mark"], "settings": {**g["settings"], **bad_one}}); no = False
+            except urllib.error.HTTPError as e: no = e.code == 400
+            check(no and chosen() == "hotdog", "one that there isn't")
+        for new in ("web", "recorder"):
+            g = json.loads(s.get("/api/settings")[1]); post("/api/settings", {"mark": g["mark"], "settings": {**g["settings"], "look": new}})
+            check(wait(lambda: chosen() == new, 10), "the look " + new, chosen())
     check(TOKEN.encode() not in b"".join(s.get(u)[1] for u in ("/status", "/api/soon", "/guide.xml", "/api/shows/" + ch["Toons"]["id"], "/api/log")), "the token is in none of it")
     if STAY: print(f"http://127.0.0.1:{s.port}/#{ch['Toons']['id']}", {k: v["id"] for k, v in ch.items()}, flush=True); time.sleep(3600)
 finally:

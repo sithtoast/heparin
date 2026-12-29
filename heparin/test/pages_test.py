@@ -56,6 +56,7 @@ try:
             check(ask(s, "/api/edit", e, host=own)[0] == 403 and not far["may_change"] and "report" not in far and len(far["channels"]) == len(kept), "others at home may watch, not change", own)
             check(ask(s, "/", host=own)[0] == 200, "and get the page")
         check(shown() == kept, "and nothing changed by all that")
+        g = ask(s, "/guide"); check(g[0] == 200 and all(ask(s, x)[0] == 200 for x in re.findall(r'src="(/[^"]+)"', g[1])) and all('href="/guide"' in ask(s, x)[1] for x in ("/", "/recordings", "/channels", "/mine", "/settings", "/log")), "the guide page and what it needs, and the way there")
         h = urllib.request.urlopen(f"http://127.0.0.1:{s.port}/").headers; check("script-src 'self'" in h["Content-Security-Policy"] and h["X-Content-Type-Options"] == "nosniff", "pages load no scripts from elsewhere")
 
     elif PART == "streams":

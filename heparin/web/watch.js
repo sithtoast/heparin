@@ -461,17 +461,7 @@ function seen() {
 }
 /** What's on the screen now, or nothing if the guide doesn't say. */
 function airs() { const t = seen() / 1000; return told.shows.find(s => s[0] <= t && s[1] > t); }
-const which = s => [/^S\d/.test(s[5]) && s[5], s[3]].filter(Boolean).join(" ");
-const days = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" }), weekday = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "numeric", day: "numeric" });
-function facts(s, times = true) {
-  const day = s[7] || "";
-  return [times && `${time(s[0])} to ${time(s[1])}`, day.length === 10 && !isNaN(Date.parse(day)) ? `First shown ${days.format(new Date(day))}` : day.slice(0, 4), s[8], s[10]].filter(Boolean).join(" \u00b7 ");
-}
-const poster = s => /^(https?:\/\/|\/art\/)/.test(s[9] || "") && make("img", { src: s[9], alt: "", referrerpolicy: "no-referrer", onerror: e => e.target.remove() });
-function details(s) {
-  return [poster(s), make("div", {}, make("h2", { text: s[2] }), which(s) && make("p", { class: "which", text: which(s) }), make("p", { class: "info", text: facts(s) }), s[4] && make("p", { class: "plot", text: s[4] }))].filter(Boolean);
-}
-/** How what's on looks over the picture, as it's chosen in the settings: `amiga`, `satellite`, `hotdog` or `clean`. */
+/** How what's on looks over the picture, as it's chosen in the settings: `amiga`, `satellite`, `hotdog`, `web`, `recorder` or `clean`. */
 let look = "amiga";
 /** The clock on it says when it was on, like the time bar. */
 const hours = () => make("span", { class: "clock" });
@@ -498,6 +488,26 @@ const looks = {
       make("div", { class: "title-bar" }, make("i", { class: "system" }), make("span", { class: "station", text: `${c.number} ${c.name}` }), make("i", { class: "least" }), make("i", { class: "most" })),
       make("div", { class: "inside" }, ...all),
       make("div", { class: "strip" }, make("span", { class: "next", text: next ? `${time(next[0])}  ${next[2]}` : "" }), hours()))];
+  },
+  // Like the boxes that put the web on TVs around 2000: slate with golden words, and round corners.
+  web(c, s, next) {
+    const all = s ? details(s) : [make("div", {}, make("h2", { text: c.name }))];
+    if (s) all[all.length - 1].append(make("span", { class: "gone" }, make("i")));
+    return [make("div", { class: "webbox" },
+      make("div", { class: "title-bar" }, make("span", { class: "station", text: `${c.number}  ${c.name}` }), hours()),
+      make("div", { class: "inside" }, ...all),
+      make("div", { class: "strip" }, make("span", { class: "next", text: next ? `Next, at ${time(next[0])}: ${next[2]}` : "" })))];
+  },
+  // Like the first recorders with a hard disk: a green bar with a mark at each quarter, between the times when it begins and ends.
+  recorder(c, s, next) {
+    const all = s ? details(s) : [make("div", {}, make("h2", { text: c.name }))], info = all[all.length - 1].querySelector(".info");
+    if (info) info.textContent = facts(s, false);
+    return [make("div", { class: "recorder" }, ...[
+      make("div", { class: "title-bar" }, make("span", { class: "number", text: c.number }), make("span", { class: "station", text: c.name }), hours()),
+      make("div", { class: "inside" }, ...all),
+      s && make("div", { class: "track" }, make("span", { text: time(s[0]) }), make("span", { class: "gone" }, make("i")), make("span", { text: time(s[1]) })),
+      next && make("p", { class: "next", text: `${time(next[0])}  ${next[2]}` }),
+    ].filter(Boolean))];
   },
   satellite(c, s, next) {
     const words = s ? [make("h2", { text: s[2] }), which(s) && make("p", { class: "which", text: which(s) }), facts(s, false) && make("p", { class: "info", text: facts(s, false) }), s[4] && make("p", { class: "plot", text: s[4] })] : [make("h2", { text: c.name })];

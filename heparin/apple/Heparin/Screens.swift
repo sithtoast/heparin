@@ -80,7 +80,7 @@ struct RecordingList: View {
                 }.buttonStyle(.plain)
             }
             .listStyle(.plain)
-            .overlay { if server.recordings.isEmpty { Nothing(loaded: server.loaded, trouble: server.trouble, text: "There are no recordings yet. Plan them in a browser, on Heparin's Recordings page.") } }
+            .overlay { if server.recordings.isEmpty { Nothing(loaded: server.loaded, trouble: server.trouble, text: "There are no recordings yet. Choose what to record in the Guide.") } }
             .navigationTitle("Recordings")
             .refreshable { await server.load() }
         }

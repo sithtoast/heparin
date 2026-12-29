@@ -23,6 +23,8 @@ To try the pages without a provider, `python3 heparin/test/demo.py` makes up som
 
 Below the picture it says [which episode is on](#what-it-says-about-shows). In full screen a small panel says it over the picture for some seconds when something begins. **Info** or the `i` key brings it up at any time, with what it's about, and puts it away again.
 
+**Guide** has all channels by time, up to two weeks ahead as far as your guide goes. Choose a show to read what it's about, and to record it or every episode. What's planned has a ring, and what's being recorded a dot. The arrow keys go from show to show, and the search finds what's on in the next hours.
+
 **Recordings** has what's recorded, what's being recorded and what's coming up. See [below](#recording). The Watch page has a Record button too.
 
 **Channels** is for this computer only, unless `manage_from_network` is on. There you can:
@@ -59,9 +61,10 @@ They're in [`tv.json`](tv.json). The Settings page changes them, or you can do i
 | `before`, `after` | Minutes to record before and after a show from the guide. Normally 1 and 3 |
 | `keep_free` | Recording stops when fewer gigabytes than this are free, and less is kept to go back. Normally 10 |
 | `guide_channel` | `false` leaves out the guide channel |
+| `guide_look` | How the guide channel looks: `amiga`, `satellite`, `hotdog`, `web` or `recorder` |
 | `guide_music` | A folder with MP3 files to play on it. Without one it's silent |
 | `guide_picture` | `false` leaves out the live picture on it |
-| `look` | How [what's on](#what-it-says-about-shows) is shown over the picture: `amiga`, `satellite`, `hotdog` or `clean` |
+| `look` | How [what's on](#what-it-says-about-shows) is shown over the picture: `amiga`, `satellite`, `hotdog`, `web`, `recorder` or `clean` |
 | `folders` | Folders with films that are [channels](#channels-from-folders), each with `path`, `name`, `number`, `shuffle` for no particular order, and `turns` for shows that take turns, with `run` episodes of each in a row. With both, the turns come in another order each round. Also `more` folders, `slots` with [blocks](#channels-from-folders) (`show`, or `name` and `shows` with their own `order` and `run`; `days`, `start` and `length` in minutes, `only`), `every` for round starting times, `trailers` for the folder with ads, `breaks` and `break_length` in minutes, `logo`, and `corner` to show that in the picture |
 | `library` | Folders with your films and shows, to look for [suggestions](#suggestions) |
 | `plex`, `plex_token` | The address of your Plex server, and what it lets Heparin in with. [Signing in](#plex) fills them in |
@@ -81,6 +84,7 @@ Channel 0, "Guide", shows what's on: the time, something that's on now, and all 
 - Every other thing on top has a live picture, if there can be one without another stream from the provider: of channels made of folders, and of those that someone is watching anyway. `src/peek.blood` makes it. It can be turned off (`guide_picture`).
 - Channels without listings are left out, unless none has any. Those that are hidden on the Channels page are, too.
 - Its name and number can be changed on the Channels page, and it can be turned off on the Settings page.
+- It can look like something other than an Amiga (`guide_look`): a satellite box, Windows 3.1 in its Hot Dog Stand colors, a box for the web on TV, or an early recorder. That changes at once, also while someone watches.
 - Its clock can be some seconds off, as players hold back every channel a little.
 - It knows the letters of Western and Central Europe. Others show as boxes.
 
@@ -184,14 +188,14 @@ When there's less than `keep_free` on the disk, only the last minute or so is ke
 `network` has to be on, and they have to be at home, on the same network.
 
 - **In the browser**: open the address that the Settings page shows. On an iPhone or iPad, Share > Add to Home Screen gives it an icon. This has all the pages that others may use.
-- **The app** for iPhone, iPad and Apple TV is in [`apple`](apple). It plays with the system's own player, with its time bar, AirPlay and, where the device has it, the small window. It finds this computer by itself and plays channels and recordings. Settings are changed in a browser.
+- **The app** for iPhone, iPad and Apple TV is in [`apple`](apple). It plays with the system's own player, with its time bar, AirPlay and, where the device has it, the small window. It finds this computer by itself and plays channels and recordings. Its guide shows all channels by time, and can record if `manage_from_network` is on. Everything else is changed in a browser.
 - **Other players** that take a playlist: `/playlist.m3u` for Plex, VLC, Channels and the like, or `/hls.m3u` for those that play HLS, which is also the one to go back with.
 
 To put the app on your device, open `apple/Heparin.xcodeproj` in Xcode, choose your team under Signing & Capabilities, connect the device and press Run. With a free Apple account that has to be done again each week.
 
 On Apple TV, what's on is shown over the picture for some seconds when it begins. **What's on** in the player's bar brings it up again, with what it's about, as soon as the bar goes away. The player has it under Info too. On the others the player says the title and the episode, and it goes along when you send the picture to a TV.
 
-The Apple TV version has only been compiled, not run yet. Recordings in MPEG-2 don't play in the app, as Apple's player doesn't know it. The Watch page's player converts them, and `convert` avoids it for new ones.
+On Apple TV, going past the edge of the guide with the remote leads to earlier or later. The Apple TV version has only been compiled, not run yet. Recordings in MPEG-2 don't play in the app, as Apple's player doesn't know it. The Watch page's player converts them, and `convert` avoids it for new ones.
 
 ## What it does with the lists
 
@@ -220,12 +224,16 @@ The name of the episode, its number, what it's about, when it was first shown, f
 - **Films and shows on Plex**: from Plex, also for those that others share. An episode has the picture of its show, as its own could give something away.
 - **Files in folders**: from the `.nfo` file with the same name next to each, or `movie.nfo`, as Kodi and others write them. What's missing comes from what Plex knows about the show, if it's there too.
 
-Over the picture it has one of four looks, chosen on the Settings page (`look`), for full screen in the browser and for Apple TV:
+Over the picture it has one of six looks, chosen on the Settings page (`look`), for full screen in the browser and for Apple TV:
 
 - **Amiga**: a window like those on the guide channel, with the same letters
 - **Satellite box**: a blue bar across the bottom, as on boxes of around 2000, with what's on now and next in a row
 - **Hot Dog Stand**: a window in the red, yellow and black of the Windows 3.1 color scheme with that name
+- **Web on TV**: slate with golden words, as on the boxes that put the web on TVs around 2000
+- **Early recorder**: violet and blue, with a green bar that's marked at each quarter, as on the first recorders with a hard disk
 - **Clean**: plain text over a darker picture
+
+The guide channel can have each of them but Clean (`guide_look`).
 
 Apple's own time bar and Info stay as they are, and other players don't show it.
 

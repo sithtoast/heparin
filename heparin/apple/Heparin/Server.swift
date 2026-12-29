@@ -37,8 +37,15 @@ struct Told: Decodable, Hashable {
 }
 
 struct Recording: Decodable, Identifiable, Hashable {
-    let id: Int, title, name, sub, about, state: String, from, ms: Double
+    let id: Int, title, name, sub, about, state, channel: String, from, ends, ms: Double
     var called: String { title.isEmpty ? name : title }
+}
+
+/// What's planned to be recorded, and what's there.
+struct Plans: Decodable, Equatable {
+    struct Item: Decodable, Equatable { let key, channel, name, title, why: String, from, to: Double, clash: Bool }
+    struct Rule: Decodable, Equatable { let id: Int, title, channel: String, timed: Bool }
+    let may_change, looking: Bool, planned: [Item], rules: [Rule], tapes: [Recording]
 }
 
 /// The program at home, and what it has.
@@ -48,6 +55,7 @@ struct Recording: Decodable, Identifiable, Hashable {
     @Published private(set) var channels: [Channel] = []
     @Published private(set) var soon: [String: [Show]] = [:]
     @Published private(set) var recordings: [Recording] = []
+    @Published private(set) var plans: Plans?
     @Published private(set) var trouble: String?
     @Published private(set) var loaded = false
     @Published private(set) var found: [Place] = []
@@ -60,7 +68,6 @@ struct Recording: Decodable, Identifiable, Hashable {
     }
 
     private struct Channels: Decodable { let channels: [Channel] }
-    private struct Recordings: Decodable { let tapes: [Recording] }
 
     private static let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral; c.timeoutIntervalForRequest = 10; c.waitsForConnectivity = false
@@ -82,15 +89,35 @@ struct Recording: Decodable, Identifiable, Hashable {
             if c != channels { channels = c }
             trouble = nil; loaded = true
             if let d = try? await Self.read(base.appending(path: "api/soon")), let s = try? JSONDecoder().decode([String: [Show]].self, from: d), s != soon { soon = s }
-            if let d = try? await Self.read(base.appending(path: "api/recordings")), let r = try? JSONDecoder().decode(Recordings.self, from: d) {
-                let all = r.tapes.filter { $0.ms > 0 }.sorted { $0.from > $1.from }
-                if all != recordings { recordings = all }
-            }
+            await loadPlans()
         } catch is CancellationError {} catch {
             guard (error as? URLError)?.code != .cancelled, self.base == base else { return }
             trouble = error.localizedDescription
             await findAgain(base)
         }
+    }
+
+    func loadPlans() async {
+        guard let base, let d = try? await Self.read(base.appending(path: "api/recordings")), let p = try? JSONDecoder().decode(Plans.self, from: d), self.base == base else { return }
+        let all = p.tapes.filter { $0.ms > 0 }.sorted { $0.from > $1.from }
+        if all != recordings { recordings = all }
+        if p != plans { plans = p }
+    }
+
+    /// Changes what's planned or recorded: `record`, `rule`, `unrule`, `skip` or `stop`. Says what's wrong, or nothing.
+    func change(_ path: String, _ what: [String: Any]) async -> String? {
+        guard let base, let body = try? JSONSerialization.data(withJSONObject: what) else { return "That didn't work." }
+        var r = URLRequest(url: base.appending(path: "api/\(path)"), timeoutInterval: 15)
+        r.httpMethod = "POST"; r.httpBody = body; r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var wrong: String?
+        do {
+            let (data, reply) = try await Self.session.data(for: r)
+            if (reply as? HTTPURLResponse)?.statusCode != 200 { let t = String(decoding: data.prefix(300), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines); wrong = t.isEmpty ? "That didn't work." : t.prefix(1).uppercased() + t.dropFirst() + "." }
+        } catch { wrong = error.localizedDescription }
+        await loadPlans()
+        // It takes some seconds until the shows of a new series are found.
+        if wrong == nil, plans?.looking == true { Task { for _ in 0..<20 where plans?.looking == true { try? await Task.sleep(for: .seconds(1.5)); await loadPlans() } } }
+        return wrong
     }
 
     /// What's on this channel now and later.
@@ -183,7 +210,7 @@ struct Recording: Decodable, Identifiable, Hashable {
     }
 
     private func take(_ url: URL, name: String?) {
-        if url != base { channels = []; soon = [:]; recordings = []; loaded = false }
+        if url != base { channels = []; soon = [:]; recordings = []; plans = nil; loaded = false }
         trouble = nil; base = url
         UserDefaults.standard.set(url.absoluteString, forKey: "server"); UserDefaults.standard.set(name, forKey: "place")
     }
@@ -198,5 +225,5 @@ struct Recording: Decodable, Identifiable, Hashable {
         guard let url = await reach(name).0, base == old else { return }
         take(url, name: name)
     }
-    func forget() { UserDefaults.standard.removeObject(forKey: "server"); UserDefaults.standard.removeObject(forKey: "place"); base = nil; channels = []; recordings = []; soon = [:]; trouble = nil }
+    func forget() { UserDefaults.standard.removeObject(forKey: "server"); UserDefaults.standard.removeObject(forKey: "place"); base = nil; channels = []; recordings = []; plans = nil; soon = [:]; trouble = nil }
 }

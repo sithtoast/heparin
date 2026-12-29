@@ -67,7 +67,7 @@ enum Playing: Identifiable {
 }
 
 /// How what's on looks over the picture, as it's chosen on the Settings page.
-enum Look: String, Decodable { case amiga, satellite, hotdog, clean }
+enum Look: String, Decodable { case amiga, satellite, hotdog, web, recorder, clean }
 
 /// What's on, over the picture of a TV for some seconds, when it begins. What it's about is only there when someone asks (`more`).
 struct Card: View {
@@ -78,6 +78,8 @@ struct Card: View {
         case .amiga: AmigaCard(card: self)
         case .satellite: SatelliteCard(card: self)
         case .hotdog: HotDogCard(card: self)
+        case .web: WebCard(card: self)
+        case .recorder: RecorderCard(card: self)
         case .clean: clean
         }
     }
@@ -96,7 +98,7 @@ struct Card: View {
                 Text(on.title).font(.title2.bold()).lineLimit(2)
                 if !on.which.isEmpty { Text(on.which).font(.headline).lineLimit(2) }
                 Text(on.facts).font(.callout).opacity(0.8).lineLimit(1)
-                if !about.isEmpty { Text(about).font(.body).lineLimit(3) }
+                if !about.isEmpty { Text(about).font(.body).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
                 if let next { Text("Next, at \(time(next.from)): \(next.title)").font(.callout).opacity(0.8).lineLimit(1) }
             }.frame(maxWidth: 1200, alignment: .leading)
             Spacer(minLength: 0)
@@ -126,10 +128,10 @@ struct AmigaCard: View {
             HStack(alignment: .top, spacing: d(16)) {
                 if let picture = card.picture { card.art(picture, card.more ? 180 : 84).border(Self.white, width: d(2)) }
                 VStack(alignment: .leading, spacing: d(3)) {
-                    Text(card.on.title).font(font(1.5)).foregroundStyle(Self.orange).lineLimit(card.more ? 2 : 1)
-                    if !card.on.which.isEmpty { Text(card.on.which).lineLimit(card.more ? 2 : 1) }
+                    Text(card.on.title).font(font(1.5)).foregroundStyle(Self.orange).lineLimit(card.more ? 2 : 1).fixedSize(horizontal: false, vertical: true)
+                    if !card.on.which.isEmpty { Text(card.on.which).lineLimit(card.more ? 2 : 1).fixedSize(horizontal: false, vertical: true) }
                     Text(card.more ? card.on.facts : "\(time(card.on.from)) to \(time(card.on.to))").foregroundStyle(Self.pale).lineLimit(1)
-                    if !card.about.isEmpty { Text(card.about).lineLimit(3) }
+                    if !card.about.isEmpty { Text(card.about).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
                     GeometryReader { g in Self.orange.frame(width: (g.size.width - d(4)) * card.gone).padding(d(2)) }.frame(height: d(14)).border(Self.white, width: d(2)).padding(.top, d(5))
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }.padding(d(10))
@@ -182,10 +184,10 @@ struct SatelliteCard: View {
             }.padding(.horizontal, 90).padding(.vertical, 6).background(Self.dark)
             HStack(alignment: .top, spacing: 40) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(card.on.title).font(font(40, bold: true)).foregroundStyle(Self.yellow).lineLimit(card.more ? 2 : 1)
-                    if !card.on.which.isEmpty { Text(card.on.which).font(font(29, bold: true)).lineLimit(card.more ? 2 : 1) }
+                    Text(card.on.title).font(font(40, bold: true)).foregroundStyle(Self.yellow).lineLimit(card.more ? 2 : 1).fixedSize(horizontal: false, vertical: true)
+                    if !card.on.which.isEmpty { Text(card.on.which).font(font(29, bold: true)).lineLimit(card.more ? 2 : 1).fixedSize(horizontal: false, vertical: true) }
                     if !card.on.more.isEmpty { Text(card.on.more).foregroundStyle(Self.pale).lineLimit(1) }
-                    if !card.about.isEmpty { Text(card.about).lineLimit(3) }
+                    if !card.about.isEmpty { Text(card.about).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 if let picture = card.picture { card.art(picture, card.more ? 140 : 84).border(Self.light, width: 3) }
             }.padding(.horizontal, 90).padding(.vertical, 14)
@@ -220,10 +222,10 @@ struct HotDogCard: View {
             HStack(alignment: .top, spacing: 28) {
                 if let picture = card.picture { card.art(picture, card.more ? 170 : 90).border(.black, width: Self.line) }
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(card.on.title).font(font(46)).foregroundStyle(Self.yellow).lineLimit(card.more ? 2 : 1)
-                    if !card.on.which.isEmpty { Text(card.on.which).lineLimit(card.more ? 2 : 1) }
+                    Text(card.on.title).font(font(46)).foregroundStyle(Self.yellow).lineLimit(card.more ? 2 : 1).fixedSize(horizontal: false, vertical: true)
+                    if !card.on.which.isEmpty { Text(card.on.which).lineLimit(card.more ? 2 : 1).fixedSize(horizontal: false, vertical: true) }
                     Text(card.more ? card.on.facts : "\(time(card.on.from)) to \(time(card.on.to))").lineLimit(1)
-                    if !card.about.isEmpty { Text(card.about).lineLimit(3) }
+                    if !card.about.isEmpty { Text(card.about).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
                     GeometryReader { g in HStack(spacing: 0) { Self.yellow.frame(width: (g.size.width - 3 * Self.line) * card.gone); Color.black.frame(width: Self.line); Color.white }.padding(Self.line) }
                         .frame(height: 26).border(.black, width: Self.line).padding(.top, 8)
                 }.frame(maxWidth: .infinity, alignment: .leading)
@@ -245,6 +247,82 @@ struct HotDogCard: View {
             HStack(spacing: 0) { Color.white.frame(width: Self.line); Spacer(minLength: 0); Self.dim.frame(width: Self.line) }
             Path { p in p.move(to: CGPoint(x: 0, y: up ? 9 : 0)); p.addLine(to: CGPoint(x: 18, y: up ? 9 : 0)); p.addLine(to: CGPoint(x: 9, y: up ? 0 : 9)); p.closeSubpath() }.fill(.black).frame(width: 18, height: 9)
         }.frame(width: 44)
+    }
+}
+
+/// Like the boxes that put the web on TVs around 2000: slate with golden words, and round corners.
+struct WebCard: View {
+    let card: Card
+    private static let gold = shade(0xf8c848), dark = shade(0x1e2538), night = shade(0x10141f), pale = shade(0xb8c4d8)
+    private func font(_ size: CGFloat, bold: Bool = false) -> Font { .custom(bold ? "Arial-BoldMT" : "ArialMT", fixedSize: size) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 28) {
+                Text("\(card.channel.number)  \(card.channel.name)").foregroundStyle(Self.gold).shadow(color: .black, radius: 0, x: 2, y: 2).frame(maxWidth: .infinity, alignment: .leading)
+                Text(time(card.now)).fixedSize()
+            }.font(font(29, bold: true)).lineLimit(1).padding(.horizontal, 32).padding(.vertical, 10).background(Self.dark)
+            Self.gold.frame(height: 4)
+            HStack(alignment: .top, spacing: 28) {
+                if let picture = card.picture { card.art(picture, card.more ? 170 : 90).clipShape(RoundedRectangle(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Self.gold, lineWidth: 5)) }
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(card.on.title).font(font(44, bold: true)).shadow(color: .black.opacity(0.55), radius: 0, x: 3, y: 3).lineLimit(card.more ? 2 : 1).fixedSize(horizontal: false, vertical: true)
+                    if !card.on.which.isEmpty { Text(card.on.which).font(font(29, bold: true)).lineLimit(card.more ? 2 : 1).fixedSize(horizontal: false, vertical: true) }
+                    Text(card.more ? card.on.facts : "\(time(card.on.from)) to \(time(card.on.to))").foregroundStyle(Self.pale).lineLimit(1)
+                    if !card.about.isEmpty { Text(card.about).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
+                    GeometryReader { g in LinearGradient(colors: [shade(0xffe08a), shade(0xd89a1c)], startPoint: .top, endPoint: .bottom).frame(width: g.size.width * card.gone) }
+                        .frame(height: 20).background(shade(0x141a28)).clipShape(Capsule()).padding(.top, 10)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }.padding(.horizontal, 32).padding(.vertical, 18)
+            if let next = card.next {
+                Text("Next, at \(time(next.from)): \(next.title)").foregroundStyle(shade(0xd5deee)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 32).padding(.vertical, 10).background(Self.dark)
+            }
+        }
+        .font(font(29)).foregroundStyle(.white).background(LinearGradient(colors: [shade(0x465778), shade(0x222a3e)], startPoint: .top, endPoint: .bottom))
+        .clipShape(RoundedRectangle(cornerRadius: 30)).overlay(RoundedRectangle(cornerRadius: 30).strokeBorder(LinearGradient(colors: [shade(0x8c9cbc), Self.night], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 4))
+        .frame(maxWidth: card.more ? 1740 : 1000).frame(maxWidth: .infinity).padding(.horizontal, 90).padding(.bottom, 60)
+    }
+}
+
+/// Like the first recorders with a hard disk: a green bar with a mark at each quarter, between the times when it begins and ends.
+struct RecorderCard: View {
+    let card: Card
+    private static let yellow = shade(0xffe060), pale = shade(0xced0f6), edge = shade(0x96a0f0)
+    private func font(_ size: CGFloat, _ weight: Font.Weight = .medium) -> Font { .system(size: size, weight: weight, design: .rounded) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 20) {
+                Text(card.channel.number).padding(.horizontal, 18).background(Self.yellow, in: Capsule()).foregroundStyle(shade(0x18144a)).fixedSize()
+                Text(card.channel.name).frame(maxWidth: .infinity, alignment: .leading)
+                Text(time(card.now)).fixedSize()
+            }.font(font(29, .bold)).lineLimit(1)
+            HStack(alignment: .top, spacing: 28) {
+                if let picture = card.picture { card.art(picture, card.more ? 170 : 90).clipShape(RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Self.edge, lineWidth: 3)) }
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(card.on.title).font(font(44, .bold)).foregroundStyle(Self.yellow).lineLimit(card.more ? 2 : 1).fixedSize(horizontal: false, vertical: true)
+                    if !card.on.which.isEmpty { Text(card.on.which).font(font(29, .bold)).lineLimit(card.more ? 2 : 1).fixedSize(horizontal: false, vertical: true) }
+                    if !card.on.more.isEmpty { Text(card.on.more).foregroundStyle(Self.pale).lineLimit(1) }
+                    if !card.about.isEmpty { Text(card.about).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+            HStack(spacing: 20) {
+                Text(time(card.on.from)).fixedSize()
+                GeometryReader { g in
+                    ZStack(alignment: .leading) {
+                        LinearGradient(colors: [shade(0x7be08c), shade(0x1f9a45)], startPoint: .top, endPoint: .bottom).frame(width: g.size.width * card.gone)
+                        ForEach(1..<4, id: \.self) { i in Color.white.opacity(0.8).frame(width: 2).offset(x: g.size.width * Double(i) / 4) }
+                        Color.white.frame(width: 5).offset(x: (g.size.width - 5) * card.gone)
+                    }
+                }.frame(height: 30).background(shade(0x0e0a28)).clipShape(RoundedRectangle(cornerRadius: 7)).overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(.white, lineWidth: 3))
+                Text(time(card.on.to)).fixedSize()
+            }.font(font(26)).lineLimit(1)
+            if let next = card.next { Text("\(time(next.from))  \(next.title)").foregroundStyle(Self.pale).lineLimit(1) }
+        }
+        .font(font(28)).foregroundStyle(.white).padding(.horizontal, 32).padding(.vertical, 18)
+        .background(LinearGradient(stops: [.init(color: shade(0x4a3ca8), location: 0), .init(color: shade(0x141854), location: 0.6), .init(color: shade(0x0e3c5c), location: 1)], startPoint: .top, endPoint: .bottom).opacity(0.96))
+        .clipShape(RoundedRectangle(cornerRadius: 30)).overlay(RoundedRectangle(cornerRadius: 30).strokeBorder(Self.edge, lineWidth: 3))
+        .frame(maxWidth: card.more ? 1740 : 1000).frame(maxWidth: .infinity).padding(.horizontal, 90).padding(.bottom, 60)
     }
 }
 

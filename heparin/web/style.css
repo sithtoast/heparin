@@ -88,11 +88,11 @@ code { font: .875rem/1.4 ui-monospace, Menlo, Consolas, monospace; overflow-wrap
 .card .title-bar .station { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .card .inside { display: flex; }
 .card .inside > div { min-width: 0; flex: 1; }
-.card:is([data-look=amiga], [data-look=satellite], [data-look=hotdog]) > div { min-width: 0; flex: 1; }
+.card:not([data-look=clean]) > div { min-width: 0; flex: 1; }
 /* While the controls are there it waits, or sits right above them if someone asked for it. */
 .screen:is(.stirred, :has(.controls:focus-within)) .card { bottom: var(--low); }
 .screen:is(.stirred, :has(.controls:focus-within)) .card:not(.more) { opacity: 0; }
-.screen:is(.stirred, :has(.controls:focus-within)) .card:is([data-look=amiga], [data-look=hotdog], [data-look=clean]) { padding-bottom: 8px; }
+.screen:is(.stirred, :has(.controls:focus-within)) .card:not([data-look=satellite]) { padding-bottom: 8px; }
 /* In full screen the controls take one row if they fit. */
 .controls #info { display: none; }
 .screen:fullscreen #info { display: inline-block; }
@@ -176,6 +176,40 @@ code { font: .875rem/1.4 ui-monospace, Menlo, Consolas, monospace; overflow-wrap
 .hotdog .strip { display: flex; gap: 1em; padding: .3em .75em; border-width: var(--dot); background: #ff0; color: #000; }
 .hotdog .next { flex: 1; min-width: 0; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 .hotdog .clock { margin-left: auto; }
+/* Like the boxes that put the web on TVs around 2000 */
+.card:is([data-look=web], [data-look=recorder]) { justify-content: center; padding: 0 max(4vw, 12px) max(4vh, 12px); font-size: clamp(.875rem, 1.05vw, 2rem); line-height: 1.35; }
+.card[data-look=web] { font-family: Arial, Helvetica, sans-serif; }
+.card :is(.webbox, .recorder) { max-width: 46em; overflow: hidden; }
+.card.more :is(.webbox, .recorder) { max-width: 64em; }
+.card .webbox { background: linear-gradient(#465778, #222a3e); border: 2px solid; border-color: #8c9cbc #10141f #10141f #8c9cbc; border-radius: 1.1em; }
+.webbox .title-bar { gap: 1em; padding: .35em 1.1em; background: #1e2538; border-bottom: 2px solid #f8c848; font-weight: 700; }
+.webbox .station { flex: 1; color: #f8c848; text-shadow: 1px 1px #000; }
+.webbox .inside { gap: 1em; padding: .7em 1.1em; }
+.webbox img { align-self: flex-start; border: 3px solid #f8c848; border-radius: .5em; }
+.webbox h2 { text-shadow: 2px 2px rgb(0 0 0 / .55); }
+.webbox .which { font-weight: 700; }
+.webbox .info { color: #b8c4d8; }
+.webbox .gone { display: block; height: .7em; margin-top: .6em; border: 1px solid #10141f; border-radius: 1em; background: #141a28; }
+.webbox .gone i { border-radius: 1em; background: linear-gradient(#ffe08a, #d89a1c); }
+.webbox .strip { display: flex; padding: .3em 1.1em .35em; background: #1e2538; color: #d5deee; }
+.webbox .strip:not(:has(.next:not(:empty))) { display: none; }
+:is(.webbox, .recorder) .next { min-width: 0; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+/* Like the first recorders with a hard disk */
+.card[data-look=recorder] { font-family: ui-rounded, "Trebuchet MS", Verdana, sans-serif; }
+.card .recorder { padding: .6em 1.1em .7em; background: linear-gradient(170deg, rgb(74 60 168 / .96), rgb(20 24 84 / .96) 60%, rgb(14 60 92 / .96)); border: 2px solid #96a0f0; border-radius: 1.1em; }
+.recorder .title-bar { gap: .7em; font-weight: 700; }
+.recorder .number { padding: 0 .6em; border-radius: 1em; background: #ffe060; color: #18144a; }
+.recorder .clock { margin-left: auto; }
+.recorder .inside { gap: 1em; padding: .4em 0 .6em; }
+.recorder img { align-self: flex-start; border: 2px solid #96a0f0; border-radius: .4em; }
+.recorder h2 { color: #ffe060; }
+.recorder .which { font-weight: 700; }
+.recorder .info { color: #ced0f6; }
+.recorder .track { display: flex; align-items: center; gap: .7em; font-size: .9em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.recorder .gone { display: block; flex: 1; position: relative; height: 1.1em; border: 2px solid #fff; border-radius: .3em; background: #0e0a28; }
+.recorder .gone i { border-radius: 0; background: linear-gradient(#7be08c, #1f9a45); border-right: 3px solid #fff; box-sizing: border-box; }
+.recorder .gone::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(90deg, transparent 0 calc(25% - 1px), rgb(255 255 255 / .8) calc(25% - 1px) 25%); }
+.recorder .next { margin: .5em 0 0; color: #ced0f6; }
 @media (prefers-reduced-motion: reduce) { .card { transition: none; } }
 .shows { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
 .shows li { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr); gap: 12px; color: var(--soft); }
@@ -218,7 +252,7 @@ code { font: .875rem/1.4 ui-monospace, Menlo, Consolas, monospace; overflow-wrap
   .card[data-look=clean] { padding: 32px 16px 12px; }
   .card .plot { -webkit-line-clamp: 2; }
   .card.more img { width: 56px; }
-  .card :is(.window .next, .cells) { display: none; }
+  .card :is(.window .next, .recorder .next, .webbox .strip, .cells) { display: none; }
   .find { grid-template-columns: 1fr; }
 }
 
@@ -565,3 +599,44 @@ main.category ~ .toast, .mine ~ .toast { bottom: 84px; }
 .settings .slot .tagbar, .settings .slot .adds, .settings .fieldsend { display: flex; }
 /* A long choice in a menu doesn't make the form wider than a phone. */
 .settings .own .folder, .settings .own details, .settings .own .slots, .settings .own .slot { grid-template-columns: minmax(0, 1fr); }
+
+/* The guide */
+.manage main.tvguide { max-width: 1600px; --who: 220px; }
+.tvguide .bar { margin: 0 0 12px; }
+.tvguide .bar h1 { margin-right: 12px; }
+.tvguide .bar input[type=search] { flex: 1 1 200px; }
+.tvguide #hits { margin-bottom: 16px; }
+.ruler { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; background: var(--back); padding: 8px 0; border-bottom: 1px solid var(--line); }
+.ruler .row { flex: 0 0 var(--who); flex-wrap: nowrap; gap: 4px; padding-right: 8px; min-width: 0; }
+.ruler .row select { flex: 1; min-width: 0; padding: 0 4px; }
+.ruler .row button { padding: 0 10px; }
+.ticks { flex: 1; display: flex; min-width: 0; }
+.ticks span { flex: 1 1 0; min-width: 0; padding-left: 8px; border-left: 1px solid var(--line); font-size: .875rem; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tvguide .list { border-radius: 0 0 10px 10px; border-top: 0; }
+.line { position: absolute; left: 0; right: 0; height: 60px; display: flex; border-bottom: 1px solid var(--line); }
+.who { flex: 0 0 var(--who); min-width: 0; display: flex; gap: 10px; align-items: center; padding: 0 8px 0 10px; color: inherit; text-decoration: none; }
+@media (hover: hover) { .who:hover { background: var(--press); } }
+.who .number { color: var(--soft); font-size: .8125rem; font-variant-numeric: tabular-nums; }
+.airs { flex: 1; position: relative; min-width: 0; overflow: hidden; }
+.airs p { padding: 18px 10px; color: var(--soft); font-size: .9375rem; }
+.airs button { position: absolute; top: 3px; bottom: 3px; min-height: 0; padding: 0 10px; border: 0; border-radius: 6px; background: var(--back); box-shadow: inset 0 0 0 1px var(--line); display: grid; align-content: center; text-align: left; overflow: hidden; border-right: 3px solid transparent; background-clip: padding-box; }
+.airs button > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.airs b { font-weight: 500; font-size: .9375rem; }
+.airs small { color: var(--soft); }
+.airs .airing { background-color: var(--press); }
+.airs .airing b { font-weight: 600; }
+.airs :is(.planned, .taping) { background-color: var(--tint); box-shadow: inset 0 0 0 1px var(--main); }
+.airs :is(.planned, .taping) b::before { content: ""; display: inline-block; width: .6em; height: .6em; margin-right: .45em; border-radius: 50%; border: 2px solid var(--main); box-sizing: border-box; }
+.airs .taping b::before { background: var(--main); }
+.airs button:focus-visible { outline-offset: -3px; }
+.airs .early { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.airs .late { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.airs .at { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--main); pointer-events: none; }
+.about-show { display: flex; gap: 16px; align-items: flex-start; }
+.about-show > div { min-width: 0; flex: 1; display: grid; gap: 6px; }
+.about-show img { width: 110px; border-radius: 8px; flex: none; }
+.about-show .which { font-weight: 600; }
+.about-show .info, #state { color: var(--soft); font-size: .9375rem; }
+#state:empty { display: none; }
+@media (max-width: 900px) { .manage main.tvguide { --who: 150px; } .who .logo { display: none; } .ruler { flex-wrap: wrap; gap: 8px 0; } .ruler .row { flex: 1 0 100%; padding: 0; } .ruler .row select { flex: 0 1 220px; } .ticks { margin-left: var(--who); } }
+@media (max-width: 560px) { .manage main.tvguide { --who: 96px; padding-inline: 8px; } .who { padding: 0 6px; font-size: .875rem; } .airs button { padding: 0 7px; } .ticks span { padding-left: 5px; font-size: .8125rem; } .about-show img { width: 76px; } #does { justify-content: stretch; } #does > * { flex: 1 1 40%; justify-content: center; } }

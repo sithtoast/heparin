@@ -13,7 +13,7 @@
 <body class="manage">
 <header class="top">
   <span class="brand">Heparin</span>
-  <nav aria-label="Pages"><a href="/">Watch</a><a href="/recordings">Recordings</a><a href="/channels">Channels</a><a href="/mine">My channels</a><a href="/settings" aria-current="page">Settings</a><a href="/log">Log</a></nav>
+  <nav aria-label="Pages"><a href="/">Watch</a><a href="/guide">Guide</a><a href="/recordings">Recordings</a><a href="/channels">Channels</a><a href="/mine">My channels</a><a href="/settings" aria-current="page">Settings</a><a href="/log">Log</a></nav>
 </header>
 <main class="narrow">
   <p class="locked" id="locked" hidden>Settings can only be seen and changed on the computer that this program runs on, at an address that starts with <code>http://127.0.0.1</code>. They hold your provider's address, which often has your password in it.</p>
@@ -46,9 +46,11 @@
         <option value="amiga">Amiga</option>
         <option value="satellite">Satellite box</option>
         <option value="hotdog">Hot Dog Stand</option>
+        <option value="web">Web on TV</option>
+        <option value="recorder">Early recorder</option>
         <option value="clean">Clean</option>
       </select>
-      <p id="lookhelp">For full screen in the browser and the app on Apple TV. Amiga matches the guide channel, Satellite box is like those of around 2000, Hot Dog Stand has the loudest colors of Windows 3.1, and Clean is plain text. Players that are open take a few minutes to change.</p>
+      <p id="lookhelp">For full screen in the browser and the app on Apple TV. Satellite box, Web on TV and Early recorder are like what stood under TVs around 2000, Hot Dog Stand has the loudest colors of Windows 3.1, and Clean is plain text. The guide channel has a look of its own, further down. Players that are open take a few minutes to change.</p>
       <label class="check"><input type="checkbox" id="convert" aria-describedby="converthelp"> Convert video for players</label>
       <p id="converthelp">For players that show stripes or can't play some channels. This doesn't matter for the Watch page, which converts what it needs.</p>
       <label for="mbit">Megabits a second when converting</label>
@@ -59,6 +61,15 @@
       <h2>Guide channel</h2>
       <label class="check"><input type="checkbox" id="guide_channel" aria-describedby="guidechannelhelp"> Show a channel with what's on</label>
       <p id="guidechannelhelp">All your channels go by with what they show, as on old cable TV. This computer makes it, so it doesn't count as one of your provider's. Its name and number can be changed on the Channels page.</p>
+      <label for="guide_look">Its look</label>
+      <select id="guide_look" aria-describedby="guidelookhelp">
+        <option value="amiga">Amiga</option>
+        <option value="satellite">Satellite box</option>
+        <option value="hotdog">Hot Dog Stand</option>
+        <option value="web">Web on TV</option>
+        <option value="recorder">Early recorder</option>
+      </select>
+      <p id="guidelookhelp">It changes at once, also while someone watches. What was made before still shows for some seconds.</p>
       <label class="check"><input type="checkbox" id="guide_picture" aria-describedby="guidepicturehelp"> With a live picture</label>
       <p id="guidepicturehelp">It shows your own films, and channels that someone is watching anyway. It never takes a stream from your provider for this.</p>
       <label for="guide_music">Folder with music for it</label>

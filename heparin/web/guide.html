@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Guide – Heparin</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="manifest" href="/app.webmanifest">
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<meta name="apple-mobile-web-app-title" content="Heparin">
+</head>
+<body class="manage">
+<header class="top">
+  <span class="brand">Heparin</span>
+  <nav aria-label="Pages"><a href="/">Watch</a><a href="/guide" aria-current="page">Guide</a><a href="/recordings">Recordings</a><a href="/channels" id="manage" hidden>Channels</a><a href="/mine" id="mine" hidden>My channels</a><a href="/settings" id="settings" hidden>Settings</a><a href="/log" id="log" hidden>Log</a></nav>
+</header>
+<main class="tvguide">
+  <div class="bar">
+    <h1>Guide</h1>
+    <input type="search" id="search" placeholder="Search channels and shows" aria-label="Search channels and shows" autocomplete="off">
+    <select id="group" aria-label="Group" hidden></select>
+    <label class="tick" id="bare" hidden><input type="checkbox" id="all"> Also without listings</label>
+  </div>
+  <section id="hits" aria-label="Shows found" hidden><ul class="tapes" id="found"></ul></section>
+  <p class="none" id="says" role="status">Loading&hellip;</p>
+  <section id="grid" aria-label="What's on" hidden>
+    <div class="ruler">
+      <div class="row"><select id="day" aria-label="Day"></select><button id="earlier" aria-label="Earlier">&lsaquo;</button><button id="today">Now</button><button id="later" aria-label="Later">&rsaquo;</button></div>
+      <div class="ticks" id="ticks" aria-hidden="true"></div>
+    </div>
+    <div class="list" id="list"></div>
+  </section>
+</main>
+<dialog id="show" aria-labelledby="showname">
+  <form method="dialog">
+    <div class="about-show" id="about"></div>
+    <p id="state" role="status"></p>
+    <p class="wrong" id="wrong" role="alert"></p>
+    <div class="row end" id="does"></div>
+  </form>
+</dialog>
+<div class="toast" id="toast" role="status"></div>
+<script src="/common.js"></script>
+<script src="/shows.js"></script>
+<script src="/guide.js"></script>
+</body>
+</html>
