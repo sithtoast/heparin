@@ -2,6 +2,10 @@
 
 What's new in each version of Heparin and its app, newest first. Both have the same number.
 
+## 0.30.1 (2026-12-29)
+
+- Changed: Angiogram is 0.5.1, which reaches NVIDIA's driver in another way, so that other projects can build it for Linux, too. Nothing should look different.
+
 ## 0.30.0 (2026-12-29)
 
 - New: small badges say what kind of video and sound is playing, such as `1080i`, `MPEG-2` and `AC-3 5.1`, with `4K` and `HDR` where that's so. They're below the title on the Watch page, and in the panel that **Info** or the `i` key brings up in full screen. On Apple TV, **What's on** in the player's bar shows them. They're about what the channel sends or what your file is, and change with each film. `converted` after them means that Heparin converts the video, as browsers can't play it as it comes.
