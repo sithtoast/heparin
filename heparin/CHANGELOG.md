@@ -2,6 +2,10 @@
 
 What's new in each version of Heparin and its app, newest first. Both have the same number.
 
+## 0.22.0 (2026-12-29)
+
+- New: the Channels page can show only the channels that got no number from a provider's list, to hide them together. After **Numbers from a list**, choose **Without a number from the list** above the channels, or press the button for it in the list's window before any number is set.
+
 ## 0.21.0 (2026-12-29)
 
 - New: the addresses of playlists and guides are covered on the Settings page, as they often have a password. **Show** next to each one uncovers it, until you save or load the page again. Files on this computer can still be read.

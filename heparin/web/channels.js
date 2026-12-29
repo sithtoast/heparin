@@ -4,9 +4,21 @@ const chosen = new Set();
 let setUp = true, sources = new Map();
 let last = -1, dragged = null;
 
+// The channels that a provider's list didn't have, until they're hidden or numbered by hand. This browser keeps them.
+let missing = new Set();
+try { missing = new Set(JSON.parse(localStorage.missing || "[]")); } catch {}
+function miss(ids) { missing = new Set(ids); try { localStorage.missing = JSON.stringify([...missing]); } catch {} }
+
+/** Offers them as a choice of what to look at, as long as there are any. */
+function offer() {
+  const n = channels.filter(c => !c.hidden && missing.has(c.id)).length, there = $("which").querySelector("[value=missing]"), text = `Without a number from the list (${n.toLocaleString()})`;
+  if (there) { if (n || $("which").value === "missing") there.textContent = text; else there.remove(); }
+  else if (n) $("which").append(make("option", { value: "missing", text }));
+}
+
 /** Makes a change and shows what came of it. */
 async function change(path, what, done) {
-  try { await send(path, what); await load(); if (done) toast(done); return true; }
+  try { await send(path, what); const dealt = path === "/api/move" ? [what.id] : path === "/api/count" ? what.ids : []; if (dealt.some(id => missing.has(id))) miss([...missing].filter(id => !dealt.includes(id))); await load(); if (done) toast(done); return true; }
   catch (e) { await load(); toast(`That didn't work: ${e.message}`, true); return false; }
 }
 
@@ -57,14 +69,15 @@ function tell() {
 }
 
 function sift() {
+  offer();
   const q = plain($("search").value.trim()), g = $("group").value, w = $("which").value, p = $("source").hidden ? "all" : $("source").value;
-  shown = channels.filter(c => (!g || c.group === g) && (p === "all" || (!c.id.startsWith("own-") && c.id !== "heparin-guide" && (c.from || "") === p)) && (w === "all" || (w === "hidden") === !!c.hidden) && (w !== "noguide" || !c.guide) && (!q || c.plain.includes(q) || c.number === q));
+  shown = channels.filter(c => (!g || c.group === g) && (p === "all" || (!c.id.startsWith("own-") && c.id !== "heparin-guide" && (c.from || "") === p)) && (w === "all" || (w === "hidden") === !!c.hidden) && (w !== "noguide" || !c.guide) && (w !== "missing" || missing.has(c.id)) && (!q || c.plain.includes(q) || c.number === q));
   // What can't be seen shouldn't be changed along with the rest.
   const there = new Set(shown.map(c => c.id));
   for (const id of chosen) if (!there.has(id)) chosen.delete(id);
   last = -1;
   list.set(shown);
-  if (!shown.length) list.inner.replaceChildren(make("p", { class: "none", text: channels.length ? "No channel matches." : setUp ? "There are no channels yet." : "There are no channels yet. Put in your playlist or a folder with films in the settings first." }));
+  if (!shown.length) list.inner.replaceChildren(make("p", { class: "none", text: w === "missing" && !q && !g && p === "all" ? "Nothing is left here. The hidden ones are under Hidden." : channels.length ? "No channel matches." : setUp ? "There are no channels yet." : "There are no channels yet. Put in your playlist or a folder with films in the settings first." }));
   tell();
 }
 
@@ -223,7 +236,7 @@ async function match() {
 }
 
 function draw() {
-  const rows = found.matches.filter(m => byId.has(m.id)).map(m => ({ ...m, c: byId.get(m.id) })).sort((a, b) => a.sure - b.sure || parseFloat(a.number) - parseFloat(b.number));
+  const rows = found.matches.filter(m => byId.has(m.id)).map(m => ({ ...m, c: byId.get(m.id), done: byId.get(m.id).number === m.number })).map(m => ({ ...m, sure: m.sure || m.done })).sort((a, b) => a.sure - b.sure || parseFloat(a.number) - parseFloat(b.number));
   const unsure = rows.filter(m => !m.sure).length;
   listSays(`Found ${many(rows.length)}.` + (unsure === 1 ? " The first one's name is only like the one in the list: tick it if it's right." : unsure ? ` The names of the first ${unsure} are only like those in the list: tick the ones that are right.` : ""));
   $("nlist").replaceChildren(...rows.map(m => {
@@ -231,18 +244,24 @@ function draw() {
     const to = make("input", { class: "number", inputmode: "decimal", value: m.number, "aria-label": `New number of ${m.c.name}`, oninput: count });
     box.checked = m.sure;
     const li = make("li", { class: m.sure ? null : "unsure" }, box, to,
-      make("span", { class: "words" }, make("span", { class: "name", text: m.c.name }), make("span", { class: "on", text: [`${m.c.number} until now`, `\u201c${m.name}\u201d in the list`, m.c.from && sources.get(m.c.from)].filter(Boolean).join(" \u00b7 ") })),
+      make("span", { class: "words" }, make("span", { class: "name", text: m.c.name }), make("span", { class: "on", text: [m.done ? "Has this number now" : `${m.c.number} until now`, `\u201c${m.name}\u201d in the list`, m.c.from && sources.get(m.c.from)].filter(Boolean).join(" \u00b7 ") })),
       !m.sure && make("span", { class: "tag", text: "Check" }));
     li.what = () => box.checked ? { id: m.id, number: to.value.trim() } : null;
     return li;
   }));
-  const there = new Set(rows.map(m => m.id)), from = $("nfrom").value;
-  const rest = channels.filter(c => !c.hidden && !there.has(c.id) && !c.id.startsWith("own-") && c.id !== "heparin-guide" && (from === "all" || (c.from || "") === from));
+  const there = new Set(rows.map(m => m.id)), rest = without(there);
   const fold = (id, title, all) => { $(id).hidden = !all.length; $(id).open = false; $(id).firstElementChild.textContent = title; $(id).lastElementChild.textContent = all.join(", "); };
   fold("nrest", `${many(rest.length)} of yours ${rest.length === 1 ? "isn't" : "aren't"} in the list`, rest.map(c => `${c.number} ${c.name}`));
   fold("nleft", `${found.left.length.toLocaleString()} in the list ${found.left.length === 1 ? "isn't" : "aren't"} among your channels`, found.left.map(l => `${l.number} ${l.name}`));
   $("nresult").hidden = false; count();
 }
+
+/** The shown channels that the list is for, without these. */
+function without(these) {
+  const from = $("nfrom").value;
+  return channels.filter(c => !c.hidden && !these.has(c.id) && !c.id.startsWith("own-") && c.id !== "heparin-guide" && (from === "all" || (c.from || "") === from));
+}
+function lookAt() { $("search").value = $("group").value = ""; $("source").value = "all"; offer(); $("which").value = "missing"; sift(); }
 
 /** What would be set now, and what that does to the others. */
 function count() {
@@ -250,6 +269,8 @@ function count() {
   const moved = channels.filter(c => !c.hidden && !these.has(c.id) && numbers.has(c.number));
   $("nmoved").hidden = !moved.length;
   $("nmoved").textContent = `${moved.length === 1 ? "One other channel has" : `${many(moved.length)} have`} one of these numbers now, and will get another that's free: ${moved.slice(0, 12).map(c => `${c.number} ${c.name}`).join(", ")}${moved.length > 12 ? " and more" : ""}.`;
+  const n = without(these).length;
+  $("nlook").hidden = !n; $("nlook").textContent = `Show the ${n === 1 ? "channel" : many(n)} without a number from the list`;
   const twice = set.length !== numbers.size, bad = set.some(x => !/^\d+(\.\d+)?$/.test(x.number) || x.number.length > 8);
   $("nwrong").textContent = bad ? "A number is like 5 or 5.1, with 8 signs at most." : twice ? "Two channels can't have the same number." : "";
   $("nsave").disabled = !set.length || twice || bad;
@@ -267,13 +288,18 @@ $("fromlist").addEventListener("click", () => {
 $("nfile").addEventListener("change", takeFile);
 $("ntext").addEventListener("input", () => { clearTimeout(match.timer); forget(); match.timer = setTimeout(match, 600); });
 for (const id of ["nway", "npick", "nfrom"]) $(id).addEventListener("change", match);
+$("nlook").addEventListener("click", () => {
+  miss(without(new Set([...$("nlist").children].map(li => li.what()).filter(Boolean).map(x => x.id))).map(c => c.id));
+  $("numbers").close(); lookAt(); toast("Nothing was changed. The list is still there under Numbers from a list.");
+});
 $("ncancel").addEventListener("click", () => $("numbers").close());
 $("nform").addEventListener("submit", async e => {
   e.preventDefault(); if ($("nsave").disabled) return;
   const set = count(); $("nsave").disabled = true;
   try { await send("/api/numbers", { numbers: set }); } catch (e) { count(); $("nwrong").textContent = `It wasn't saved: ${e.message}`; return; }
+  const rest = without(new Set(set.map(x => x.id))); miss(rest.map(c => c.id));
   $("numbers").close(); $("ntext").value = ""; forget(); listSays(""); await load();
-  toast(`${many(set.length)} got ${set.length === 1 ? "its number" : "their numbers"}`);
+  toast(`${many(set.length)} got ${set.length === 1 ? "its number" : "their numbers"}.` + (rest.length ? ` To see the other ${rest.length === 1 ? "one" : rest.length.toLocaleString()}, choose \u201cWithout a number from the list\u201d above the channels.` : ""));
 });
 function sure(what, text, yes) {
   $("surewhat").textContent = what; $("suretext").textContent = text; $("sureyes").textContent = yes;
@@ -283,7 +309,7 @@ function sure(what, text, yes) {
 $("nback").addEventListener("click", async () => { if (!await sure("Go back to the numbers from before the last list?", "Numbers that you changed since then go back, too. Everything else stays.", "Go back")) return; if (await change("/api/numbers/back", {}, "The numbers are as they were before the list")) $("numbers").close(); });
 
 const ids = () => shown.filter(c => chosen.has(c.id)).map(c => c.id);
-async function together(path, what, done) { if (await change(path, what, done)) { chosen.clear(); list.again(); tell(); } }
+async function together(path, what, done) { if (await change(path, what, done)) { chosen.clear(); if (shown.length) list.again(); tell(); } }
 
 $("search").addEventListener("input", sift);
 $("group").addEventListener("change", sift);

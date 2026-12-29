@@ -48,10 +48,11 @@ Players get changes of channels when they next load the playlist. These are kept
 **Channels > Numbers from a list** takes a provider's list of channels, such as the PDF from its site, a text or CSV file, or anything that you paste. It finds your channels in it by their names, also when they aren't quite the same: `US: ESPN HD` is `ESPN` in the list, `A&E` is `A and E`, and what the guide calls a channel counts, too.
 
 - Nothing changes until you press the button at the end. Until then you see each channel with its old number, its new one, and what the list calls it. You can change a number, or leave a channel out.
-- When a name is only like the one in the list, it's marked with **Check**, and isn't ticked.
+- When a name is only like the one in the list, it's marked with **Check**, and isn't ticked, unless the channel has that number already.
 - When the list has several numbers for a channel, such as one for SD and one for HD, you choose which one counts.
 - With several playlists, you can choose the one that the list is for.
 - Hidden channels are left out. When another channel has one of the new numbers, it gets one that's free.
+- To clean up afterwards, choose **Without a number from the list** above the channels, where it otherwise says **Shown and hidden**. It has the channels that the list doesn't have, those that you left out, and further copies of a channel, as each number is only given once. **Select all** and **Hide** hide them together, or give one a number by hand. Either way it's no longer listed there. The same is there before any number is set, with **Show the channels without a number from the list**. This browser remembers which ones they are.
 - **Go back to the numbers before** brings back the numbers from before the last list. They're kept in `numbers-before.json` in the folder next to the settings.
 
 The program reads PDFs itself, and nothing is sent anywhere. The file is deleted once it's read. It can't read scans, which are only pictures, or protected files: open those in a viewer, copy the text, and paste it. In some old PDFs, letters that are joined into one, like the "fi" in "Sci-Fi", come out wrong. Correct them in the box, and it looks again.

@@ -113,7 +113,7 @@ function groups(select, channels) {
 function toast(text, wrong) {
   const t = $("toast");
   t.textContent = text; t.classList.toggle("wrong", !!wrong); t.classList.add("up");
-  clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.remove("up"), wrong ? 7000 : 2500);
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.remove("up"), Math.max(wrong ? 7000 : 2500, text.length * 60));
 }
 
 async function send(path, what) {

@@ -457,6 +457,9 @@ dialog input { width: 100%; font-size: 1rem; }
 .numbers p { overflow-wrap: anywhere; }
 .numbers .stay { position: sticky; bottom: 0; background: var(--page); padding: 8px 0; }
 .numbers .stay p { margin: 0 0 8px; }
+#nresult { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; justify-items: start; > ul { width: 100%; } }
+#nlook { white-space: normal; text-align: left; height: auto; max-width: 100%; }
+#nresult[hidden] { display: none; }
 .numberlist { list-style: none; margin: 0 0 12px; padding: 0; border: var(--thin) solid var(--line); }
 .numberlist li { display: flex; align-items: center; gap: 12px; padding: 6px 10px; border-bottom: var(--thin) solid var(--line); }
 .numberlist li:last-child { border-bottom: 0; }
