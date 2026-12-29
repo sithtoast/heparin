@@ -206,7 +206,9 @@ priv fn hear(mut r: films.reader.Reader, t: films.webm.Track) -> Heard needs { s
     if t.codec == "A_VORBIS" { let v: korotkoff.vorbis.Decoder = voice(t.setup)?; return Heard { format: v.info.format, voice: .Vorbis { d: v }, name: "Vorbis" } }
     if t.codec.starts_with("A_AAC") {
         let v: korotkoff.aac.Decoder = korotkoff.aac.decoder(t.setup)?
-        return Heard { format: v.info.format, name: if v.dull { "HE-AAC without its high tones" } else { "AAC" }, voice: .Aac { d: v } }
+        // Some only say in their packets that there are high tones, or two sides.
+        let _ = v.look(first(mut r, t.number, { p => !p.is_empty() }))
+        return Heard { format: v.info.format, name: v.info.kind.clone(), voice: .Aac { d: v } }
     }
     if t.codec.starts_with("A_AC3") || t.codec == "A_EAC3" {
         let v: korotkoff.ac3.Decoder = korotkoff.ac3.decoder(first(mut r, t.number, korotkoff.ac3.is_ac3))?

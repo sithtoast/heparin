@@ -2,7 +2,7 @@
 namespace heparin
 
 /// As JSON, for the Settings page.
-pub const MADE: str = r##"{"blood":"0.0.22","packages":[["angiogram","0.4.0"],["korotkoff","0.3.0"],["korotkoff_lgpl","0.1.0"]],"parts":[["films","0.1.0"],["relay","0.7.0"]]}"##
+pub const MADE: str = r##"{"blood":"0.0.22","packages":[["angiogram","0.4.0"],["korotkoff","0.4.0"],["korotkoff_lgpl","0.1.1"]],"parts":[["films","0.2.0"],["relay","0.8.0"]]}"##
 
 /// In a line, for the log.
-pub const MADE_WITH: str = "Blood 0.0.22, angiogram 0.4.0, korotkoff 0.3.0, korotkoff_lgpl 0.1.0, films 0.1.0, relay 0.7.0"
+pub const MADE_WITH: str = "Blood 0.0.22, angiogram 0.4.0, korotkoff 0.4.0, korotkoff_lgpl 0.1.1, films 0.2.0, relay 0.8.0"

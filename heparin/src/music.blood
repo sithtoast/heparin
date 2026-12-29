@@ -14,7 +14,7 @@ pub struct Music {
     /// The song that's playing, and where its next frame begins.
     song: std.bytes.Bytes,
     at: u64 = 0,
-    decoder: Vec<relay.mp3.Packets> = [],
+    decoder: Vec<korotkoff.mp3.Packets> = [],
     rate: u64 = 48000,
     /// Its sound, left and right, as far as it isn't used up. `place` is in there, in parts of a sample of what comes out.
     have: Vec<f32> = [],
@@ -78,7 +78,7 @@ fn Music.open(mut m: Music) -> bool needs { std.sys.Fs } {
         } catch { std.sys.IoError { .. } => false }
         if !ok { continue }
         let .Some((at, size)) = find(m.song, begin(m.song)) else { continue }
-        let first: Option<relay.mp3.Packets> = try { .Some(relay.mp3.packets(m.song.view_range(at, at + size))?) } catch { relay.pcm.Error { .. } => .None }
+        let first: Option<korotkoff.mp3.Packets> = try { .Some(korotkoff.mp3.packets(m.song.view_range(at, at + size))?) } catch { korotkoff.pcm.Error { .. } => .None }
         let .Some(p) = move first else { continue }
         m.rate = p.info.format.rate.to_u64()
         m.at = at

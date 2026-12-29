@@ -34,7 +34,24 @@ def one(item):
     left = pcm[::2]; ups = sum(1 for a, b in zip(left, left[1:]) if a < 0 <= b); top = max(map(abs, pcm))
     ok = ok and len(pcm) == 96000 and ((abs(ups - 1000) < 4 and 0.05 < top < 1 and max(abs(a - b) for a, b in zip(pcm[::2], pcm[1::2])) < 0.02) if channels else top == 0)
     return name, ok, f"{says}; {ups} Hz, {top:.2f} loud"
+def plus(name):
+    """AAC+ has only half the rate unless its high tones are decoded, and some files don't say that there are any. Only Apple's encoder makes it."""
+    f = f"{D}/{name}"; x = f + ".x"
+    # Noise all the way up, and a beep at the start of each second.
+    run("ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "aevalsrc='0.5*sin(2*PI*1000*t)*lt(mod(t,1),0.1)+0.1*(random(0)-0.5)|0.5*sin(2*PI*1000*t)*lt(mod(t,1),0.1)+0.1*(random(1)-0.5)':s=48000:d=8", x + ".wav")
+    run("afconvert", "-f", "m4af", "-d", "aach", "-b", "64000", x + ".wav", x + ".m4a"); sound = x + ".m4a"
+    if "quiet" in name: sound = x + ".aac"; run("ffmpeg", "-v", "error", "-y", "-i", x + ".m4a", "-c", "copy", sound)
+    run("ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=black:s=320x240:r=25:d=8", "-i", sound, *X.split(), "-c:a", "copy", f)
+    r = run(FILMS, f, "3500", f + ".out")
+    if r.returncode: return name, False, r.stderr.decode().strip()
+    ours = array.array("f", open(f + ".out", "rb").read()[1920 * 1080 * 3 // 2:])[::2]; theirs = array.array("f", run("ffmpeg", "-v", "error", "-ss", "3.5", "-i", f, "-t", "1", "-f", "f32le", "-").stdout)[::2]
+    # What's left of the differences between neighbours is high.
+    def high(s): return math.sqrt(sum((a - 2 * b + c) ** 2 for a, b, c in zip(s, s[1:], s[2:])) / len(s))
+    def beep(s): return next((i / 48 for i in range(len(s) - 48) if max(map(abs, s[i:i + 48])) > 0.35), -1)
+    # Right after a jump, the first high tones may be missing.
+    a, b = high(ours[24000:]), high(theirs[24000:]); return name, 0.8 < a / b < 1.25 and abs(beep(ours) - beep(theirs)) < 25 and beep(ours) > 0, f"high tones {a / b:.2f} times FFmpeg's, a beep after {beep(ours):.0f} ms, there {beep(theirs):.0f}"
 with ThreadPoolExecutor(4) as pool: done = list(pool.map(one, ALL.items()))
+if shutil.which("afconvert"): done += [plus("plus-told.mp4"), plus("plus-quiet.mkv")]
 for name, ok, says in done: print("ok  " if ok else "BAD ", name, says)
 if "--keep" in sys.argv: print(D)
 else: shutil.rmtree(D)

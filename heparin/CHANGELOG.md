@@ -2,6 +2,12 @@
 
 What's new in each version of Heparin and its app, newest first. Both have the same number.
 
+## 0.28.0 (2026-12-29)
+
+- Changed: films with AAC+ sound (HE-AAC) have their high tones now, and those with version 2 of it are in stereo. Until now they sounded dull.
+- Changed: Dolby, MP2 and MP3 sound of channels is decoded by Korotkoff, as that of films already was. Until now, a second copy of the same decoders did it. It sounds the same, to the last bit.
+- Korotkoff is 0.4.0 now, which has both what the published 0.3.0 can do and the AAC encoder that was only in Heparin.
+
 ## 0.27.0 (2026-12-29)
 
 - New: **Settings > About** says which video chip is used, what it decodes and encodes, and in the container which driver it has. It also has the version of Blood that Heparin is made with, and those of the Blood packages in it. The log has the same when Heparin starts.

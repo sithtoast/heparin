@@ -1,5 +1,5 @@
-/// Sound for browsers. They all play AAC, but most don't play what TV often has: AC-3, E-AC-3 and MP2. Those are decoded here,
-/// by the decoders from Bloodamp, and macOS makes AAC with two channels of them, or Korotkoff where there's no macOS.
+/// Sound for browsers. They all play AAC, but most don't play what TV often has: AC-3, E-AC-3 and MP2. Korotkoff
+/// decodes those, and macOS makes AAC with two channels of them, or Korotkoff where there's no macOS.
 namespace relay.sound
 
 /// Core Audio's `AudioStreamBasicDescription`.
@@ -156,7 +156,7 @@ pub fn wants_sound(c: u64, count: u64, list: u64, packets: u64, memory: u64) -> 
 }
 
 /// Reads one kind of sound: one of these is there. All of it is Blood, and gives two channels.
-struct Reader { ac3: Vec<relay.ac3.Decoder>, mp2: Vec<relay.mp3.Layer2>, mp3: Vec<relay.mp3.Packets> }
+struct Reader { ac3: Vec<korotkoff.ac3.Decoder>, mp2: Vec<korotkoff.mp2.Packets>, mp3: Vec<korotkoff.mp3.Packets> }
 
 /// Turns one kind of sound into AAC with two channels.
 pub linear struct Maker {
@@ -179,16 +179,16 @@ fn reader(kind: Kind, f: Frame, first: [u8]) -> Option<Reader> {
     try {
         match kind {
             .Ac3 | .Eac3 => {
-                let d = relay.ac3.decoder(first)?
+                let d = korotkoff.ac3.decoder(first)?
                 // It mixes five channels into two by itself. A programme with five and an advert with two then follow
                 // each other without a new start.
                 d.info.format.channels = 2
                 .Some(Reader { ac3: [move d], mp2: [], mp3: [] })
             },
-            .Mpeg => if f.layer == 2 { .Some(Reader { ac3: [], mp2: [relay.mp3.layer2()], mp3: [] }) } else { .Some(Reader { ac3: [], mp2: [], mp3: [relay.mp3.packets(first)?] }) },
+            .Mpeg => if f.layer == 2 { .Some(Reader { ac3: [], mp2: [korotkoff.mp2.packets(first)?], mp3: [] }) } else { .Some(Reader { ac3: [], mp2: [], mp3: [korotkoff.mp3.packets(first)?] }) },
             .Aac => .None,
         }
-    } catch { relay.pcm.Error { .. } => .None }
+    } catch { korotkoff.pcm.Error { .. } => .None }
 }
 
 /// Decodes one frame into `out`, two channels, as much as the frame has.
@@ -202,8 +202,12 @@ fn Reader.read(mut r: Reader, data: [u8], mut out: Vec<f32>) {
         let mode = if data[5] >> 3 > 10 { (data[4] >> 1) & 7 } else { data[6] >> 5 }
         if mode < 3 { return }
         for i in from..out.len() { out[i] = std.num.clamp(out[i] * 1.4142135, -1.0, 1.0) }
+    } else if r.mp2.len() > 0 && r.mp2[0].info.format.channels == 2 {
+        let _ = r.mp2[0].feed(data, mut out)
     } else if r.mp2.len() > 0 {
-        r.mp2[0].feed(data, mut out)
+        let one: Vec<f32> = []
+        let _ = r.mp2[0].feed(data, mut one)
+        for v in one { out.push(v); out.push(v) }
     } else if r.mp3.len() > 0 && r.mp3[0].info.format.channels == 2 {
         let _ = r.mp3[0].feed(data, mut out)
     } else if r.mp3.len() > 0 {
