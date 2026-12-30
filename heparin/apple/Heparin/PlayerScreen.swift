@@ -94,6 +94,8 @@ struct Card: View {
     let look: Look, on: Told, channel: Channel, next: Told?, picture: UIImage?, now: Double, more: Bool
     /// What kinds of video and sound it has, for those who ask.
     var signs: [String] = []
+    /// Whose video chip works for it, or nothing.
+    var chip = ""
     /// Why something else is on than what was planned, or nothing.
     var instead = ""
     var about: String { more ? on.about : "" }
@@ -112,6 +114,13 @@ struct Card: View {
         let s = picture.size, by = min(width / max(s.width, 1), width * 1.5 / max(s.height, 1))
         return Image(uiImage: picture).resizable().frame(width: s.width * by, height: s.height * by)
     }
+    /// The colour of whoever made the video chip, and one to write on it with.
+    static func maker(_ chip: String) -> (back: Color, words: Color) {
+        if chip.hasPrefix("NVIDIA") { return (Color(red: 0x76 / 255, green: 0xb9 / 255, blue: 0), .black) }
+        if chip.hasPrefix("AMD") { return (Color(red: 0xd0 / 255, green: 0x10 / 255, blue: 0x1a / 255), .white) }
+        if chip.hasPrefix("Intel") { return (Color(red: 0, green: 0x71 / 255, blue: 0xc5 / 255), .white) }
+        return (Color(red: 0xd8 / 255, green: 0xd8 / 255, blue: 0xdc / 255), .black)
+    }
     /// The signs in a row, each in its frame.
     @ViewBuilder func badges(_ color: Color, edge: Color? = nil, back: Color = .clear, line: CGFloat = 2, round: CGFloat = 6, face: Font = .system(size: 24, weight: .semibold)) -> some View {
         if !instead.isEmpty { Text(instead).font(face).foregroundStyle(back == .clear ? color : back).lineLimit(3).fixedSize(horizontal: false, vertical: true).padding(.top, 4) }
@@ -120,6 +129,11 @@ struct Card: View {
                 ForEach(signs, id: \.self) { s in
                     Text(s).lineLimit(1).fixedSize().padding(.horizontal, 10).padding(.vertical, 1).background(back, in: RoundedRectangle(cornerRadius: round))
                         .overlay(RoundedRectangle(cornerRadius: round).strokeBorder(edge ?? color, lineWidth: line))
+                }
+                if !chip.isEmpty {
+                    let c = Self.maker(chip)
+                    Text(chip).lineLimit(1).fixedSize().foregroundStyle(c.words).padding(.horizontal, 10).padding(.vertical, 1).background(c.back, in: RoundedRectangle(cornerRadius: round))
+                        .overlay(RoundedRectangle(cornerRadius: round).strokeBorder(.white, lineWidth: line))
                 }
             }.font(face).foregroundStyle(color).padding(.top, 4)
         }
@@ -486,18 +500,20 @@ struct Words: View {
         guard case .channel(let c)? = what else { return }
         hide?.cancel(); signs?.cancel()
         card = aired.map { o in Card(look: look, on: o, channel: c, next: shows.first { $0.from >= o.to }, picture: art?.0 == o.picture ? art?.1 : nil, now: moment, more: more) }
-        if card != nil, let base { signs = Task { if let s = await Self.state(base, c.id), !Task.isCancelled { card?.signs = s.signs(at: moment); card?.instead = s.instead(at: moment) } } }
+        if card != nil, let base { signs = Task { if let s = await Self.state(base, c.id), !Task.isCancelled { card?.signs = s.signs(at: moment); card?.chip = s.chip(at: moment); card?.instead = s.instead(at: moment) } } }
         hide = Task { try? await Task.sleep(for: .seconds(seconds)); if !Task.isCancelled { card = nil } }
     }
 
     private var signs: Task<Void, Never>?
     /// What the computer says about a channel.
     private struct State: Decodable {
-        struct Part: Decodable { let from: Double, what: [String] }
+        struct Part: Decodable { let from: Double, what: [String], chip: String? }
         struct Swap: Decodable { let at, to: Double, title, episode, instead, instead_episode, why: String, early: Bool }
         let carries: [Part], replaced: [Swap]?
         /// What kinds of video and sound it had at that moment.
         func signs(at: Double) -> [String] { (carries.last { $0.from <= at } ?? carries.first)?.what ?? [] }
+        /// Whose video chip worked for it then.
+        func chip(at: Double) -> String { (carries.last { $0.from <= at } ?? carries.first)?.chip ?? "" }
         /// What was planned then and couldn't be played, and why.
         func instead(at: Double) -> String {
             guard let s = replaced?.filter({ $0.at <= at && $0.to > at }).max(by: { $0.at < $1.at }) else { return "" }

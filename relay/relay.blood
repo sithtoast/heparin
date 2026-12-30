@@ -791,7 +791,7 @@ pub fn Relay.status(r: Relay, now: u64) -> str {
     let a = "{\"source\":${r.source.pick + 1},\"state\":\"$state\",\"viewers\":$watching,\"received\":${r.received},"
     let b = "\"outages\":${r.outages},\"splices\":${r.fix.splices},\"lost_packets\":${r.fix.lost},"
     let c = "\"dropped_frames\":${r.fix.dropped_frames},\"viewer_skips\":${r.skips},\"quiet_ms\":$quiet,\"longest_gap_ms\":${r.longest_gap / MS}"
-    let d = if r.convert.len() == 0 { "" } else { ",\"converted\":${r.convert[0].pictures},\"damaged\":${r.convert[0].damaged},\"to_convert\":${r.convert[0].todo.len()}" }
+    let d = if r.convert.len() == 0 { "" } else { ",\"converted\":${r.convert[0].pictures},\"by_chip\":${if r.convert[0].by_chip { 1u64 } else { 0u64 }},\"damaged\":${r.convert[0].damaged},\"to_convert\":${r.convert[0].todo.len()}" }
     let p = ",\"pause_ms\":${r.usual_pause()},\"up_ms\":${if r.begun == 0 { 0 } else { (now - r.begun) / MS }}"
     let e = if r.trouble == "" { "" } else { ",\"trouble\":${std.json.encode(r.trouble)}" }
     // Only what comes from the source itself is worth telling, and not what another program already made of it.

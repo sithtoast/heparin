@@ -45,7 +45,7 @@ try:
     if PART == "plan":
         films(*[((f"Films/{n}.mkv", l), {}) for n, l in (("a", 60), ("b", 50), ("c", 70))], *[((f"Taxi/Season 1/Taxi.S01E0{i}.mkv", 450), {"dark": 200, "still": 230}) for i in (1, 2, 3)],
             *[((f"Cheers/S01E0{i}.mkv", 100), {}) for i in (1, 2)], *[((f"Films/ads/ad{i}.mp4", 10 * i), {}) for i in (1, 2, 3)])
-        now = int(time.time()); at = now + 3600 - now % 60; day = 1 << time.localtime(at).tm_wday
+        now = int(time.time()); at = now + 3600 - now % 60; day = 1 << time.localtime(at + 3600).tm_wday
         one = {"path": D + "/Films", "name": "Retro", "number": 901, "more": [D + "/Taxi", D + "/Cheers"], "trailers": D + "/Films/ads", "breaks": 5, "break_length": 1,
             "slots": [{"show": "Taxi", "start": minute(at)}, {"show": "Cheers/", "days": day, "start": minute(at + 3600), "length": 60}, {"show": "Nothing"}]}
         s = Heparin(D, playlist="", stay_awake=False, folders=[one]); s.ready(); calm(); wait(lambda: state()["films"] == 8); p = plan(); st = state()

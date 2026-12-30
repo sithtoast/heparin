@@ -2,6 +2,10 @@
 
 What's new in each version of Heparin and its app, newest first. Both have the same number.
 
+## 0.36.0 (2026-12-29)
+
+- New: a colored badge in the player says whose video chip works for what you watch: green for NVIDIA, red for AMD, blue for Intel and light gray for Apple. With `encoding only`, the processor decodes the film and the chip does the rest. There's none when no chip is used, as on channels that are passed on as they come. It's on the Watch page, in the full-screen panel and in the Apple TV app. AMD's and Intel's colors are ready, but Heparin doesn't use their chips yet.
+
 ## 0.35.1 (2026-12-29)
 
 - Fixed: big films from a friend's Plex server, such as copies of Blu-rays in VC-1, often didn't begin when you came to the channel in the middle of them. It said “it takes too long” or “the server doesn't answer”, though the film was on its way. Heparin now first fetches what it needs to begin, and waits up to 36 seconds as long as the connection is fast enough for the film.

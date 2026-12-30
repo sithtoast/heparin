@@ -504,25 +504,30 @@ function seen() {
 }
 /** What's on the screen now, or nothing if the guide doesn't say. */
 function airs() { const t = seen() / 1000; return told.shows.find(s => s[0] <= t && s[1] > t); }
-/** What kinds of video and sound the channel that plays has had, `[{from, what}]`, whether it's converted for browsers, and when that was asked. */
-let carries = { id: null, all: [], converted: false, swaps: [], at: 0, since: 0 };
+/** What kinds of video and sound the channel that plays has had, `[{from, what, chip}]`, whether it's converted for browsers, and when that was asked. */
+let carries = { id: null, all: [], converted: false, hardware: "", swaps: [], at: 0, since: 0 };
 /** Those of the moment that's on the screen. */
-function kinds() {
+function carried() {
   const t = seen() / 1000, all = playing && carries.id === playing.id ? carries.all : [];
-  const now = all.filter(k => k.from <= t).pop() || all[0];
-  return now ? now.what : [];
+  return all.filter(k => k.from <= t).pop() || all[0] || { what: [], chip: "" };
+}
+/** Whose video chip works for it, in that maker's colour, or nothing. */
+function chip(says) {
+  if (!says) return null;
+  const maker = says.split(",")[0], name = carries.hardware || `${maker}\u2019s video chip`;
+  return make("span", { class: "chip", "data-chip": maker.toLowerCase(), text: says, title: says === maker ? `${name}: decodes and encodes the video` : `${name}: encodes the video. The processor does the rest` });
 }
 /** Small signs that say so, or nothing. */
 function badges() {
-  const all = kinds();
-  return all.length ? make("p", { class: "badges" }, ...all.map(k => make("span", { text: k })), ...(carries.converted ? [make("span", { class: "made", text: "converted", title: "Browsers can't play it as it comes, so Heparin converts it for them" })] : [])) : null;
+  const now = carried(), all = now.what;
+  return all.length ? make("p", { class: "badges" }, ...all.map(k => make("span", { text: k })), ...(carries.converted ? [make("span", { class: "made", text: "converted", title: "Browsers can't play it as it comes, so Heparin converts it for them" })] : []), chip(now.chip)) : null;
 }
 /** Asks for them often until they're known, and then now and then, as they change with breaks and films. */
 async function sniff(c) {
-  if (carries.id !== c.id) carries = { id: c.id, all: [], converted: false, swaps: [], at: 0, since: Date.now() };
+  if (carries.id !== c.id) carries = { id: c.id, all: [], converted: false, hardware: "", swaps: [], at: 0, since: Date.now() };
   if (Date.now() - carries.at < (carries.all.length && Date.now() - carries.since > 15000 ? 10000 : 2000)) return;
   carries.at = Date.now();
-  try { const s = await get(`/api/state/${c.id}`); if (carries.id === c.id) { carries.all = s.carries || []; carries.converted = !!s.converted; carries.swaps = s.replaced || []; } } catch {}
+  try { const s = await get(`/api/state/${c.id}`); if (carries.id === c.id) { carries.all = s.carries || []; carries.converted = !!s.converted; carries.hardware = s.hardware || ""; carries.swaps = s.replaced || []; } } catch {}
 }
 /** What's on the screen instead of what was planned, as that couldn't be played. The one that began last counts. */
 function swapped() {
@@ -615,7 +620,7 @@ async function follow() {
     if (!playing || playing.id !== c.id) return;
   }
   if (!told.known) return;
-  const s = airs(), key = `${c.id} ${JSON.stringify(s || null)}${look}`, other = swapped(), kind = `${kinds()}${carries.converted}${other ? replacedSaid(other) : ""}`;
+  const s = airs(), key = `${c.id} ${JSON.stringify(s || null)}${look}`, other = swapped(), kind = `${carried().what}${carried().chip}${carries.converted}${other ? replacedSaid(other) : ""}`;
   if (key === aired && kind === shownKind) { past(s); return; }
   shownKind = kind;
   // Something else than planned is worth saying as well.

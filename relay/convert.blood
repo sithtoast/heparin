@@ -64,6 +64,8 @@ pub linear struct Convert {
     news: Vec<str>,
     pictures: u64 = 0,
     damaged: u64 = 0,
+    /// Whether the video chip decodes, too. It always encodes.
+    by_chip: bool = false,
     /// Only show the pictures, and encode nothing: `work` then stops after each, with `fresh` set and the picture in `whole_seen`.
     tap: bool = false,
     fresh: bool = false,
@@ -118,6 +120,7 @@ pub fn Convert.work(mut c: Convert, until: u64, mut out: std.bytes.Bytes) needs 
     for b in mut c.breaks { b -= i }
     for k in mut c.keys { k -= std.num.min(k, i) }
     c.looked_at = 0
+    if c.decoders.len() > 0 { c.by_chip = c.decoders[0].uses_chip() }
     c.todo = move todo
     c.collect(mut out)
 }

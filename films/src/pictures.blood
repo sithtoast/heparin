@@ -222,6 +222,11 @@ pub fn Pictures.seek(mut p: Pictures, to: i64) needs { std.sys.Fs, angiogram.Chi
     }
 }
 
+/// Whether the video chip decodes it. It's only known after the first picture, and can change if the chip can't go on.
+pub fn Pictures.uses_chip(p: Pictures) -> bool needs { angiogram.Chip } {
+    if p.chip.len() > 0 { p.chip[0].uses_chip() } else if p.either.len() > 0 { p.either[0].uses_chip() } else { false }
+}
+
 /// The next picture, or nothing at the end of the film.
 pub fn Pictures.next(mut p: Pictures) -> Option<Shot> needs { std.sys.Fs, std.tasks.Tasks, angiogram.Chip } {
     loop {

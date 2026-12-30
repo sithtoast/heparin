@@ -118,14 +118,37 @@ pub struct Run {
 /// How many changes of that are kept. Some channels change it with each break.
 const CHANGES: u64 = 100
 
-fn Run.carry(mut r: Run, at: i64, what: Vec<str>) {
-    if r.carries.len() > 0 && r.carries[r.carries.len() - 1].what == what { return }
+fn Run.carry(mut r: Run, at: i64, what: Vec<str>, by_chip: bool = false) {
+    if r.carries.len() > 0 && r.carries[r.carries.len() - 1].what == what && r.carries[r.carries.len() - 1].by_chip == by_chip { return }
     if r.carries.len() >= CHANGES { let _ = r.carries.remove(0) ?? heparin.own.Carries { from: 0, what: [] } }
-    r.carries.push(heparin.own.Carries { from: at, what: what.clone() })
+    r.carries.push(heparin.own.Carries { from: at, what: what.clone(), by_chip })
 }
 
 /// Whether a program had to convert video, by what it last said.
 fn converts(status: str) -> bool { (std.json.Cursor.new(std.bytes.of_str(status)).u64_or("converted", 0) ?? 0) > 0 }
+
+/// Whether the video chip also decodes for that program, by what it last said.
+fn decodes(status: str) -> bool { (std.json.Cursor.new(std.bytes.of_str(status)).u64_or("by_chip", 0) ?? 0) > 0 }
+
+/// Who made a video chip, by its name. NVIDIA's often have only the name of the card.
+pub fn maker(chip: str, on_mac: bool) -> str {
+    if on_mac { return "Apple" }
+    if chip.contains("AMD") || chip.contains("Radeon") { return "AMD" }
+    if chip.contains("Intel") { return "Intel" }
+    "NVIDIA"
+}
+
+test "who made a video chip" {
+    assert maker("Quadro P2000", false) == "NVIDIA" && maker("NVIDIA GeForce RTX 4070", false) == "NVIDIA"
+    assert maker("AMD Radeon RX 6600", false) == "AMD" && maker("Radeon Vega 8 Graphics", false) == "AMD" && maker("Intel graphics", false) == "Intel" && maker("Intel(R) Arc A380", false) == "Intel"
+    assert maker("", true) == "Apple" && maker("Apple M5 Pro", true) == "Apple"
+}
+
+/// What a channel has from a second on, as the pages and the app are told. `chip` is whose video chip works for it, and whether that only
+/// encodes, or nothing.
+@derive(std.Json)
+priv struct Shown { from: i64, what: Vec<str>, chip: str }
+pub const HALF: str = ", encoding only"
 
 @derive(std.Json)
 priv struct Carried { carries: Vec<str> = [] }
@@ -1143,12 +1166,19 @@ fn Front.state(f: Front, id: str) -> str needs { std.sys.Clock } {
     let (stuck, mute) = (false, false)
     let carries: Vec<heparin.own.Carries> = []
     let converted = false
+    let by_chip = false
     for i in 0..f.runs.len() {
         if f.runs[i].id != id { continue }
-        if converts(f.runs[i].status) { converted = true }
+        if converts(f.runs[i].status) { converted = true; by_chip = decodes(f.runs[i].status) }
         if f.runs[i].web { stuck = f.runs[i].stuck; mute = f.runs[i].mute } else { running = true; trouble = f.runs[i].trouble.clone(); carries = f.runs[i].carries.clone() }
     }
-    "{\"running\":$running,\"stuck\":$stuck,\"mute\":$mute,\"converted\":$converted,\"carries\":${std.json.encode(carries)},\"replaced\":${std.json.encode(f.shelf.swaps.of(id, std.sys.Clock.wall().ns / 1000000000))},\"trouble\":${std.json.encode(trouble)}}\n"
+    // Channels made here are always encoded. Those of films say for each film whether it's decoded by the chip as well, and the guide is painted.
+    let own = id.starts_with("own-")
+    let works = f.start.converts && (converted || heparin.folders.is_made(id))
+    let who = maker(f.start.chip, std.os.target() is .MacOs)
+    let shown: Vec<Shown> = []
+    for c in carries { shown.push(Shown { from: c.from, what: c.what.clone(), chip: if !works || c.what.is_empty() { "" } else if by_chip || (own && c.by_chip) { who.clone() } else { "$who$HALF" } }) }
+    "{\"running\":$running,\"stuck\":$stuck,\"mute\":$mute,\"converted\":$converted,\"hardware\":${std.json.encode(if works { f.start.chip.clone() } else { "" })},\"carries\":${std.json.encode(shown)},\"replaced\":${std.json.encode(f.shelf.swaps.of(id, std.sys.Clock.wall().ns / 1000000000))},\"trouble\":${std.json.encode(trouble)}}\n"
 }
 
 /// The changes that are about recordings.

@@ -460,7 +460,7 @@ fn Front.hear_films(mut f: Front) needs { std.sys.Process, std.sys.Fs, std.sys.C
             }
             if line.starts_with("carries ") {
                 let told: Option<heparin.own.Carries> = try { .Some(std.json.decode<heparin.own.Carries>(line[8..].clone())?) } catch { _ => .None }
-                if told is .Some(t) { if f.find_run(f.shelf.films[i].own, false) is .Some(k) { f.runs[k].carry(t.from, t.what) } }
+                if told is .Some(t) { if f.find_run(f.shelf.films[i].own, false) is .Some(k) { f.runs[k].carry(t.from, t.what, t.by_chip) } }
             }
             if line.starts_with("reads ") {
                 let told: Option<heparin.own.Reads> = try { .Some(std.json.decode<heparin.own.Reads>(line[6..].clone())?) } catch { _ => .None }
