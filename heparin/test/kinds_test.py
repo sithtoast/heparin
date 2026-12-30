@@ -60,8 +60,8 @@ try:
     v = Viewer(s, f"/watch/{one['Kind 0']}.mp4", 9); v.join(); check(state(one["Kind 0"])["converted"], "it says when a channel is converted for browsers"); check(state(one["Kind 0"])["carries"][-1]["what"] == CHANNELS[0][0], "and still what comes from the source")
     # Two films and a bit, which each say for themselves what they are, and from when on.
     films = next(i for i in one.values() if i.startswith("own-")); v = Viewer(s, ids["Films"], 34); v.join(); got = state(films)["carries"]
-    whole = [f[0] for f in FILMS]; places = [whole.index(c["what"]) if c["what"] in whole else -1 for c in got]
-    check(len(got) >= 3 and -1 not in places and all((a + 1) % 3 == b for a, b in zip(places, places[1:])), "each film says what it is", [c["what"] for c in got])
+    whole = [f[0] + ["Folder"] for f in FILMS]; places = [whole.index(c["what"]) if c["what"] in whole else -1 for c in got]
+    check(len(got) >= 3 and -1 not in places and all((a + 1) % 3 == b for a, b in zip(places, places[1:])), "each film says what it is and where it comes from", [c["what"] for c in got])
     plan = json.load(open(f"{D}/tv-data/{films}.json"))["airings"]
     check(all(min(abs(a["from"] - c["from"]) for a in plan) <= 1 for c in got[1:]), "from the moment when it begins", [c["from"] - got[0]["from"] for c in got])
 finally:

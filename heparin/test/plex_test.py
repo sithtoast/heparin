@@ -189,7 +189,14 @@ try:
         p = plan(); check(not any(a["title"].startswith("Ran") and a["to"] > now for a in p) and all(a["to"] == b["from"] for a, b in zip(p, p[1:])) and folders()[0]["whys"] == [{"why": "the server that it's on can't send it", "n": 1}], "it's left out from then on", folders()[0])
         v.join(); x = seen_of(f"{D}/r.ts", 57); check(x == ([1920], 0, [], []), "it plays without a gap", x); x = json.loads(s.get("/api/replaced")[1])["all"]; check(x and x[0]["title"].startswith("Ran") and x[0]["instead"] and x[0]["from"] == ran["from"] and "500" in x[0]["why"], "the pages say why", x); n = sum("/parts/40/" in a for a in shared); check(0 < n < 20, "and isn't asked for again and again", n)
         f = json.load(open(f"{D}/tv-data/refused.json")); f["all"][0]["at"] -= 90000; json.dump(f, open(f"{D}/tv-data/refused.json", "w")); friend["mode"] = ""; g = got()["settings"]["folders"]; g[0]["name"] = "Mixed"; settings(folders=g)
-        check(wait(lambda: folders()[0]["films"] == 3, 30), "a day later it gets another chance", folders()[0]); raise SystemExit
+        check(wait(lambda: folders()[0]["films"] == 3, 30), "a day later it gets another chance", folders()[0])
+        # Without anything of the user's own, it goes on with the next one that's shared, and doesn't ask all the time. With only that one it says why.
+        friend["mode"] = "broken"; os.remove(f"{D}/tv-data/refused.json"); lent = lambda k, n: f"plex:/ffff2222-1/film/{k}/{n}.mkv"
+        settings(folders=[{**FRESH, "path": lent(40, "Ran (1985)"), "more": [lent(41, "Dune (1984)")], "name": "Lent"}, {**FRESH, "path": lent(40, "Ran (1985)"), "name": "Alone"}]); check(wait(lambda: len(folders()) == 2 and [x["films"] for x in folders()] == [2, 1] and not s.status()["refreshing"], 40), "two channels with only what's shared", folders())
+        own = got()["own"][0]; ran = next(a for a in plan() if a["title"].startswith("Ran") and a["to"] > time.time() + 4); time.sleep(max(0, ran["from"] + 1 - time.time())); shared.clear(); v = Viewer(s, s.ids()["Lent"], 34, f"{D}/l.ts")
+        check(wait(lambda: [x["films"] for x in folders()] == [1, 0], 20), "it's left out there, too", folders()); v.join(); n = sum("/parts/40/" in a for a in shared); m = sum("/parts/41/" in a for a in shared); check(0 < n < 20 and m > 0, "the next one comes, and nobody is asked again and again", (n, m))
+        x = [x for x in json.loads(s.get("/api/replaced")[1])["all"] if x["name"] == "Lent"]; check(x and x[0]["to"] - x[0]["at"] <= 25 and "500" in x[0]["why"], "a card only says so for a moment", x)
+        check(folders()[1]["whys"] == [{"why": "the server that it's on can't send it", "n": 1}] and "can be shown" in folders()[1]["why"], "with nothing else it says why", folders()[1]); raise SystemExit
     if part in ("share", "away"):
         # Nothing of others is used until it's chosen, and then only that.
         check(not shared and do("look", server="nobody")[0] == 400 and do("look", server="ffff2222")[0] == 200 and state()["asking"] == "ffff2222" and wait(lambda: not state()["busy"]), "someone else's server is asked once the user wants to know")
@@ -221,8 +228,9 @@ try:
             n1 = len(shared); time.sleep(17); quiet = len(shared); time.sleep(5); check(len(shared) == quiet, "nothing is fetched when nobody watches", shared[n1:][-3:])
         if part == "away":
             # Whoever comes in the middle sees a card until it's there.
-            v = Viewer(s, s.ids()["Only"], 50, f"{D}/4.ts"); time.sleep(8); seen = args(); v.join(); x = seen_of(f"{D}/4.ts", 47); big = os.path.getsize(f"{D}/4.ts")
+            v = Viewer(s, s.ids()["Only"], 50, f"{D}/4.ts"); time.sleep(8); seen = args(); badges = json.loads(s.get("/api/state/" + s.ids()["Only"][9:-3])[1])["carries"]; v.join(); x = seen_of(f"{D}/4.ts", 47); big = os.path.getsize(f"{D}/4.ts")
             check(x == ([1920], 0, [], []) and any("/parts/40/" in a for a in shared) and "instead of the shared" not in log() and big > 2.5e7, "it plays, also from the middle and again and again", (x, big, [l for l in log().splitlines() if "instead" in l]))
+            check(badges and badges[-1]["what"][-1] == "Shared by anna", "a badge says who shares it", badges)
             # Its server is away.
             friend["mode"] = "off"; v = Viewer(s, s.ids()["One"], 45, f"{D}/2.ts"); w = Viewer(s, s.ids()["Only"], 30, f"{D}/3.ts"); v.join(); w.join(); more = [l for l in log().splitlines() if "instead of the shared" in l]
             x = seen_of(f"{D}/2.ts", 42); y = seen_of(f"{D}/3.ts", 27); check(x == ([1920], 0, [], []) and y == x and any("One:" in l and "503" in l or "One:" in l and "taking" not in l for l in more), "without its server something of the user's own is on, or a card", (x, y, more))
@@ -247,6 +255,7 @@ try:
     if part == "play":
         # All kinds at once, over the change from one film to the next.
         n = s.ids(); v = [Viewer(s, n[k], 20, f"{D}/{j}.ts") for j, k in enumerate(["Sitcoms", "Space", "Long one"])]
+        check(wait(lambda: all((c := json.loads(s.get("/api/state/" + n[k][9:-3])[1])["carries"]) and c[-1]["what"][-1] == "Plex" for k in ("Sitcoms", "Space", "Long one")), 12), "a badge says that it's from Plex")
         job = json.dumps({"folder": f"{D}/tv-data", "id": ids[2], "port": s.port, "ahead_ms": 1000, "plex": {"base": P, "token": TOKEN}})
         peek = subprocess.Popen([HEPARIN, "_peek"], stdin=subprocess.PIPE, stdout=subprocess.PIPE); peek.stdin.write(job.encode()); peek.stdin.close(); some = peek.stdout.read(8 + 312 * 176 * 3 // 2)
         check(len(some) == 82376 and len(set(some[8:8 + 312 * 176])) > 20, "the guide gets its small picture"); peek.stdout.close(); peek.wait(10)

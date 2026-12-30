@@ -2,6 +2,11 @@
 
 What's new in each version of Heparin and its app, newest first. Both have the same number.
 
+## 0.34.0 (2026-12-29)
+
+- New: on your own channels, a badge says where the film or episode comes from: `Folder`, `Plex`, or `Shared by` and who that is. It's next to the badges for video and sound, on the Watch page, in the panel that **Info** or the `i` key brings up in full screen, and on Apple TV. The app doesn't have to be updated for it.
+- Fixed: when a friend's Plex server answers that it can't send a film (error 500, for example), and the channel has nothing of yours to show instead, it goes on with the next film after some seconds. Until now it said so on a card for as long as the film would have taken, and asked that server again every 30 seconds. As before, the film is left out for a day and then gets another chance.
+
 ## 0.33.1 (2026-12-29)
 
 - Fixed: a film that's there more than once, in two Plex libraries or in several versions, was listed with the kinds of all its files, but the channel got only the first of them. A channel for VC-1 could so say that nothing in it is of the right kind. Now it gets the file that fits. Channels that say so have to be made again once.

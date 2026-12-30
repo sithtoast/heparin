@@ -45,8 +45,9 @@ pub struct Refused { why: str }
 pub struct Door { base: str = "", token: str = "" }
 
 /// A library that someone shares. `server` is what stands for it in paths: the start of the server's name, a line and the library.
+/// `who` is only there to be shown.
 @derive(std.Json)
-pub struct Key { server: str, door: Door }
+pub struct Key { server: str, door: Door, who: str = "" }
 
 /// One library of a server.
 @derive(std.Json, Eq)
@@ -64,15 +65,16 @@ pub fn Friend.who(f: Friend) -> str { if f.by != "" { f.by.clone() } else { f.na
 /// What lets this program into the libraries that others share.
 pub fn keys(all: Vec<Friend>) -> Vec<Key> {
     let out: Vec<Key> = []
-    for f in all { for l in f.libraries { out.push(Key { server: f.mark(l), door: Door { base: f.base.clone(), token: f.token.clone() } }) } }
+    for f in all { for l in f.libraries { out.push(Key { server: f.mark(l), door: Door { base: f.base.clone(), token: f.token.clone() }, who: f.who() }) } }
     out
 }
 
 /// Whether something that could be used before can't be any more, or not in the same way.
 pub fn is_less(old: Vec<Friend>, new: Vec<Friend>) -> bool {
     let now = Set.new<str>()
-    for k in keys(new) { now.insert(std.json.encode(k)) }
-    for k in keys(old) { if !now.contains(std.json.encode(k)) { return true } }
+    // Another name for whoever it is changes nothing.
+    for k in keys(new) { now.insert(std.json.encode(Key { who: "", ..k.clone() })) }
+    for k in keys(old) { if !now.contains(std.json.encode(Key { who: "", ..k.clone() })) { return true } }
     false
 }
 
@@ -93,6 +95,13 @@ pub fn wrong(all: Vec<Friend>) -> str {
 pub fn is_far(path: str) -> bool { path.starts_with(START) }
 /// Whether a file on Plex is one that someone shares.
 pub fn is_lent(path: str) -> bool { is_far(path) && !path.starts_with("$START/library/") }
+/// Where a file comes from, in the few words that a badge has room for.
+pub fn source(path: str, shared: Vec<Key>) -> str {
+    if !is_far(path) { return "Folder" }
+    if !is_lent(path) { return "Plex" }
+    for k in shared { if k.who != "" && path.starts_with("$START/${k.server}/") { return "Shared by ${heparin.log.clean(k.who, 24).trim()}" } }
+    "Shared"
+}
 /// Where a file is, by what the server calls it.
 pub fn part_of(server: str, at: str) -> str { if server == "" { "$START$at" } else { "$START/$server$at" } }
 
@@ -499,6 +508,8 @@ pub shareable service Far {
     fn prepare(path: str, at: i64)
     /// What came of that: nothing yet, an empty text once it's ready, or why it can't be had.
     fn ready(path: str) -> Option<str>
+    /// What its server says each time it's asked for the film, or nothing if it's only slow.
+    fn answer(path: str) -> str
     /// Lets other channels have what's shared.
     fn release()
 }
@@ -529,6 +540,10 @@ pub layer Live(move state: std.sync.Shared<std.sync.Mutex<State>>): Far needs { 
         }
     }
     fn ready(path: str) -> Option<str> { state.with_mutex { s => if s.next_up == path { s.came.clone() } else { .None } } }
+    fn answer(path: str) -> str {
+        let .Some((server, name)) = apart(path) else { return "" }
+        state.with_mutex { s => for k in 0..s.files.len() { if s.files[k].path == name && s.files[k].server == server && s.files[k].tries >= 3 { return s.files[k].why.clone() } }; "" }
+    }
     fn release() {
         let raw: i32 = state.with_mutex { s => s.next_up = ""; s.lead = .None; s.came = .None; s.waiting = false; std.mem.replace(mut s.held, -1) }
         if raw >= 0 { std.sys.Fs.close_quiet(std.os.from_raw(raw)) }
@@ -759,6 +774,16 @@ test "paths on Plex" {
     for bad in ["", "/a/b", "plex:", "plex:/a/show/12", "plex:/a/show/12/", "plex:/a/show/1?x/N", "plex:/a/other/1/N", "plex:/a/show/12/N/M", "plex:/../show/1/N"] { assert place(bad).is_none() }
     assert named(" AC/DC\nlive ") == "AC-DC live" && named(" ") == "No name" && short("1A2B3C4D5E6F") == "1a2b3c4d" && short("") == "server"
     assert is_token("a-B_9.x") && !is_token("") && !is_token("a\"b") && !is_token("a\nb")
+}
+
+test "where a film comes from" {
+    let all: Vec<Key> = [Key { server: "ffff2222-1", door: Door {}, who: "anna" }, Key { server: "ffff2222-12", door: Door {}, who: "ben" }, Key { server: "a-1", door: Door {} }]
+    assert source("/films/a.mkv", all) == "Folder" && source(part_of("", "/library/parts/1/2/file.mkv"), all) == "Plex" && source(part_of("ffff2222-1", "/library/parts/1/2/file.mkv"), all) == "Shared by anna"
+    assert source(part_of("ffff2222-12", "/library/parts/1"), all) == "Shared by ben" && source(part_of("a-1", "/library/parts/1"), all) == "Shared" && source(part_of("b-1", "/library/parts/1"), all) == "Shared"
+    let old: Vec<Friend> = [Friend { id: "ffff", name: "x", base: "http://a", token: "t", libraries: [Shelf { key: "1" }] }]
+    let new = old.clone()
+    new[0].by = "anna"
+    assert !is_less(old, new) && is_less(old, [])
 }
 
 test "what others share" {

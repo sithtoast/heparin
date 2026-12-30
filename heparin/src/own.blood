@@ -44,6 +44,8 @@ pub struct Job {
 
 /// What goes out, and how far that is.
 struct Out {
+    /// To say who shares a film.
+    shared: Vec<heparin.plex.Key> = [],
     stream: heparin.cast.Stream,
     /// The clocks when it began: the one on the wall in ms, and the other.
     wall: i64,
@@ -80,11 +82,13 @@ struct Out {
 pub struct Carries { from: i64, what: Vec<str> }
 
 /// What a film is made of, in the short words that `relay.kind` has for channels, too.
-fn labels(p: films.pictures.Pictures, v: films.voice.Voice) -> Vec<str> {
+fn labels(p: films.pictures.Pictures, v: films.voice.Voice, source: str) -> Vec<str> {
     let all: Vec<str> = [relay.kind.size(p.shape.w, p.shape.h, p.interlaced), if p.name == "H.265" { "HEVC" } else { p.name.clone() }]
     if p.hdr { all.push("HDR") }
     let (name, n) = v.kind()
     if name != "" { all.push("$name ${relay.kind.channels(n)}") }
+    // Where it comes from. Nobody wonders about that with an ad.
+    if source != "" { all.push(source.clone()) }
     all
 }
 
@@ -168,7 +172,7 @@ fn Out.expect(mut o: Out, path: str, from: i64, name: str, lines: [str], mut enc
         // The card goes out only as fast as it's shown, so that the film can begin as soon as it's there.
         let step = std.sys.Clock.now() + 700 * MS
         while std.sys.Clock.now() < step { if heparin.plex.Far.ready(path) is .Some(why) { return why }; std.sys.Clock.sleep(std.time.millis(10)) }
-        if std.sys.Clock.now() > until { return "it takes too long" }
+        if std.sys.Clock.now() > until { let why = heparin.plex.Far.answer(path); return if why == "" { "it takes too long" } else { why } }
         if !shown { o.pixels = card(name, lines) }
         let at = std.num.max(o.at + CLOSE, 0)
         o.tell(at, [])
@@ -231,7 +235,7 @@ fn Out.film(mut o: Out, a: heparin.folders.Airing, path: str, mut encoder: angio
         if at >= stop { break }
         if at < o.at + CLOSE { continue }
         o.stay(at, mut voice, mut encoder, mut maker, to)?
-        if !any { o.tell(at, labels(p, voice[0])); o.tell_missed(at) }
+        if !any { o.tell(at, labels(p, voice[0], if a.kind == "extra" { "" } else { heparin.plex.source(path, o.shared) })); o.tell_missed(at) }
         fit.show(s, mut o.pixels)
         if o.logo.len() > 0 && a.kind != "extra" { o.logo[0].on(mut o.pixels, WIDE, HIGH, WIDE - EDGE - o.logo[0].w, HIGH - EDGE - o.logo[0].h) }
         o.give(at, mut voice, !any, mut encoder, mut maker, to)?
@@ -259,7 +263,7 @@ pub fn run(job: Job) needs { angiogram.Chip, relay.sound.Mac, std.tasks.Tasks, s
     let .Some(maker) = relay.sound.open_plain(films.voice.RATE) else { fail angiogram.Error { what: "there's no encoder for sound" } }
     defer relay.sound.Maker.close(move maker)
     let wall = std.sys.Clock.wall().ns / 1000000
-    let o = Out { stream: heparin.cast.Stream { base: wall * 90, out: std.bytes.Bytes.new() }, wall, begun: std.sys.Clock.now(), ahead: job.ahead_ms, pixels: std.bytes.Bytes.new() }
+    let o = Out { shared: job.shared.clone(), stream: heparin.cast.Stream { base: wall * 90, out: std.bytes.Bytes.new() }, wall, begun: std.sys.Clock.now(), ahead: job.ahead_ms, pixels: std.bytes.Bytes.new() }
     let silent: Vec<films.voice.Voice> = []
     let skip = job.skip
     let twelve = heparin.cast.twelve()
@@ -301,10 +305,14 @@ pub fn run(job: Job) needs { angiogram.Chip, relay.sound.Mac, std.tasks.Tasks, s
                 // What's lost here isn't tried again before that's over, as nobody wants to be torn out of it.
                 if plan.stand_in(a, now) is .Some(b) { if heparin.folders.is_refusal(why) { refused(path, a.from, [b.clone()]) }; o.missed(a, .Some(b.clone()), 0, (b.to * 1000 - wall) * 90, why, true, fell); if o.film(b, plan.path_of(b), mut encoder, mut maker, to)? { continue } }
                 o.trouble = ""
-                let sorry: Vec<str> = ["This can't be shown right now:", a.title.clone(), "It's shared, and its server is away."]
+                // Its server is there, but won't give this one. So it's left out from now on, and something else comes as soon as
+                // there's a new plan. Asking again and again would only be a burden for whoever shares it.
+                let never = heparin.folders.is_refusal(why)
+                if never { refused(path, a.from, []) }
+                let sorry: Vec<str> = ["This can't be shown right now:", a.title.clone(), if never { "The server of whoever shares it can't send it." } else { "It's shared, and its server is away." }]
                 if why == heparin.plex.TAKEN { sorry[2] = "Another channel shows something shared." }
                 o.pixels = card(job.name, sorry)
-                let end = (std.num.min(now + 30, a.to) * 1000 - wall) * 90
+                let end = (std.num.min(now + (if never { 10 } else { 30 }), a.to) * 1000 - wall) * 90
                 let at = std.num.max(o.at + CLOSE, 0)
                 o.tell(at, [])
                 o.missed(a, .None, at, end, why, true, fell)
@@ -327,6 +335,7 @@ pub fn run(job: Job) needs { angiogram.Chip, relay.sound.Mac, std.tasks.Tasks, s
             (good, if a.kind == "extra" { plan.coming(now, twelve) } else { sorry }, std.num.min(if skip { a.to } else { now + pause }, a.to))
         } } else {
             let none: Vec<str> = ["There's nothing to show yet.", "New films are looked at first.", ""]
+            for f in plan.files { if f.why != "" { none = ["There's nothing that can be shown right now.", "My channels says why.", ""]; break } }
             (false, none, now + 10)
         }
         skip = false
