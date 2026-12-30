@@ -29,6 +29,19 @@ const SLOW: u64 = 8000
 /// What's ready from one place on isn't from another that's further away than so many ns.
 const NEAR: i64 = 20000000000
 const MARKS: u64 = 3
+/// While a film is got ready, only so many pieces are fetched in advance, as it reads here and there.
+const NEXT: u64 = 3
+/// So many pieces of what's on come first, before anything of the next film.
+const FIRST_OF_ALL: u64 = 8
+/// To begin in the middle, it reads about so much from before that, in seconds, and so many pieces besides.
+const BACK: u64 = 3
+const BESIDES: u64 = 7
+/// No further ahead than that, in ns.
+const FURTHEST: u64 = 25000000000
+/// As long as what's shown is this much ahead of its time, in ns, several short waits do no harm.
+const SPARE: u64 = 500000000
+/// A film doesn't begin later than so many seconds before its end.
+const LEAST: i64 = 5
 /// Numbers for open files that the system never gives.
 const FIRST: i32 = 0x4000_0000
 /// How long to wait for a part of a film that's being watched, in ms. After two seconds without anything, a channel is started again.
@@ -262,6 +275,18 @@ pub struct State {
     came: Option<str> = .None,
     /// From which piece of which file on that needs some more, before anyone reads on there.
     lead: Option<(u64, u64)> = .None,
+    /// Whether the channel goes on meanwhile, so that the film has to begin further on.
+    live: bool = false,
+    /// The file that's being got ready, how much came from its server, from when until when, and how many bits a second of it has.
+    warm: Option<u64> = .None,
+    got: u64 = 0,
+    got_from: u64 = 0,
+    got_till: u64 = 0,
+    rate: u64 = 0,
+    /// When what's read next by who plays has to be shown.
+    due: u64 = 0,
+    /// Which piece of which file who plays has read last.
+    plays: Option<(u64, u64)> = .None,
     /// Where the file is that only one program at a time can hold, and that file once this one does.
     lock: str = "",
     held: i32 = -1,
@@ -307,11 +332,21 @@ fn State.mark(mut s: State, file: u64, at: u64) {
 
 /// What to fetch next: what someone waits for, and then what comes after what's being read.
 fn State.next(s: State, now: u64) -> Option<Want> {
+    // What's on goes on, even if the next film has to wait for it.
+    if s.plays is .Some((file, m)) { if m > 0 && s.files[file].rest <= now && s.has(file, m) && s.has(file, m - 1) {
+        for at in m + 1..m + 1 + FIRST_OF_ALL { if !s.has(file, at) && !s.comes(file, at) { return .Some(Want { file, at, n: 1 }) } }
+    } }
     for (file, at) in s.needs { if !s.has(file, at) && !s.comes(file, at) && s.files[file].rest <= now { return .Some(Want { file, at, n: 1 }) } }
     if s.lead is .Some((file, from)) { if s.files[file].rest <= now { for at in from..from + CUSHION * 2 { if !s.has(file, at) && !s.comes(file, at) { return .Some(Want { file, at, n: 1 }) } } } }
     for k in 0..s.files.len() {
         let i = s.files.len() - 1 - k
         if s.files[i].rest > now { continue }
+        if s.warm == .Some(i) && s.lead.is_none() {
+            // Whatever was read before this place, nobody goes on from there.
+            let n = s.files[i].marks.len()
+            if n > 0 { let m = s.files[i].marks[n - 1]; if m > 0 { for at in m + 1..m + 1 + NEXT { if !s.has(i, at) && !s.comes(i, at) { return .Some(Want { file: i, at, n: 1 }) } } } }
+            continue
+        }
         for m in s.files[i].marks {
             // The start of a file is read by all who open it.
             if m == 0 || !(s.has(i, m - 1)) { continue }
@@ -324,6 +359,14 @@ fn State.next(s: State, now: u64) -> Option<Want> {
         }
     }
     .None
+}
+
+/// Whether someone will read this soon. Nothing goes on from a place once what's right before it is gone.
+fn State.is_wanted(s: State, file: u64, at: u64) -> bool {
+    if s.lead is .Some((f, from)) { if f == file && at >= from && at < from + CUSHION * 2 { return true } }
+    let far = if s.files[file].server == "" { AHEAD } else { AHEAD_LENT }
+    for m in s.files[file].marks { if m > 0 && at >= m && at <= m + far && s.has(file, m - 1) { return true } }
+    false
 }
 
 fn State.put(mut s: State, file: u64, at: u64, size: u64, d: std.bytes.Bytes) {
@@ -349,11 +392,15 @@ fn State.put(mut s: State, file: u64, at: u64, size: u64, d: std.bytes.Bytes) {
         // What the next film needs stays, though nobody has read it for a while.
         let much = own > MOST_OF_ONE
         if !much && s.pieces.len() <= MOST { break }
+        // What was read goes before what's still to be read, though that may have been there for longer.
         let old: Option<u64> = .None
+        let old_wanted = false
         for i in 0..s.pieces.len() {
             if much && s.pieces[i].file != file { continue }
-            if old is .Some(k) { if s.pieces[i].used >= s.pieces[k].used { continue } }
+            let wanted = s.is_wanted(s.pieces[i].file, s.pieces[i].at)
+            if old is .Some(k) { if (wanted && !old_wanted) || (wanted == old_wanted && s.pieces[i].used >= s.pieces[k].used) { continue } }
             old = .Some(i)
+            old_wanted = wanted
         }
         let .Some(k) = old else { break }
         let gone = s.pieces[k].used
@@ -402,7 +449,8 @@ pub fn work(state: std.sync.Shared<std.sync.Mutex<State>>) needs { std.sys.Proce
         let last = false
         let why = try {
             let (d, size) = door.bytes(path, w.at * PIECE, w.n * PIECE, mut last)?
-            state.with_mutex { s => s.put(w.file, w.at, size, d) }
+            let (n, now) = (d.len(), std.sys.Clock.now())
+            state.with_mutex { s => if s.warm is .Some(i) { if s.files[i].door.base == s.files[w.file].door.base { s.got += n; s.got_till = now } }; s.put(w.file, w.at, size, d) }
             ""
         } catch { Refused { why } => why }
         let now = std.sys.Clock.now()
@@ -425,10 +473,12 @@ pub fn is_quiet(state: std.sync.Shared<std.sync.Mutex<State>>) -> bool { state.w
 /// Waits for what's at `at`, for so many ms at most. Says whether it came. `who` is 0 for who plays.
 fn bring(state: std.sync.Shared<std.sync.Mutex<State>>, file: u64, at: u64, who: u64, patience: u64) -> bool needs { std.sys.Clock } {
     let k = at / PIECE
-    let now = std.sys.Clock.now()
+    let begun = std.sys.Clock.now()
+    let now = begun
     state.with_mutex { s =>
         if now > s.until[who] + 1000 * MS { s.since[who] = now }
-        s.needs.push((file, k))
+        // Who plays comes first.
+        if who == 0 { let all: Vec<(u64, u64)> = [(file, k)]; for n in s.needs { all.push(n) }; s.needs = all } else { s.needs.push((file, k)) }
         s.mark(file, k)
     }
     loop {
@@ -436,9 +486,11 @@ fn bring(state: std.sync.Shared<std.sync.Mutex<State>>, file: u64, at: u64, who:
         let over: Option<bool> = state.with_mutex { s =>
             let there = s.has(file, k)
             let bad = s.stop || s.files[file].door.base == "" || (s.files[file].never && s.files[file].rest > now)
-            if !there && !bad && now < s.since[who] + patience * MS { return .None }
+            // For who plays, several short waits in a row are as bad as a long one, once there's nothing left to make up for them.
+            let long = now >= begun + patience * MS || (now >= s.since[who] + patience * MS && now + SPARE >= s.due)
+            if !there && !bad && !long { return .None }
             s.needs.retain { n => n.0 != file || n.1 != k }
-            // For who plays, several short waits in a row are as bad as a long one. Nobody else is in such a hurry.
+            // Nobody else is in such a hurry.
             s.until[who] = if patience >= LATER { 0 } else { now }
             if !there && who == 0 { s.trouble = s.why(file) }
             .Some(there)
@@ -493,10 +545,10 @@ pub layer Files(move state: std.sync.Shared<std.sync.Mutex<State>>, who: u64, pa
         let raw: i32 = fd.borrow().raw_fd()
         if raw < FIRST { return std.sys.Fs.read_at(fd, at, len, mut into)? }
         let i = (raw - FIRST).to_u64()
-        let got: Option<u64> = state.with_mutex { s => s.take(i, at, len, mut into) }
+        let got: Option<u64> = state.with_mutex { s => if who == 0 { s.plays = .Some((i, at / PIECE)) }; s.take(i, at, len, mut into) }
         if got is .Some(n) { return n }
         if !bring(state, i, at, who, patience) { fail lost("") }
-        let got: Option<u64> = state.with_mutex { s => s.take(i, at, len, mut into) }
+        let got: Option<u64> = state.with_mutex { s => if who == 0 { s.plays = .Some((i, at / PIECE)) }; s.take(i, at, len, mut into) }
         got ?? 0
     }
     fn close(move fd: std.os.Fd) fails { std.sys.IoError } {
@@ -510,21 +562,28 @@ pub layer Files(move state: std.sync.Shared<std.sync.Mutex<State>>, who: u64, pa
 pub shareable service Far {
     /// Why the last one couldn't be read, since this was asked before. Nothing if all went well.
     fn trouble() -> str
-    /// Gets a film ready that someone shares, from so many ns on. One that's on its way or ready there stays that.
-    fn prepare(path: str, at: i64)
+    /// Gets a film ready that someone shares, from so many ns on. One that's on its way or ready there stays that, unless it's `again`.
+    /// If the channel goes on meanwhile (`live`), it's ready from where that will be by then.
+    fn prepare(path: str, at: i64, live: bool, again: bool)
+    /// From when to when, in ns, the film that's ready can begin.
+    fn begins() -> (i64, i64)
+    /// Says when what's read next has to be shown, by the clock.
+    fn due(at: u64)
     /// What came of that: nothing yet, an empty text once it's ready, or why it can't be had.
     fn ready(path: str) -> Option<str>
-    /// What its server says each time it's asked for the film, or nothing if it's only slow.
-    fn answer(path: str) -> str
+    /// Why there's no use in waiting any longer for it, or nothing if it's coming along.
+    fn hopeless(path: str) -> str
     /// Lets other channels have what's shared.
     fn release()
 }
 pub const TAKEN: str = "another channel is showing something shared, and that's only done one at a time"
 pub layer Live(move state: std.sync.Shared<std.sync.Mutex<State>>): Far needs { std.sys.Fs } {
     fn trouble() -> str { state.with_mutex { s => std.mem.replace(mut s.trouble, "") } }
-    fn prepare(path: str, at: i64) {
+    fn due(at: u64) { state.with_mutex { s => s.due = at } }
+    fn begins() -> (i64, i64) { state.with_mutex { s => (s.next_at, s.next_at + s.covers()) } }
+    fn prepare(path: str, at: i64, live: bool, again: bool) {
         let (known, lock): (bool, str) = state.with_mutex { s =>
-            if s.next_up == path && at < s.next_at + NEAR && at > s.next_at - NEAR { if s.came is .Some(why) { if why == "" { return (true, "") } } else { return (true, "") } }
+            if !again && s.next_up == path && at < s.next_at + NEAR && at > s.next_at - NEAR { if s.came is .Some(why) { if why == "" { return (true, "") } } else { return (true, "") } }
             (false, if s.held < 0 { s.lock.clone() } else { "" })
         }
         if known { return }
@@ -541,14 +600,19 @@ pub layer Live(move state: std.sync.Shared<std.sync.Mutex<State>>): Far needs { 
             if raw >= 0 { s.held = raw }
             s.next_up = path.clone()
             s.next_at = at
+            s.live = live
+            s.lead = .None
             s.waiting = s.held >= 0
             s.came = if s.held >= 0 { .None } else { .Some(TAKEN.clone()) }
         }
     }
     fn ready(path: str) -> Option<str> { state.with_mutex { s => if s.next_up == path { s.came.clone() } else { .None } } }
-    fn answer(path: str) -> str {
+    fn hopeless(path: str) -> str {
         let .Some((server, name)) = apart(path) else { return "" }
-        state.with_mutex { s => for k in 0..s.files.len() { if s.files[k].path == name && s.files[k].server == server && s.files[k].tries >= 3 { return s.files[k].why.clone() } }; "" }
+        state.with_mutex { s =>
+            for k in 0..s.files.len() { if s.files[k].path == name && s.files[k].server == server && s.files[k].tries >= 3 { return s.files[k].why.clone() } }
+            if s.got == 0 { "it takes too long" } else { s.too_slow() }
+        }
     }
     fn release() {
         let raw: i32 = state.with_mutex { s => s.next_up = ""; s.lead = .None; s.came = .None; s.waiting = false; std.mem.replace(mut s.held, -1) }
@@ -563,21 +627,58 @@ fn State.start(s: State, file: u64) -> u64 {
     for m in s.files[file].marks { if m > far && m + 1 < end { far = m } }
     far
 }
+/// How it begins when a server sends less than a film needs.
+pub const NARROW: str = "the server sends only"
+/// How fast the film that's being got ready comes, in bits a second, or 0 if that isn't known.
+fn State.speed(s: State) -> u64 { let ms = (s.got_till - std.num.min(s.got_from, s.got_till)) / MS; if ms == 0 { 0 } else { s.got * 8000 / ms } }
+/// Says so if that's less than it takes to watch it. A little more is needed, as not every moment of a film takes the same.
+fn State.too_slow(s: State) -> str {
+    let speed = s.speed()
+    if s.rate == 0 || speed == 0 || speed * 10 >= s.rate * 11 { return "" }
+    "$NARROW about ${std.num.max(speed / 1000000, 1)} Mbit/s, and this film needs ${(s.rate + 999999) / 1000000}"
+}
+/// How far to aim ahead, in ns, when so much time went by already.
+fn State.further(s: State, gone: u64) -> u64 {
+    let speed = s.speed()
+    if s.rate == 0 || speed == 0 { return 0 }
+    let takes = gone + (s.rate * BACK + BESIDES * PIECE * 8) * 1000 / speed * MS
+    // What's there in the end lasts for some time.
+    std.num.min(takes - std.num.min(takes, CUSHION * PIECE * 4000 / s.rate * MS), FURTHEST)
+}
+/// How long what's ready lasts, in ns, with something left to go on with.
+fn State.covers(s: State) -> i64 {
+    let .Some((file, from)) = s.lead else { return NEAR }
+    if s.rate == 0 { return NEAR }
+    let n: u64 = 0
+    while n < AHEAD_LENT && s.has(file, from + n) { n += 1 }
+    ((n - std.num.min(n, 2)) * PIECE * 8000 / s.rate * MS).to_i64()
+}
 /// Whether enough of it is there to begin with.
 fn State.is_cushioned(s: State, file: u64, from: u64) -> bool { for k in from..from + CUSHION + 1 { if !s.has(file, k) { return false } }; true }
 
 /// Gets films ready for who plays, by reading the same as that will. Then it's all in memory already.
 pub fn warm(state: std.sync.Shared<std.sync.Mutex<State>>) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, angiogram.Chip } {
     loop {
-        let (stop, path, at): (bool, str, i64) = state.with_mutex { s => if s.waiting { s.waiting = false; (s.stop, s.next_up.clone(), s.next_at) } else { (s.stop, "", 0) } }
+        let (stop, path, at, live): (bool, str, i64, bool) = state.with_mutex { s => if s.waiting { s.waiting = false; (s.stop, s.next_up.clone(), s.next_at, s.live) } else { (s.stop, "", 0, false) } }
         if stop { return }
         if path == "" { std.sys.Clock.sleep(std.time.millis(15)); continue }
+        let begun = std.sys.Clock.now()
+        if apart(path) is .Some((server, name)) { state.with_mutex { s => s.warm = .Some(s.file(server, name)); s.got = 0; s.got_from = begun; s.got_till = begun; s.rate = 0 } }
         let why = try {
             let v = films.voice.open(path)?
+            let seconds = films.reader.open(path)?.length / 1000000000
+            let p = films.pictures.open(path)?
+            let now = std.sys.Clock.now()
+            at = state.with_mutex { s =>
+                if s.warm is .Some(i) { if seconds > 0 { s.rate = (s.files[i].size ?? 0) * 8 / seconds } }
+                if s.next_up != path || s.waiting { return at }
+                // Never so far that nothing of it is left.
+                if live { s.next_at = std.num.max(at, std.num.min(at + s.further(now - begun).to_i64(), (seconds.to_i64() - LEAST) * 1000000000)) }
+                s.next_at
+            }
             v.seek(at)
             let some: Vec<f32> = []
             v.more(4800, mut some)
-            let p = films.pictures.open(path)?
             p.seek(at)
             let any = p.next().is_some()
             p.close()
@@ -590,10 +691,11 @@ pub fn warm(state: std.sync.Shared<std.sync.Mutex<State>>) needs { std.sys.Fs, s
             let (stop, good): (bool, bool) = state.with_mutex { s => (s.stop, s.is_cushioned(i, from)) }
             if stop { return }
             if good { break }
-            if std.sys.Clock.now() > until { why = "it comes too slowly" }
+            if std.sys.Clock.now() > until { why = state.with_mutex { s => s.too_slow() }; if why == "" { why = "it comes too slowly" } }
             std.sys.Clock.sleep(std.time.millis(15))
         }
         state.with_mutex { s =>
+            s.warm = .None
             if why != "" { s.lead = .None }
             if s.files[i].why != "" && why != "" { why = s.files[i].why.clone() }
             // Something else may be wanted by now.
@@ -878,6 +980,40 @@ test "pieces of files" {
     assert kept == MOST_OF_ONE && s.take(0, 0, 1, mut out) == .Some(1)
     for f in 3..6u64 { s.files.push(Held { path: "/$f" }); for k in 0..MOST_OF_ONE { s.put(f, k, 1 << 40, d) } }
     assert s.pieces.len() == MOST && s.take(0, 0, 1, mut out).is_none()
+}
+
+test "what comes first, and what goes" {
+    let s = State { door: Door {}, keys: [], files: [Held { path: "/a", server: "x-1" }, Held { path: "/b", server: "x-1" }] }
+    let d = std.bytes.Bytes.new()
+    d.resize(PIECE, 7)
+    let far: u64 = 1 << 40
+    for k in 9..11 { s.put(0, k, far, d) }
+    s.mark(0, 9)
+    s.mark(0, 10)
+    s.plays = .Some((0, 10))
+    // What's on comes before what the next film waits for, until there's some of it.
+    s.needs.push((1, 5))
+    let w = s.next(0) ?? Want { file: 9, at: 9, n: 9 }
+    assert w.file == 0 && w.at == 11 && w.n == 1
+    for k in 11..11 + FIRST_OF_ALL { s.put(0, k, far, d) }
+    let w = s.next(0) ?? Want { file: 9, at: 9, n: 9 }
+    assert w.file == 1 && w.at == 5
+    // What was read goes first, though what's still to be read is older.
+    for k in 100..100 + MOST_OF_ONE - 2 - FIRST_OF_ALL { s.put(0, k, far, d) }
+    let out = std.bytes.Bytes.new()
+    for k in 9..11 { assert s.take(0, k * PIECE, 1, mut out) == .Some(1) }
+    for k in 200..203 { s.put(0, k, far, d) }
+    for k in 9..11 + FIRST_OF_ALL { assert s.has(0, k) }
+    assert !s.has(0, 100) && !s.has(0, 102) && s.has(0, 103) && s.has(0, 202)
+}
+
+test "a server that's too slow for a film" {
+    let s = State { door: Door {}, keys: [], rate: 29000000, got: 15000000, got_from: 5 * MS, got_till: 10005 * MS }
+    assert s.speed() == 12000000 && s.too_slow() == "the server sends only about 12 Mbit/s, and this film needs 29" && s.too_slow().starts_with(NARROW)
+    s.got = 40000000
+    assert s.too_slow() == "" && s.further(0) > 3 * 1000000000 && s.further(60000 * MS) == FURTHEST
+    s.got = 0
+    assert s.too_slow() == "" && s.further(0) == 0
 }
 
 test "where a server may be" {

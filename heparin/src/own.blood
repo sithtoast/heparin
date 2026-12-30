@@ -149,7 +149,7 @@ fn Out.wait(mut o: Out, at: i64) needs { std.sys.Clock } {
 fn Out.give(mut o: Out, at: i64, mut voice: Vec<films.voice.Voice>, key: bool, mut encoder: angiogram.Encoder, mut maker: relay.sound.Maker, to: std.os.Fd) needs { angiogram.Chip, relay.sound.Mac, std.sys.Net, std.sys.Fs, std.sys.Clock, heparin.plex.Far, std.sys.Stdio } fails { std.sys.IoError, angiogram.Error } {
     o.wait(at)
     if o.over { return }
-    if o.soon is .Some((path, from, due)) { if at >= due { heparin.plex.Far.prepare(path, from); o.next = path.clone(); o.soon = .None } }
+    if o.soon is .Some((path, from, due)) { if at >= due { heparin.plex.Far.prepare(path, from, false, false); o.next = path.clone(); o.soon = .None } }
     if o.next != "" { if heparin.plex.Far.ready(o.next) is .Some(why) { if heparin.folders.is_refusal(why) { o.refused_early(why) }; o.next = "" } }
     let until = (at + 3000).to_u64() * 8 / 15
     o.sound.clear()
@@ -174,18 +174,31 @@ fn Out.stay(mut o: Out, end: i64, mut voice: Vec<films.voice.Voice>, mut encoder
     while !o.over && o.at + STAYS + CLOSE < end { let at = std.num.max(o.at + STAYS, 0); o.give(at, mut voice, false, mut encoder, mut maker, to)? }
 }
 
-/// Waits for a film that others share, with a card if that takes long. Says why it can't be had, or nothing once it's ready.
-fn Out.expect(mut o: Out, path: str, from: i64, name: str, lines: [str], mut encoder: angiogram.Encoder, mut maker: relay.sound.Maker, to: std.os.Fd) -> str needs { angiogram.Chip, relay.sound.Mac, std.tasks.Tasks, std.sys.Net, std.sys.Fs, std.sys.Clock, heparin.plex.Far, std.sys.Stdio } fails { std.sys.IoError, angiogram.Error } {
+/// Waits for a film that others share, until `end` at most, with a card if that takes long. Says why it can't be had, or nothing once it's ready.
+fn Out.expect(mut o: Out, path: str, from: i64, end: i64, name: str, lines: [str], mut encoder: angiogram.Encoder, mut maker: relay.sound.Maker, to: std.os.Fd) -> str needs { angiogram.Chip, relay.sound.Mac, std.tasks.Tasks, std.sys.Net, std.sys.Fs, std.sys.Clock, heparin.plex.Far, std.sys.Stdio } fails { std.sys.IoError, angiogram.Error } {
     let silent: Vec<films.voice.Voice> = []
     let until = std.sys.Clock.now() + WAIT * MS
     let shown = false
-    heparin.plex.Far.prepare(path, from)
+    let first = std.num.max(o.at + CLOSE, 0)
+    heparin.plex.Far.prepare(path, from, true, false)
     while !o.over {
         // The card goes out only as fast as it's shown, so that the film can begin as soon as it's there. Each round gives a little more
         // than it takes, or players would run dry.
         let step = std.sys.Clock.now() + ROUND * MS
-        while std.sys.Clock.now() < step { if heparin.plex.Far.ready(path) is .Some(why) { return why }; std.sys.Clock.sleep(std.time.millis(10)) }
-        if std.sys.Clock.now() > until { let why = heparin.plex.Far.answer(path); return if why == "" { "it takes too long" } else { why } }
+        while std.sys.Clock.now() < step {
+            if heparin.plex.Far.ready(path) is .Some(why) {
+                if why != "" { return why }
+                // It's ready from where the channel should be by now. If that took longer than thought, it's further on.
+                let (soonest, latest) = heparin.plex.Far.begins()
+                let here = from + (std.num.max(o.at + CLOSE, 0) - first) * 100000 / 9
+                if here + 200000000 >= soonest && here <= latest { return "" }
+                if here > latest { heparin.plex.Far.prepare(path, here, true, true) }
+            }
+            std.sys.Clock.sleep(std.time.millis(10))
+        }
+        let now = std.sys.Clock.now()
+        if now > until { let why = heparin.plex.Far.hopeless(path); if why != "" { return why }; if now > until + WAIT * 2 * MS { return "it takes too long" } }
+        if o.at + CLOSE >= end { return "it takes too long" }
         if !shown { o.pixels = card(name, lines) }
         let at = std.num.max(o.at + CLOSE, 0)
         o.tell(at, [], heparin.plex.server_of(path))
@@ -239,6 +252,7 @@ fn Out.film(mut o: Out, a: heparin.folders.Airing, path: str, mut encoder: angio
     let fit = films.fit.new(p.shape, p.turned, WIDE, HIGH)
     let any = false
     while !o.over {
+        heparin.plex.Far.due(o.begun + std.num.max(o.at, 0).to_u64() / 90 * MS)
         let next = p.next()
         // What couldn't be read looks like the end of the film, or like silence.
         o.trouble = heparin.plex.Far.trouble()
@@ -307,7 +321,7 @@ pub fn run(job: Job) needs { angiogram.Chip, relay.sound.Mac, std.tasks.Tasks, s
                 if o.at + STAYS * 2 > over { o.at = std.num.max(o.at, over - CLOSE); continue }
                 let from = a.skip.to_i64() * 1000000 + (wall + std.num.max(o.at + CLOSE, 0) / 90 - a.from * 1000) * 1000000
                 let moment: Vec<str> = ["In a moment:", a.title.clone(), "${a.episode} ${a.sub}".trim()]
-                let why = if skip { "playing it ended the program twice" } else { o.expect(path, from, job.name, moment, mut encoder, mut maker, to)? }
+                let why = if skip { "playing it ended the program twice" } else { o.expect(path, from, over, job.name, moment, mut encoder, mut maker, to)? }
                 if why == "" && !o.over { if o.film(a, path, mut encoder, mut maker, to)? { continue }; if !o.over { why = if o.trouble != "" { o.trouble.clone() } else if o.why != "" { o.why.clone() } else { "it can't be read" } } }
                 let fell = skip
                 if o.over { continue }
@@ -323,6 +337,7 @@ pub fn run(job: Job) needs { angiogram.Chip, relay.sound.Mac, std.tasks.Tasks, s
                 let never = heparin.folders.is_refusal(why)
                 if never { refused(path, a.from, []) }
                 let sorry: Vec<str> = ["This can't be shown right now:", a.title.clone(), if never { "The server of whoever shares it can't send it." } else { "It's shared, and its server is away." }]
+                if why.starts_with(heparin.plex.NARROW) { sorry[2] = "Its server is too slow for this film." }
                 if why == heparin.plex.TAKEN { sorry[2] = "Another channel shows something shared." }
                 o.pixels = card(job.name, sorry)
                 let end = (std.num.min(now + (if never { 10 } else { 30 }), a.to) * 1000 - wall) * 90

@@ -2,12 +2,12 @@
 that's off, one that only claims to be it, and one that someone else shares. Then the server drops out while a channel is watched.
 `share` uses a library of someone else, whose server is slow and must never be asked more than it has to, and in `away` that drops
 out and moves. It needs FFmpeg. In `slow` the server takes its time, which must
-never be blamed on a film. The parts are `play`, `drop`, `share`, `away`, `slow` and `refused`,
-where someone else's server can't send one of its files. Nothing here ever asks the real Plex. With `stay` it goes on, to look at the page."""
+never be blamed on a film. The parts are `play`, `drop`, `share`, `away`, `slow`, `refused`,
+where someone else's server can't send one of its files, and `tight` and `narrow`, where its connection is just fast enough for a film, and too slow. Nothing here ever asks the real Plex. With `stay` it goes on, to look at the page."""
 import json, os, re, shutil, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-if not {"play", "drop", "share", "away", "slow", "refused", "stay"} & set(sys.argv):
-    both = [subprocess.Popen([sys.executable, __file__, x], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for x in ("play", "drop", "share", "away", "slow", "refused")]
+if not {"play", "drop", "share", "away", "slow", "refused", "tight", "narrow", "stay"} & set(sys.argv):
+    both = [subprocess.Popen([sys.executable, __file__, x], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for x in ("play", "drop", "share", "away", "slow", "refused", "tight", "narrow")]
     for b in both: print(b.communicate()[0], end="")
     ok = not any(b.returncode for b in both); print("PASS" if ok else "FAIL"); sys.exit(not ok)
 part = sys.argv[1]; bad = []; ACCOUNT, TOKEN = "acc-Ount_1", "ser-Ver_9.x"
@@ -46,8 +46,19 @@ def serve(kind): w = Server(("127.0.0.1", 0), kind); threading.Thread(target=w.s
 show = lambda k, n, y, g: {"ratingKey": str(k), "title": n, "year": y, "studio": "NBC", "Genre": [{"tag": x} for x in g]}
 def media(name, key): return [{"id": 1, "Part": [{"id": key, "key": f"/library/parts/{key}/17/file.{name.rsplit('.', 1)[1]}", "file": f"/data/{key}/{name}", "size": len(files.get(name, b""))}]}]
 home = {"mode": "", "pictures": 0, "asked": [], "tokens": set(), "ranges": 0, "wait": 0, "token": TOKEN, "id": "AAAA1111bbbb"}
+line = threading.Lock()
 class Home(Web):
     me = home
+    def trickle(self, d, a, b):
+        """Sends a part as a connection with so many bits a second does, which all that's asked for at once have to share."""
+        self.send_response(206); self.send_header("Content-Length", str(b - a + 1)); self.send_header("Content-Range", f"bytes {a}-{b}/{len(d)}"); self.end_headers()
+        while a <= b:
+            n = min(32768, b - a + 1)
+            with line: self.me["free"] = t = max(self.me.get("free", 0), time.time()) + n * 8 / self.me["line"]
+            time.sleep(max(0, t - time.time()))
+            try: self.wfile.write(d[a:a + n])
+            except OSError: return
+            a += n
     def do_GET(self):
         home = self.me; time.sleep(home["wait"]); FILMS = home["films"]; SHOWS = home["shows"]; EPISODES = home["episodes"]
         u = urllib.parse.urlsplit(self.path); p = u.path; home["asked"].append(self.path)
@@ -63,6 +74,7 @@ class Home(Web):
             if home["mode"] == "broken" and m[1] == "40": return self.say(500, b"<h1>500</h1>")
             if home["mode"] == "slow": time.sleep(1.6 if m[1] != "2003" else 30)
             a = int(r[1]); b = min(int(r[2] or len(d) - 1), len(d) - 1); home["ranges"] += 1; time.sleep((b - a) / home.get("speed", 1e12))
+            if home.get("line") and a < len(d): return self.trickle(d, a, b)
             return self.say(416) if a >= len(d) else self.say(206, d[a:b + 1], Content_Range=f"bytes {a}-{b}/{len(d)}")
         q = dict(urllib.parse.parse_qsl(u.query)); kind = q.get("type")
         if p == "/library/sections": found = None; box = {"Directory": [{"key": "1", "type": "movie", "title": "Films"}, {"key": "2", "type": "show", "title": "TV"}]}
@@ -137,7 +149,7 @@ try:
     EPISODES = [{"ratingKey": str(100 * k + e), "grandparentRatingKey": str(k), "grandparentTitle": n, "parentIndex": 1, "index": e, "title": t, "Media": media(f, 100 * k + e)} for k, n, e, t, f in [(10, "Taxi", 1, "Like/Father", "short.mkv"), (10, "Taxi", 2, "Blind Date", "short.mp4"), (11, "Cheers", 1, "Pilot", "short.mkv"), (12, "Old AVIs", 1, "One", "one.avi")]]
     FILMS = [{**show(20 + k, n, y, ["Science Fiction"]), "Media": media(f, 20 + k if n != "Long" else 30)} for k, (n, y, f) in enumerate([("Dune", 1984, "short.mkv"), ("Tron", 1982, "short.mp4"), ("Long", 1985, "long.mkv"), ("Lost", 1990, "lost.avi")])]
     home.update(films=FILMS, shows=SHOWS, episodes=EPISODES)
-    if part in ("share", "away", "refused", "stay"):
+    if part in ("share", "away", "refused", "tight", "narrow", "stay"):
         film("far.mkv", 30, "-b:v", "9M", "-minrate", "9M", "-maxrate", "9M", "-bufsize", "9M", "-x264-params", "nal-hrd=cbr")
         about = lambda f, key, ms, video="h264": [{**media(f, key)[0], "duration": ms, "bitrate": 9000, "videoCodec": video, "audioCodec": "aac"}]
         friend.update(films=[{**show(40, "Ran", 1985, ["Drama"]), "Media": about("far.mkv", 40, 30000)}, {**show(41, "Dune", 1984, ["Drama"]), "Media": about("short.mkv", 41, 40000)}, {**show(42, "Odd", 1986, ["Drama"]), "Media": about("odd.mkv", 42, 40000, "msmpeg4v3")}],
@@ -197,6 +209,15 @@ try:
         check(wait(lambda: [x["films"] for x in folders()] == [1, 0], 20), "it's left out there, too", folders()); v.join(); n = sum("/parts/40/" in a for a in shared); m = sum("/parts/41/" in a for a in shared); check(0 < n < 20 and m > 0, "the next one comes, and nobody is asked again and again", (n, m))
         x = [x for x in json.loads(s.get("/api/replaced")[1])["all"] if x["name"] == "Lent"]; check(x and x[0]["to"] - x[0]["at"] <= 25 and "500" in x[0]["why"], "a card only says so for a moment", x)
         check(folders()[1]["whys"] == [{"why": "the server that it's on can't send it", "n": 1}] and "can be shown" in folders()[1]["why"], "with nothing else it says why", folders()[1]); raise SystemExit
+    if part in ("tight", "narrow"):
+        # It has about 9 Mbit/s. Someone comes in the middle of it.
+        do("look", server="ffff2222"); wait(lambda: not state()["busy"]); do("share", server="ffff2222", libraries=["1"]); time.sleep(0.5); wait(lambda: not ideas()["busy"], 30)
+        settings(folders=[{**FRESH, "path": "plex:/ffff2222-1/film/40/Ran (1985).mkv", "name": "Big"}]); check(wait(lambda: folders() and folders()[0]["films"] == 1 and not s.status()["refreshing"], 40), "a channel with a big film", folders())
+        own = got()["own"][0]; a = next(a for a in json.load(open(f"{D}/tv-data/{own}.json"))["airings"] if a["from"] > time.time() + 1); time.sleep(a["from"] + 2 - time.time()); shared.clear(); friend["line"] = 12e6 if part == "tight" else 6e6
+        v = Viewer(s, s.ids()["Big"], 26 if part == "tight" else 18, f"{D}/b.ts"); on = lambda: [x["what"] for x in json.loads(s.get(f"/api/state/{own}")[1])["carries"]]; said = lambda: json.loads(s.get("/api/replaced")[1])["all"]
+        if part == "tight": check(wait(lambda: any("Shared by anna" in w for w in on()), 20), "it begins, though that takes a while", (on(), said())); v.join(); check(not said() and v.gap() < 1.5, "and goes on", (said(), v.gap()))
+        else: check(wait(said, 18) and re.fullmatch(r"the server sends only about [4-7] Mbit/s, and this film needs (9|10|11)", said()[0]["why"]), "it says that the server is too slow, and how fast it would have to be", said()); v.join(); check(v.gap() < 1.5, "a card is there meanwhile", v.gap())
+        raise SystemExit
     if part in ("share", "away"):
         # Nothing of others is used until it's chosen, and then only that.
         check(not shared and do("look", server="nobody")[0] == 400 and do("look", server="ffff2222")[0] == 200 and state()["asking"] == "ffff2222" and wait(lambda: not state()["busy"]), "someone else's server is asked once the user wants to know")

@@ -2,6 +2,12 @@
 
 What's new in each version of Heparin and its app, newest first. Both have the same number.
 
+## 0.35.1 (2026-12-29)
+
+- Fixed: big films from a friend's Plex server, such as copies of Blu-rays in VC-1, often didn't begin when you came to the channel in the middle of them. It said “it takes too long” or “the server doesn't answer”, though the film was on its way. Heparin now first fetches what it needs to begin, and waits up to 36 seconds as long as the connection is fast enough for the film.
+- New: if the connection is too slow for a film, it says so after 12 seconds, with both speeds: “the server sends only about 13 Mbit/s, and this film needs 29”.
+- Fixed: while the next film was got ready, the one that was on could run out if a friend's connection was only just fast enough. What's on now comes first. Some parts of a film were also fetched twice.
+
 ## 0.35.0 (2026-12-29)
 
 - New: **My channels** has a list, **Plex connections**. For your own Plex server and each one that's shared with you and in use, it says whether it answers, and what's playing from it on which channel. The servers are only asked when you open the page or press **Check again**.
