@@ -1,0 +1,6 @@
+/// `cannula`: takes the packets out of MKV, WebM, MP4 and MOV files, in Blood alone. It only reads the files it's given.
+Package {
+    name: "cannula"
+    version: "0.1.0"
+    caps: [.Fs]
+}

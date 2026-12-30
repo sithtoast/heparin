@@ -1,0 +1,70 @@
+/// Says what's in a film, and lists its packets: the track, when it's shown or heard in billionths of a second, its size, and its CRC-32.
+///
+///   list FILE
+///   list --flow FILE    reads an MP4 file bit by bit, as if it came from the net, and lists its first sound
+namespace cannula.examples.list
+
+fn table() -> Vec<u32> {
+    let t: Vec<u32> = []
+    for i in 0..256u32 {
+        let x = i
+        for _ in 0..8u64 { x = if x & 1 == 1 { x >> 1 ^ 0xedb8_8320 } else { x >> 1 } }
+        t.push(x)
+    }
+    t
+}
+
+fn sum(t: [u32], d: [u8]) -> u32 {
+    let x: u32 = 0xffff_ffff
+    for b in d { x = x >> 8 ^ t[((x ^ b.to_u32()) & 255).to_u64()] }
+    x ^ 0xffff_ffff
+}
+
+fn packets(path: str) needs { std.sys.Fs, std.sys.Stdio } fails { cannula.Error, std.sys.IoError } {
+    let t = table()
+    let f = cannula.open(path)?
+    std.sys.Stdio.write_out("${f.kind}, ${f.length} ns, title \"${f.title}\", artist \"${f.artist}\"\n")?
+    for k in f.tracks {
+        let what = match k.kind { 1 => "${k.w}x${k.h}", 2 => "${k.rate.to_u64()} Hz, ${k.channels} channels", _ => "words" }
+        std.sys.Stdio.write_out("track ${k.number}: ${k.codec}, $what, language \"${k.tongue}\", setup ${k.setup.len()} bytes${if k.packed { ", packed" } else { "" }}\n")?
+    }
+    // Pictures and sound lie mixed in the file, so there's a reader for each, which only looks for its own.
+    for k in f.tracks {
+        if k.kind != 1 && k.kind != 2 { continue }
+        let r = cannula.open(path)?
+        let (d, out): (Vec<u8>, str) = ([], "")
+        while r.next(k.number, mut d) is .Some(at) { out.push("${k.number} $at ${d.len()} ${sum(t, d)}\n") }
+        std.sys.Stdio.write_out(out)?
+    }
+}
+
+fn flow(path: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let t = table()
+    let d = std.sys.Fs.read(path)?
+    let s = cannula.mp4.flow()
+    let out = ""
+    loop (at: u64 = 0) {
+        if at >= d.len() { break }
+        let to = std.num.min(at + 1000, d.len())
+        let bits: Vec<cannula.mp4.Bit> = []
+        s.feed(d[at..to], mut bits)
+        for b in bits {
+            match b {
+                .Track { t: k, .. } => out.push("track ${k.number}: ${k.codec}\n"),
+                .Packet { data } => out.push("packet ${data.len()} ${sum(t, data)}\n"),
+                .Start { .. } => (),
+            }
+        }
+        continue(to)
+    }
+    std.sys.Stdio.write_out(out)?
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() == 0 || args.len() > 2 || (args.len() == 2 && args[0] != "--flow") { std.sys.Stdio.eprintln("usage: list FILE, or list --flow FILE"); return 2 }
+    try { if args.len() == 2 { flow(args[1])? } else { packets(args[0])? }; 0 } catch {
+        cannula.Error { why } => { std.sys.Stdio.eprintln("it can't be read: $why"); 1 },
+        std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("$path can't be read"); 1 },
+    }
+}

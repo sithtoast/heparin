@@ -1,0 +1,7 @@
+/// `cannula.examples`: a program that uses `cannula` as any other would.
+Package {
+    name: "cannula.examples"
+    entry: "cannula.examples.list.main"
+    caps: [.Env, .Fs, .Stdio]
+    deps: [Dep { name: "cannula", caps: [.Fs] }]
+}

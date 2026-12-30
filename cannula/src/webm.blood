@@ -2,7 +2,7 @@
 ///
 /// Films are too big to hold in memory, so this reads a piece at a time. Pictures and sound lie mixed in
 /// the file, and each is taken out by a reader of its own.
-namespace films.webm
+namespace cannula.webm
 
 /// How much is read at a time, and the most that anything in a file can take.
 priv const PIECE: u64 = 1_048_576
@@ -19,59 +19,6 @@ priv const TRACKS: u64 = 0x1654ae6b
 priv const INFO: u64 = 0x1549a966
 priv const SEEK_HEAD: u64 = 0x114d9b74
 
-/// The kind of a track that has words to read.
-pub const WORDS: u64 = 17
-/// The most that one piece of text takes. What's bigger isn't text.
-pub const TEXT: u64 = 65536
-
-/// The pictures or the sound of a film, or words to read with them.
-pub struct Track {
-    pub number: u64 = 0,
-    /// 1 for pictures, 2 for sound, or `WORDS`.
-    pub kind: u64 = 0,
-    pub codec: str = "",
-    /// What the decoder needs before the first packet.
-    pub setup: Vec<u8> = [],
-    /// Packed or locked in a way that isn't supported.
-    pub packed: bool = false,
-    /// What every packet starts with, when the file leaves it out to be smaller.
-    pub same: Vec<u8> = [],
-    /// How much sound to leave out at the start, in billionths of a second. The packets' times count it too.
-    pub delay: u64 = 0,
-    pub w: u64 = 0,
-    pub h: u64 = 0,
-    /// What to cut off: left, top, right and bottom.
-    pub cut: [u64; 4] = [0; 4],
-    /// The shape to show it in, if not that of its dots.
-    pub show_w: u64 = 0,
-    pub show_h: u64 = 0,
-    /// How many quarters to turn them to the right.
-    pub turned: u32 = 0,
-    /// Which recipe its colours are mixed by, and whether they use the full range.
-    pub matrix: u64 = 2,
-    /// How bright its numbers are, as H.273 has it: 16 and 18 are for HDR, and 2 is for not knowing.
-    pub curve: u64 = 2,
-    pub full: bool = false,
-    pub rate: f64 = 8000.0,
-    pub channels: u64 = 1,
-    /// The letters for its language, and what it's called.
-    pub tongue: str = "",
-    pub name: str = "",
-    /// Whether it's one to take when nobody chooses, and whether it's only for what's foreign in the film.
-    pub marked: bool = true,
-    pub forced: bool = false,
-    /// Every packet is packed as zlib does it.
-    pub zipped: bool = false,
-}
-
-/// A packet that was passed on the way to others.
-pub struct Aside {
-    pub track: u64,
-    pub at: i64,
-    pub lasts: Option<u64> = .None,
-    pub data: Vec<u8>,
-}
-
 @derive(Copy)
 priv struct Cue { time: u64, at: u64 }
 
@@ -83,7 +30,7 @@ pub struct Reader {
     pub path: str,
     pub size: u64 = 0,
     pub kind: str = "",
-    pub tracks: Vec<Track> = [],
+    pub tracks: Vec<cannula.Track> = [],
     /// In billionths of a second, or 0 if the file doesn't say.
     pub length: u64 = 0,
     pub title: str = "",
@@ -108,7 +55,7 @@ pub struct Reader {
     priv stamp: u64 = 0,
     /// Tracks whose packets are kept when they're passed, and those packets.
     pub also: Vec<u64> = [],
-    pub asides: Vec<Aside> = [],
+    pub asides: Vec<cannula.Aside> = [],
     /// How long the packets in this group last, if it has said so, and which of the asides came from it.
     priv lasts: Option<u64> = .None,
     priv kept: Option<u64> = .None,
@@ -157,7 +104,7 @@ priv fn real(d: [u8], p: Part) -> f64 {
     if x > 0.0 && x < 1.0e18 { x } else { 0.0 }
 }
 
-priv fn text(d: [u8], p: Part) -> str { korotkoff.tags.clean(std.text.from_utf8_lossy(d[p.from..std.num.min(p.to, p.from + 4096)])) }
+priv fn text(d: [u8], p: Part) -> str { cannula.clean(std.text.from_utf8_lossy(d[p.from..std.num.min(p.to, p.from + 4096)])) }
 
 /// Makes sure that `n` bytes from `at` on are in memory. False if the file ends before that.
 priv fn Reader.have(mut r: Reader, at: u64, n: u64) -> bool needs { std.sys.Fs } {
@@ -187,14 +134,14 @@ priv fn Reader.contents(mut r: Reader, p: Part) -> Vec<u8> needs { std.sys.Fs } 
 }
 
 /// Opens a file and learns what's in it.
-pub fn open(path: str) -> Reader needs { std.sys.Fs } fails { korotkoff.pcm.Error } {
+pub fn open(path: str) -> Reader needs { std.sys.Fs } fails { cannula.Error } {
     let r: Reader = Reader { path: path.clone() }
     try {
         let fd: std.os.Fd = std.sys.Fs.open(path, .Read)?
         defer std.sys.Fs.close_quiet(move fd)
         r.size = std.sys.Fs.size(fd)?
-    } catch { std.sys.IoError { .. } => fail korotkoff.pcm.Error { why: "it can't be read" } }
-    let broken: korotkoff.pcm.Error = korotkoff.pcm.Error { why: "it's a damaged MKV or WebM file" }
+    } catch { std.sys.IoError { .. } => fail cannula.Error { why: "it can't be read" } }
+    let broken: cannula.Error = cannula.Error { why: "it's a damaged MKV or WebM file" }
     let .Some(head) = r.part(0) else { fail broken }
     if head.id != EBML { fail broken }
     let d: Vec<u8> = r.contents(head)
@@ -317,9 +264,9 @@ priv fn Reader.learn_tag(mut r: Reader, d: [u8]) {
 
 priv fn ns(time: u64, scale: u64) -> u64 { std.num.min(time, 1_000_000_000_000_000_000 / scale) * scale }
 
-priv fn track(d: [u8]) -> Track {
+priv fn track(d: [u8]) -> cannula.Track {
     // One that says nothing about it is in English.
-    let t: Track = Track { tongue: "eng" }
+    let t: cannula.Track = cannula.Track { tongue: "eng" }
     let newer: bool = false
     loop (at: u64 = 0) {
         let .Some(p) = child(d, mut at) else { break }
@@ -372,10 +319,11 @@ priv fn track(d: [u8]) -> Track {
         }
         continue(at)
     }
+    if t.codec == "V_MPEG4/ISO/SP" { t.codec = "V_MPEG4/ISO/ASP" }
     if t.codec == "V_MS/VFW/FOURCC" && t.setup.len() >= 40 {
         // As old Windows files have it: 40 bytes about the pictures, with four letters for the codec, and then what that needs.
-        let name = korotkoff.tags.clean(std.text.from_utf8_lossy(t.setup[16..20]))
-        t.codec = if name == "WVC1" { "V_VC1" } else if is_old_mpeg4(name) { "V_MPEG4/ISO/ASP" } else { name }
+        let name = cannula.clean(std.text.from_utf8_lossy(t.setup[16..20]))
+        t.codec = if std.text.ascii_lower_str(name) == "wvc1" { "V_VC1" } else if is_old_mpeg4(name) { "V_MPEG4/ISO/ASP" } else { name }
         t.setup = t.setup[40..].to_vec()
     }
     t
@@ -573,10 +521,10 @@ priv fn Reader.unpack(mut r: Reader, p: Part, wanted: u64) needs { std.sys.Fs } 
     at += 3
     if aside {
         let from: u64 = p.from + at
-        if how != 0 || to - from > TEXT || !r.have(from, to - from) { return }
+        if how != 0 || to - from > cannula.TEXT || !r.have(from, to - from) { return }
         let data: Vec<u8> = r.data.view_range(from - r.from, to - r.from).to_vec()
         r.kept = .Some(r.asides.len())
-        r.asides.push(Aside { track: of, at: r.stamp.to_i64(), lasts: r.lasts, data })
+        r.asides.push(cannula.Aside { track: of, at: r.stamp.to_i64(), lasts: r.lasts, data })
         return
     }
     if how == 0 { r.laces.push((p.from + at, to)); return }

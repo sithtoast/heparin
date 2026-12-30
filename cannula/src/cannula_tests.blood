@@ -1,0 +1,227 @@
+namespace cannula
+
+/// Ten pictures of a moving square, 48 by 32 and ten a second, and a click at the start of a fifth of a second
+/// of sound. OpenH264 and FDK-AAC made what's in it.
+priv fn tiny_mp4() -> Vec<u8> {
+    let d: Vec<u8> = []
+    for row in [
+        "0000001c6674797069736f6d0000020069736f6d617663316d703431000007096d6461740000000c6742c00a8c68d480784423500000000468ce3c80",
+        "0000007665b8000413e38e1fc2e07002007d6477395cc8f0003bf501c021c4272cdb3c001e6c2ff93e4edc20115773ff13e79e7fe6f5f93e4f60b042",
+        "2a7f9ff9b9fe7fe6f5f93e4f620080590480079bea6e27fb7acdcdddf93e4f6000805cdcdea6e27f5cdd6d9bbbf27c9ec0010dcdcdf53713fae6eb37",
+        "37980000003361e0007e413de198c800d930caa4300cd093d5e0cc0010c2c2299931996c0282d8d10a27b0b2c1e19800102840793368371f34000000",
+        "2f61e000be42f6198423a5d2f77674899d574838001101034194c729c23193b02cc18c80b314c5c5c5d5202cf8b8a7960000006061e000fe417f8cc0",
+        "0e858ae071ce3e1b6a900004c000803505bc4aa27bc8612d3d5e0cc000220286ba99c01b320ce290e241064dda01c000b00140a0082607ef464cc4e7",
+        "055f244a65c690fb0cc351306d3221e125ad385301d5d2d4513bc3cb0000002b61e0013e42f2fd86508046194118b9305f550a000f0700024000a148",
+        "05c6bdf786226b192c65eabcb5af9601404280a379c8852d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d",
+        "2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2f013a93983ab6398d9433af33572ab4573ab42ab96b38a115a64ada",
+        "ad715571a7dc2f0a7cf87df453ac76d530e87eb4978e86fff947175547954df555f7b7f933fe4fd627fa0e93e5953cefe81caff06aef7e3552992ba0",
+        "e62be6f9a7e0348f27a9c05757d648f3be803cee1d0121d81f617e14082e13503853bbe34ab7a1fdae8957ce16541c013ef01963101089bca9ad76e3",
+        "aaa9c153c7b4111cb5e28c3e3e59063e116187761861861860e34b634033333225fc3f87f084018bf8ff1c24081e4fe3100f37f007f1fe2000793f8f",
+        "f1032f880bb801402280a37810852d2d2d2d2d2d2d2d2d2d2d2d2d2d2f01402280a379c8852d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d",
+        "2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2f01402280a379d0852d2d2d2d2d",
+        "2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d",
+        "2d2d2d2d2d2f01402280a379c8852d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d",
+        "2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2f01402280a379c8852d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d",
+        "2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2f01402280a379d0852d2d2d2d2d2d2d2d2d2d",
+        "2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d",
+        "2f01402280a379c8852d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d",
+        "2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2f01402280a379c8852d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d",
+        "2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2f01402280a379d0852d2d2d2d2d2d2d2d2d2d2d2d2d2d2d",
+        "2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2f0000000c",
+        "6742c00a431a35201e1108d4000000046848e3c8000000bf65b400018feec17606623d1ee17000102953cfc4f09ca803b1340dcc22c920f57b7bf00e",
+        "0006001e00a070e02c000614000401c066f2000d93371121bf46a00da820823d1e39d3780d44462e10fbbdcb4a3ece00d7462ce53129eaf0d7e09d80",
+        "a35ee0023a89bc88189ab1ac0fbb05d81987c22a4f53cfc4f09ca9e7e2793672760790331065b208009c015732270fffaedcf3f17e2ee2f17e4ff620",
+        "602dc4f893f3713e24f3cf3ff8bc5e2fe19393612dc4f893cff2f13e24fcdfc9e2f1780000003461d0001f91f2fe2470638b8ac57038001400010030",
+        "0a410008756d885c8d21b8784478c8b9309f2b4c896bbb8c72de5b3ffc35920000004761d0002f90fcbfd88e58adc0e0005c000403801c8203c32864",
+        "530655429a0a615a643ecf84310fe12d153d2e5957bf0b44c029d1a21ab26af063c26194998147690b5c465ff2400000003261d0003f906f58a0422f",
+        "514006280011e03800838b3c9870001df61985a262e2e2e298884012ff617862264c2f8b9b0bf2400000002d61d0004f91fe2f80e0005007050124cb",
+        "5ca080378662a299304d8c49603b96f6e1a8995a645732f4b965ad7c900000056b6d6f6f760000006c6d766864000000000000000000000000000003",
+        "e8000003e800010000010000000000000000000000000100000000000000000000000000000001000000000000000000000000000040000000000000",
+        "000000000000000000000000000000000000000000000000030000026f7472616b0000005c746b686400000007000000000000000000000001000000",
+        "00000003e800000000000000000000000000000000000100000000000000000000000000000001000000000000000000000000000040000000003000",
+        "000020000000000024656474730000001c656c73740000000000000001000003e80000000000010000000001e76d646961000000206d646864000000",
+        "000000000000000000000032000000320055c400000000002268646c7200000000000000007669646500000000000000000000000078000000019d6d",
+        "696e6600000014766d68640000000100000000000000000000002464696e660000001c6472656600000000000000010000000c75726c200000000100",
+        "00015d7374626c0000009d7374736400000000000000010000008d617663310000000000000001000000000000000000000000000000000030002000",
+        "4800000048000000000000000100000000000000000000000000000000000000000000000000000000000000000018ffff00000037617663430142c0",
+        "0affe2000c6742c00a8c68d48078442350000c6742c00a431a35201e1108d402000468ce3c8000046848e3c800000018737474730000000000000001",
+        "0000000a00000500000000186374747300000000000000010000000a000000000000001873747373000000000000000200000001000000060000001c",
+        "7374736300000000000000010000000100000005000000010000003c7374737a00000000000000000000000a00000092000000370000003300000064",
+        "0000002f000000db000000380000004b0000003600000031000000187374636f00000000000000020000002400000560000002097472616b0000005c",
+        "746b68640000000700000000000000000000000200000000000000d50000000000000000000000000100000000010000000000000000000000000000",
+        "0001000000000000000000000000000040000000000000000000000000000024656474730000001c656c73740000000000000001000000d500000800",
+        "00010000000001816d646961000000206d6468640000000000000000000000000000bb800000300055c400000000002268646c720000000000000000",
+        "736f756e0000000000000000000000007800000001376d696e6600000010736d686400000000000000000000002464696e660000001c647265660000",
+        "0000000000010000000c75726c2000000001000000fb7374626c00000067737473640000000000000001000000576d70346100000000000000010000",
+        "0000000000000001001000000000bb8000000000003365736473000000000380808022000100048080801440150000000001f4000001f40005808080",
+        "021188068080800102000000187374747300000000000000010000000c000004000000001c737473630000000000000001000000010000000c000000",
+        "01000000447374737a00000000000000000000000c0000004e000000860000004f000000170000004e0000004f0000004e0000004e0000004f000000",
+        "4e0000004e0000004f000000147374636f0000000000000001000001b30000007f75647461000000776d657461000000000000002168646c72000000",
+        "00000000006d6469726170706c0000000000000000000000004a696c737400000022a96e616d0000001a64617461000000010000000054c3a9737420",
+        "66696c6d00000020a941525400000018646174610000000100000000426c6f6f64616d70",
+    ] { let _ = d.push_hex_decoded(row) ?? 0 }
+    d
+}
+
+/// Seven pictures of a moving ball, 48 by 34 and ten a second, that GStreamer made with libvpx.
+priv fn tiny_film() -> Vec<u8> {
+    let d: Vec<u8> = []
+    for row in [
+        "1a45dfa301000000000000104282857765626d0042878104428581021853806701000000000005af114d9b74010000000000008c4dbb010000000000",
+        "001253ab841549a96653ac8800000000000000984dbb010000000000001253ab841654ae6b53ac880000000000000106ec9a010000000000001253ab",
+        "841043a77053ac88ffffffffffffffff4dbb010000000000001253ab841c53bb6b53ac88000000000000056aec9a010000000000001253ab841254c3",
+        "6753ac88ffffffffffffffff1549a96601000000000000622ad7b1830f42404489884085e000000000004d80a64753747265616d6572206d6174726f",
+        "736b616d75782076657273696f6e20312e32362e3131005741994753747265616d6572204d6174726f736b61206d75786572004461880b6071c29873",
+        "10301654ae6b0100000000000067ae010000000000005ed7810183810173c5889e9a8585cf50833f23e3838405f5e100536e86566964656f00e00100",
+        "00000000002bb08130ba81229a810255b0010000000000001855b9810155b1810655ba810655bb810655b7810255b881028686565f565038001f43b6",
+        "7501000000000003e5e78100a34116810000801006009d012a300022000247088585889984880c82032d6fc724e78b07e19f9b05f5f9be364e267e23",
+        "d6da1016499a0c80b55f29dd47eaf91000fef90b0d57eb1fc7fb03d8fb5a7fb78fd1555cf6b47f5f5d9144f4b9b53d5fbb6e2c7e68afacaa9969e651",
+        "5265972d875c92c9d6721fb5cf994ef3c1897a09651bfb95cc225bcd4ec77bc6bf696babfb6ef0e048d51d3a7363adc5a3d8e7479bfe7a08a0345f5e",
+        "dadf7ff5305444125eee0bd338847f0f43858810ee7eaae75117e77d07caf274ed476945f4c947cd9854b491449b02652a0ab929773f567ddf2dfe3f",
+        "d81ec7da675b1f4d8a67e6caac73a7fd5af9e97a828c8d4740fcf78e2f61fe4afc686dfb9ea9f87d9568aa35bebd049c304240f200a3d38100640091",
+        "0200091064001807f5743fdf510a54bb9d1801231d00c981a93b8fde9892f7feb7bd7b988bbf8f95328e8d819db85fac4efaaaa9f90b9f0e1e3d63b9",
+        "30fd2cf56fd3104c04ca9b1e170bf1d1a970a3bf8100c800f101001510640018001d802ff400a03b92e8ccffd70fd9cca817e332270186213bc7c3ba",
+        "ed073bc909c64c8cf6180c4e7fe42f24b9b2ded33fe000a3cf81012c00510200341064001e813d0f00f8a1979a0561dc9740fb3f534f7917d1a991fe",
+        "efa254b394ad1f8189a3bfefb9ca02fe8a71395188692b47a16ef388ff17f6a3525d3159504b041b019c5100a3412381019080f006009d012a300022",
+        "000b47088585889984880c82032d7feef1f840ff5596669f11fe03f182cda95467271333a9ff6c730d7a6c6bf9e49e3882d4a894f1f7d350fef90b0d",
+        "57eb12505264f1593fc5bf8b533f8941fce026dab3ec71eeca39d8dd5dfeef172988adda55ff8d96af2aebba5e4abc5a13d9163607d3262d757d440a",
+        "fa31dbaa61be81a577f17183afc4aff1538c6726ff174aba350adb9883af93567b8f3cba8e5629edbc0ed3c7cff5d7fc0a5d0cca2feb119996d47666",
+        "4d9b3a51fd89ae9342b34376c4aa8b6b9294016f51255316c6059168a6282c9499962c99bb007ac49414993c531931ba35d0013863b77ead69922ffe",
+        "a80bba8bfea094754e0e735af994a62a876a3045ede128c932e2971a477161196067b8d18000a3dc8101f400110300381064001809baf72059d88ab6",
+        "d661a559f782003486b448c8b1310d18aadbe7ab91327f9b70074feacf7019252caf197671792714e5b36416c8d8a9f06064d89951bbbb86e344ea03",
+        "5667400bc50ec071e6a12380a3dc81025800310200231064001a703c040114cecc00713f17206f5e8d2d554846fa306af3678f86cdd2a1581fac3ca4",
+        "e9bae4d8ea8e7e93aed80987b7061d42558a0993aa1468fc4558109704d50f7741f8ef696988bb0d8ace7b37c8001c53bb6b0100000000000039bb01",
+        "00000000000013b38100b70100000000000007f78101f1820179bb0100000000000014b3820190b70100000000000007f78101f1820179",
+    ] { let _ = d.push_hex_decoded(row) ?? 0 }
+    d
+}
+
+/// `d` with `a` in the place of `b`, wherever that is.
+priv fn with(d: [u8], b: [u8], a: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = d.to_vec()
+    for i in 0..d.len() - b.len() { if d[i..i + b.len()].eq(b) { for k in 0..a.len() { out[i + k] = a[k] } } }
+    out
+}
+
+priv fn why(path: str) -> str needs { std.sys.Fs } { try { let _ = open(path)?; "" } catch { Error { why } => why } }
+
+test "an MP4 file says what's in it" {
+    provide { std.sys.Fs = std.sys.MemFs() } {
+        std.sys.Fs.write("/a.mp4", tiny_mp4())?
+        let r: Reader = open("/a.mp4")?
+        assert r.kind == "MP4" && r.title == "Tést film" && r.artist == "Bloodamp" && r.length == 1_000_000_000
+        assert r.tracks.len() == 2 && r.tracks[0].codec == "V_MPEG4/ISO/AVC" && r.tracks[1].codec == "A_AAC"
+        assert r.tracks[0].w == 48 && r.tracks[0].h == 32 && r.tracks[1].rate == 48000.0
+        // Packets come in order, with the ones that need no others marked.
+        let d: Vec<u8> = []
+        for n in 0..10i64 {
+            assert (r.next(1, mut d) ?? -1) == n * 100_000_000
+            assert r.is_key() == (n % 5 == 0)
+        }
+        assert r.next(1, mut d) is .None
+        r.seek(1, 899_000_000)
+        assert (r.next(1, mut d) ?? 0) == 500_000_000
+        // Sound starts before the film does, since the decoder needs a run-up.
+        assert (r.next(2, mut d) ?? 0) < -40_000_000
+    }
+}
+
+test "a WebM file can be read from the start, from the middle, and when it's cut short" {
+    provide { std.sys.Fs = std.sys.MemFs() } {
+        std.sys.Fs.write("/a.webm", tiny_film())?
+        std.sys.Fs.write("/b.webm", tiny_film()[0..900].to_vec())?
+        let r: Reader = open("/a.webm")?
+        assert r.kind == "WebM" && r.tracks.len() == 1 && r.tracks[0].codec == "V_VP8" && r.tracks[0].w == 48 && r.tracks[0].h == 34
+        let d: Vec<u8> = []
+        let k: u64 = r.tracks[0].number
+        for n in 0..7i64 { assert (r.next(k, mut d) ?? -1) == n * 100_000_000 }
+        assert r.next(k, mut d) is .None
+        r.seek(k, 650_000_000)
+        assert (r.next(k, mut d) ?? 999_000_000) <= 650_000_000
+        let cut: Reader = open("/b.webm")?
+        let n: u64 = 0
+        while cut.next(k, mut d) is .Some(_) { n += 1 }
+        assert n > 0 && n < 7
+    }
+}
+
+test "a reader goes back to where it was" {
+    provide { std.sys.Fs = std.sys.MemFs() } {
+        std.sys.Fs.write("/a.mp4", tiny_mp4())?
+        std.sys.Fs.write("/a.webm", tiny_film())?
+        for path in ["/a.mp4", "/a.webm"] {
+            let r: Reader = open(path)?
+            let k: u64 = r.tracks[0].number
+            let d: Vec<u8> = []
+            for _ in 0..2u64 { let _ = r.next(k, mut d) }
+            let here: Place = r.place(k)
+            let first: Option<i64> = r.next(k, mut d)
+            let same: Vec<u8> = d.clone()
+            for _ in 0..3u64 { let _ = r.next(k, mut d) }
+            r.go_back(k, here)
+            assert r.next(k, mut d) == first && d == same && !same.is_empty()
+        }
+    }
+}
+
+test "what can't be read says why" {
+    provide { std.sys.Fs = std.sys.MemFs() } {
+        // This one has its index at the end.
+        std.sys.Fs.write("/cut.mp4", tiny_mp4()[0..1200].to_vec())?
+        std.sys.Fs.write("/song.mp3", b"ID3 and nothing that is a film".to_vec())?
+        std.sys.Fs.write("/empty.mkv", [])?
+        assert why("/cut.mp4") == "it's an MP4 file without its index, so it was probably never finished"
+        assert why("/song.mp3") == "its file is damaged, or no film at all" && why("/empty.mkv") == why("/song.mp3")
+        assert why("/none.mkv") == "it can't be read"
+        assert is_film(tiny_mp4()) && is_film(tiny_film()) && !is_film(b"ID3 and nothing that is a film")
+    }
+}
+
+test "damage anywhere never ends the program" {
+    provide { std.sys.Fs = std.sys.MemFs() } {
+        for whole in [tiny_mp4(), tiny_film()] {
+            for i in 0..whole.len() / 7 {
+                let d: Vec<u8> = whole.clone()
+                d[i * 7] = d[i * 7] ^ 0xff
+                std.sys.Fs.write("/x", d)?
+                let r: Reader = try { open("/x")? } catch { Error { .. } => continue }
+                let out: Vec<u8> = []
+                for t in 0..r.tracks.len() { let k: u64 = r.tracks[t].number; for _ in 0..20u64 { if r.next(k, mut out).is_none() { break } } }
+            }
+        }
+    }
+}
+
+test "codecs have one name, whatever a file calls them" {
+    provide { std.sys.Fs = std.sys.MemFs() } {
+        // The kind of pictures in an MP4 file, and the kind of its sound.
+        for (is, codec) in [(b"avc1", "V_MPEG4/ISO/AVC"), (b"hvc1", "V_MPEGH/ISO/HEVC"), (b"av01", "V_AV1"), (b"vc-1", "V_VC1"), (b"encv", "V_LOCKED"), (b"SVQ3", "SVQ3")] {
+            std.sys.Fs.write("/a.mp4", with(tiny_mp4(), b"avc1\0\0\0\0", is))?
+            let r: Reader = open("/a.mp4")?
+            assert r.tracks[0].codec == codec && r.tracks[0].packed == (codec == "V_LOCKED")
+        }
+        for (is, codec) in [(b"alac", "A_ALAC"), (b"ac-3", "A_AC3"), (b"Opus", "A_OPUS"), (b"enca", "A_LOCKED")] {
+            // Without what says that it's AAC.
+            std.sys.Fs.write("/a.mp4", with(with(tiny_mp4(), b"mp4a\0\0\0\0", is), b"esds", b"free"))?
+            assert open("/a.mp4")?.tracks[1].codec == codec
+        }
+        std.sys.Fs.write("/a.webm", with(tiny_film(), b"V_VP8", b"V_VP9"))?
+        assert open("/a.webm")?.tracks[0].codec == "V_VP9"
+    }
+    for name in ["XVID", "divx", "DX50", "FMP4", "3IV2"] { assert cannula.webm.is_old_mpeg4(name) }
+    assert !cannula.webm.is_old_mpeg4("DIV3")
+}
+
+test "an MP4 file that comes bit by bit" {
+    let d: Vec<u8> = tiny_mp4()
+    assert cannula.mp4.flows(d) && !cannula.mp4.flows(tiny_film())
+    // It has its index at the end, so there's nothing to take out before that, and nothing after it.
+    let f: cannula.mp4.Flow = cannula.mp4.flow()
+    let (tracks, packets): (u64, u64) = (0, 0)
+    for i in 0..d.len() {
+        let bits: Vec<cannula.mp4.Bit> = []
+        f.feed(d[i..i + 1], mut bits)
+        for b in bits { match b { .Track { t, .. } => { tracks += 1; assert t.codec == "A_AAC" && i + 1 == d.len() }, .Packet { .. } => packets += 1, .Start { .. } => () } }
+    }
+    assert tracks == 1 && packets == 0
+}

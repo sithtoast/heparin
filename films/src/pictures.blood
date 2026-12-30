@@ -31,7 +31,7 @@ pub struct Pictures {
     pub interlaced: bool = false,
     /// Something couldn't be decoded at all.
     pub failed: bool = false,
-    priv reader: films.reader.Reader,
+    priv reader: cannula.Reader,
     priv track: u64,
     priv kind: Kind,
     /// How many bytes say how long the parts of a packet are. 0 if it has marks between them, or none.

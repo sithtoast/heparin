@@ -2,6 +2,11 @@
 
 What's new in each version of Heparin and its app, newest first. Both have the same number.
 
+## 0.37.0 (2026-12-30)
+
+- What opens film files is now a package of its own, Cannula, which Bloodamp can use as well. About lists it.
+- MPEG-4 films in MKV that are of the simplest kind (Simple Profile) can be shown, too.
+
 ## 0.36.2 (2026-12-30)
 
 - New: Heparin is on [GitHub](https://github.com/sithtoast/heparin), under the GNU General Public License, version 3 or later.

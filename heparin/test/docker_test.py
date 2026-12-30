@@ -54,7 +54,8 @@ try:
     check(json.loads(ask("/api/door")[1]) == {"locked": False, "open": False, "near": False, "contained": True} and "HEPARIN_PASSWORD" in docker("logs", NAME), "without a password it's closed, and says what's missing")
     docker("rm", "-f", NAME); begin("-e", f"HEPARIN_PASSWORD={WORD}"); wait(lambda: ask("/")[0] == 200)
     who = inside("sh", "-c", "for p in /proc/[0-9]*; do [ \"$(cat $p/comm 2>/dev/null)\" = heparin ] && awk '/^Uid|^Gid/ {print $2}' $p/status; done; stat -c '%u %g %a' /config/tv.json /config/tv-data").split()
-    check(who == ["99", "100", "99", "100", "600", "99", "100", "700"], "it runs as Unraid's nobody, and only that may read the settings", who)
+    run, files = who[:-6], who[-6:]  # Right after the start, a helper can be there as well.
+    check(len(run) >= 2 and run == ["99", "100"] * (len(run) // 2) and files == ["99", "100", "600", "99", "100", "700"], "it runs as Unraid's nobody, and only that may read the settings", who)
     check(ask("/api/settings")[0] == 403 and ask("/api/enter", {"password": "wrong"})[0] == 403, "the settings are closed")
     key = signed(); got = ask("/api/settings", key=key); check(got[0] == 200, "the password opens them")
     g = json.loads(got[1]); check(g["made"]["blood"] and not g["video"]["encodes"] and "libcuda" in g["video"]["what"], "and say why there's no chip", g["video"])
