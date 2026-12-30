@@ -13,6 +13,14 @@ It needs Blood 0.0.22.
 
 ## Use
 
+In `package.blood`, with `.Fs` as the permission to read files:
+
+```blood
+Dep { name: "cannula", source: .Git { url: "https://github.com/sithtoast/cannula", tag: "v0.1.0" }, caps: [.Fs] }
+```
+
+Then:
+
 ```blood
 let f = cannula.open("film.mkv")?
 for t in f.tracks { std.sys.Stdio.println("${t.number}: ${t.codec}") }
