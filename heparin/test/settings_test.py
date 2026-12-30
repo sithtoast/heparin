@@ -100,5 +100,14 @@ try:
     check(g["on_mac"] and g["converts"] and g["video"]["what"].startswith("Apple ") and "H.264" in g["video"]["encodes"] and "HEVC" in g["video"]["decodes"], "and which chip there is", g["video"])
     top = re.search(r"^## (\S+) \(\d{4}-\d\d-\d\d\)\n\n- ", open(f"{here}/CHANGELOG.md").read(), re.M); check(top and top[1] == said, "the changelog begins with this version", top and top[1])
     check(not [f for f in os.listdir(D) if f.startswith("tv.json.")], "nothing is left lying around")
+
+    # Someone who has just built it has no settings file yet.
+    new = D + "/new"; os.mkdir(new); env = {**os.environ, "HEPARIN_PORT": str(free_port())}
+    p = subprocess.Popen([HEPARIN, new + "/tv.json"], stderr=subprocess.DEVNULL, env=env)
+    try:
+        there = wait(lambda: os.path.exists(new + "/tv.json") and ask("/api/settings", port=int(env["HEPARIN_PORT"]))[0] == 200)
+        check(there and json.load(open(new + "/tv.json"))["playlist"] == "" and os.stat(new + "/tv.json").st_mode & 0o777 == 0o600, "without a settings file it makes one, that only this user can read")
+    finally: p.terminate(); p.wait()
+    r = subprocess.run([HEPARIN, new + "/typo"], capture_output=True, text=True, timeout=10); check(r.returncode == 2 and "can't read" in r.stderr and not os.path.exists(new + "/typo"), "but not from any word", r.stderr.strip()[-60:])
 finally: s.p.terminate(); s.p.wait(); shutil.rmtree(D, ignore_errors=True)
 print(("PASS" if own else "PASS, but some was skipped") if not bad else f"FAIL: {bad}"); sys.exit(bool(bad))

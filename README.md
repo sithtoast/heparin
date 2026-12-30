@@ -5,10 +5,31 @@ Live TV and recordings from your provider's playlist, and channels made of your 
 - [`heparin`](heparin/README.md): the program, its pages, and the app for iPhone, iPad and Apple TV
 - [`relay`](relay/README.md): keeps one channel running through outages
 - [`films`](films/README.md): reads films and decodes what's in them
-- [`korotkoff`](korotkoff/README.md): decodes sound. [`korotkoff_lgpl`](korotkoff-lgpl/README.md) does so for DTS and TrueHD, under another licence
-- `angiogram`: decodes and encodes video. It's [a repository of its own](https://github.com/sithtoast/angiogram), and has to be in this folder too:
+- [`korotkoff`](korotkoff/README.md): decodes sound. [`korotkoff_lgpl`](korotkoff-lgpl/README.md) does so for DTS and TrueHD, under another license
+- `angiogram`: decodes and encodes video. It's [a repository of its own](https://github.com/sithtoast/angiogram), and has to be in this folder, too
+
+It needs [Blood](https://blood-lang.org) 0.0.22 and a Mac:
 
 ```sh
+git clone https://github.com/sithtoast/heparin.git
+cd heparin
 git clone https://github.com/sithtoast/angiogram.git
 blood build heparin.main -o heparin/build/heparin
+heparin/build/heparin heparin/tv.json
 ```
+
+For a server with Linux, such as Unraid, there's [a container](heparin/README.md#in-a-container-on-linux). It's built on a Mac, too.
+
+What to do then is in [Heparin's own README](heparin/README.md#try-it). What's new in each version is in the [changelog](heparin/CHANGELOG.md).
+
+## License
+
+Copyright (C) 2026 William Holt
+
+Heparin, with `relay` and `films`, is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It comes without any warranty. [LICENSE](LICENSE) has the full text.
+
+These have licenses of their own, and notices from others that have to stay with them, also when you hand out a built program:
+
+- `korotkoff`: [MIT](korotkoff/LICENSE), with [notices](korotkoff/THIRD-PARTY.md)
+- `korotkoff_lgpl`: [LGPL, version 2.1 or later](korotkoff-lgpl/LICENSE), with [notices](korotkoff-lgpl/THIRD-PARTY.md), as parts of it come from FFmpeg
+- `angiogram`: [MIT](https://github.com/sithtoast/angiogram/blob/main/LICENSE), with [notices](https://github.com/sithtoast/angiogram/blob/main/THIRD-PARTY.md) and the [patent license for AV1](https://github.com/sithtoast/angiogram/blob/main/PATENTS-AV1.txt)

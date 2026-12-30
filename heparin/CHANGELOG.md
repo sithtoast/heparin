@@ -2,6 +2,11 @@
 
 What's new in each version of Heparin and its app, newest first. Both have the same number.
 
+## 0.36.2 (2026-12-30)
+
+- New: Heparin is on [GitHub](https://github.com/sithtoast/heparin), under the GNU General Public License, version 3 or later.
+- Fixed: at the very first start, it no longer needs a settings file. If there's none with that name, Heparin makes it.
+
 ## 0.36.1 (2026-12-30)
 
 - Fixed: when a browser can't decode a channel, the Watch page no longer starts it over and over. After four refusals within about a minute it says so, and only tries again every half minute.

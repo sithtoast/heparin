@@ -49,3 +49,9 @@ This gives `/stream.mp4`, for a page that uses MediaSource. Only what browsers c
 | `sound_test.py LISTEN` | The sound decoders next to FFmpeg's. `blood build relay.listen -o LISTEN` makes the program |
 | `switch_test.py FIRST BACKUP` | Bad reception, and a backup in another format |
 | `speed_test.py FOLDER` | How much faster than live it converts |
+
+## License
+
+Copyright (C) 2026 William Holt
+
+The relay is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It comes without any warranty. [LICENSE](../LICENSE) has the full text.

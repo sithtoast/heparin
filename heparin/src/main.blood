@@ -1,7 +1,7 @@
 namespace heparin
 
 /// Also in `package.blood` and in the app's project. `test/settings_test.py` says when they differ.
-pub const VERSION: str = "0.36.1"
+pub const VERSION: str = "0.36.2"
 
 /// The version, and when this program was built, which tells apart builds of the same version.
 pub fn version(program: str) -> str needs { std.sys.Fs, std.sys.Clock } {
@@ -189,6 +189,11 @@ pub fn main() -> u8 needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.
     }
     let path = args[args.len() - 1].clone()
     try {
+        // At the very first start there is none yet, and all of it can be set on the Settings page.
+        if !refresh && path.ends_with(".json") && !(std.sys.Fs.exists(path) ?? true) {
+            write_settings(path, Settings {})?
+            std.sys.Stdio.eprintln("heparin: $path wasn't there, so it's new")
+        }
         let settings = read_settings(path)?
         if args[0] == "_art" { heparin.folders.paint(settings, folder(path), (told() ?? "").lines()); return 0 }
         if args[0] == "_ideas" {

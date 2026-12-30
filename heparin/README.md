@@ -73,7 +73,7 @@ The program reads PDFs itself, and nothing is sent anywhere. The file is deleted
 
 ## Settings
 
-They're in [`tv.json`](tv.json). The Settings page changes them, or you can do it by hand and start the program again. The page doesn't overwrite what was changed by hand while it was open. Only `playlist`, `more_playlists` or `folders` is needed.
+They're in `tv.json`, or whichever file you start Heparin with. If it isn't there, Heparin makes it. The Settings page changes them, or you can do it by hand and start the program again. The page doesn't overwrite what was changed by hand while it was open. Only `playlist`, `more_playlists` or `folders` is needed.
 
 | | |
 |---|---|
@@ -385,3 +385,9 @@ Some tests reach the program at this computer's address at home. When a firewall
 ## Changing the pages
 
 They're in `web`. `python3 heparin/web/pack.py` puts them into `src/web.blood`, and then it needs building again. It also writes `src/made.blood`, with the versions of Blood and of the packages for **Settings > About**, so run it after changing one of those, too. It also makes `letters.ttf` for the pages and the app from the guide channel's letters in `src/letters.blood`, by way of `web/letters.py`. The themes are at the top of `web/style.css`, each a list of colors, fonts and widths. `apple/icon.swift` draws the icon.
+
+## License
+
+Copyright (C) 2026 William Holt
+
+Heparin is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It comes without any warranty. [LICENSE](../LICENSE) has the full text.
