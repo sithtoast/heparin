@@ -55,12 +55,30 @@ async function tell() {
 }
 setInterval(tell, 5000);
 
+/** What went wrong when the browser refused a video, with what it says about that itself. */
+function refused(video, what = "the browser couldn't play it") {
+  const e = video.error, said = e ? String(e.message || "") : "";
+  // Firefox puts the whole name of a function in the middle.
+  const code = (said.match(/NS_ERROR_\w+/) || [""])[0], last = said.split(/\): |\n/).pop().replace(/\s+/g, " ").trim();
+  const detail = [code, last.includes(code) && code ? "" : last].filter(Boolean).join(", ").slice(0, 160);
+  return Object.assign(new Error(what), { refused: true, detail: detail || (e ? `error ${e.code}` : "") });
+}
+/** So many refusals within a minute, and it takes its time with the next try. */
+const REFUSALS = 4, REST = 30000;
+/** What to do about it. Firefox has no decoder for H.264 of its own on Linux, and what Fedora comes with can't do what many channels send. */
+function advice(kind) {
+  const who = navigator.userAgent, fox = /Firefox\//.test(who) && /Linux/.test(who) && !/Android/.test(who);
+  return fox && /avc1/.test(kind)
+    ? "Firefox can\u2019t decode this channel\u2019s H.264 video with the decoder this computer has. On Fedora, install libavcodec-freeworld from RPM Fusion, then start Firefox again."
+    : "This browser can\u2019t decode this channel\u2019s video. Another browser may be able to.";
+}
+
 /** Plays one channel after the other. It keeps trying until it's told to stop. */
 class Player {
   constructor(video, say) {
     this.video = video; this.say = say; this.turn = 0; this.id = null; this.tries = 0; this.halt = 0; this.went = false;
     video.addEventListener("playing", () => { this.tries = 0; this.say(""); this.moves(); });
-    video.addEventListener("error", () => { if (this.live) this.live.fail(new Error("the browser couldn't play it")); });
+    video.addEventListener("error", () => { if (this.live) this.live.fail(refused(video)); });
     setInterval(() => this.look(), 500);
     setInterval(() => this.ask(), 1000);
     video.addEventListener("waiting", () => { this.hop(); this.halts(); });
@@ -92,7 +110,7 @@ class Player {
     this.since = 0;
   }
 
-  play(id) { this.stop(); this.id = id; this.tries = 0; this.wanted = true; this.at = null; this.run = ""; this.kept = new Kept(id); this.asked = 0; this.go(this.turn); }
+  play(id) { this.stop(); this.id = id; this.tries = 0; this.wanted = true; this.at = null; this.run = this.kind = ""; this.refusals = []; this.kept = new Kept(id); this.asked = 0; this.go(this.turn); }
 
   /** Learns now and then what's kept, and says that it's still needed. */
   async ask() {
@@ -169,14 +187,22 @@ class Player {
     while (turn === this.turn) {
       this.say("Starting\u2026");
       const news = this.listen(turn);
-      let why = "";
-      try { await (this.at === null ? this.stream(turn) : this.replay(turn)); why = "The channel stopped."; } catch (e) { why = e.message; if (e.final) { clearInterval(news); if (turn === this.turn) { this.note(true, `can't go on: ${why}`); this.say(why); } return; } }
+      let why = "", no = null;
+      try { await (this.at === null ? this.stream(turn) : this.replay(turn)); why = "The channel stopped."; } catch (e) { why = e.message; no = e.refused ? e : null; if (e.final) { clearInterval(news); if (turn === this.turn) { this.note(true, `can't go on: ${why}`); this.say(why); } return; } }
       clearInterval(news);
       if (turn !== this.turn) return;
       if (this.idle) { await new Promise(r => { this.wake = r; }); this.idle = false; continue; }
       this.tries++;
       this.halts(); this.since = 0;
-      this.note(true, `broke off: ${why.replace(/\.$/, "")}. It tries again (${this.tries})`);
+      const now = Date.now();
+      this.refusals = no ? [...this.refusals.filter(t => t > now - 60000 - REST), now] : [];
+      const rest = this.refusals.length >= REFUSALS;
+      this.note(true, `broke off: ${why.replace(/\.$/, "")}${no && no.detail ? ` (${no.detail})` : ""}${no && this.kind ? `, ${this.kind.split('"')[1] || this.kind}` : ""}. It tries again (${this.tries})${rest ? `, but only in ${REST / 1000} s, as this keeps happening` : ""}`);
+      if (rest) {
+        this.say(`${advice(this.kind)} It tries again in half a minute.`);
+        await new Promise(r => { setTimeout(r, REST); this.wake = r; }); this.wake = null;
+        continue;
+      }
       this.say(this.tries > 1 ? `${why[0].toUpperCase()}${why.slice(1).replace(/\.$/, "")}. Trying again\u2026` : "Starting again\u2026");
       await new Promise(r => setTimeout(r, Math.min(500 * this.tries, 5000)));
     }
@@ -230,14 +256,14 @@ class Player {
         try {
           if (next.kind && next.kind !== kind) {
             if (!Source.isTypeSupported(next.kind)) throw Object.assign(new Error(`This browser can't play this kind of video (${next.kind.split('"')[1]}).`), { final: true });
-            if (!buffer) { buffer = source.addSourceBuffer(next.kind); buffer.addEventListener("updateend", () => { ready(); pump(); }); buffer.addEventListener("error", () => live.fail(new Error("the browser couldn't read it"))); }
+            if (!buffer) { buffer = source.addSourceBuffer(next.kind); buffer.addEventListener("updateend", () => { ready(); pump(); }); buffer.addEventListener("error", () => live.fail(refused(video, "the browser couldn't read it"))); }
             else buffer.changeType(next.kind);
-            kind = next.kind;
+            kind = this.kind = next.kind;
           }
           buffer.appendBuffer(next.data);
           queue.shift();
         } catch (e) {
-          if (e.name !== "QuotaExceededError") { live.fail(e); return; }
+          if (e.name !== "QuotaExceededError") { live.fail(video.error ? refused(video) : e); return; }
           const old = video.currentTime - 5;
           if (video.buffered.length && old > video.buffered.start(0)) buffer.remove(0, old); else setTimeout(pump, 500);
         }
@@ -346,8 +372,8 @@ class Player {
           const k = kindOf(new Uint8Array(head));
           if (k !== kind) {
             if (!Source.isTypeSupported(k)) throw Object.assign(new Error(`This browser can't play this kind of video (${k.split('"')[1]}).`), { final: true });
-            if (!buffer) { buffer = source.addSourceBuffer(k); buffer.addEventListener("error", () => live.fail(new Error("the browser couldn't read it"))); } else { await settled(); buffer.changeType(k); }
-            kind = k;
+            if (!buffer) { buffer = source.addSourceBuffer(k); buffer.addEventListener("error", () => live.fail(refused(video, "the browser couldn't read it"))); } else { await settled(); buffer.changeType(k); }
+            kind = this.kind = k;
           }
           await settled(); buffer.abort();
           buffer.timestampOffset = (p.wall - live.origin) / 1000 - p.base / 90000;

@@ -2,6 +2,12 @@
 
 What's new in each version of Heparin and its app, newest first. Both have the same number.
 
+## 0.36.1 (2026-12-30)
+
+- Fixed: when a browser can't decode a channel, the Watch page no longer starts it over and over. After four refusals within about a minute it says so, and only tries again every half minute.
+- New: Firefox on Linux then also says what helps. It has no H.264 decoder of its own there, and the one that comes with Fedora can't play many TV channels. `libavcodec-freeworld` from RPM Fusion can.
+- New: the log has the browser's own reason, and which kind of video it was.
+
 ## 0.36.0 (2026-12-29)
 
 - New: a colored badge in the player says whose video chip works for what you watch: green for NVIDIA, red for AMD, blue for Intel and light gray for Apple. With `encoding only`, the processor decodes the film and the chip does the rest. There's none when no chip is used, as on channels that are passed on as they come. It's on the Watch page, in the full-screen panel and in the Apple TV app. AMD's and Intel's colors are ready, but Heparin doesn't use their chips yet.
