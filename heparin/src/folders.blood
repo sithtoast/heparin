@@ -106,6 +106,13 @@ pub struct Refusal { path: str, at: i64 = 0, id: str = "", from: i64 = 0, instea
 pub struct Refusals { all: Vec<Refusal> = [] }
 const REFUSED: str = "the server that it's on can't send it"
 
+/// Whether a file was left out only because its MPEG-4 goes by one of its old names.
+fn is_old_name(why: str) -> bool {
+    for (a, b) in [("its pictures are ", " of a kind that can't be shown yet"), ("it holds ", ", which can't be played yet")] {
+        if why.starts_with(a) && why.ends_with(b) && why.len() > a.len() + b.len() { return films.webm.is_old_mpeg4(why[a.len()..why.len() - b.len()]) }
+    }
+    false
+}
 /// Whether that's the file's own trouble, and not that of the whole server.
 pub fn is_refusal(why: str) -> bool { for n in [400u64, 404, 410, 500] { if why == "the server answered with the error $n" { return true } }; false }
 
@@ -605,6 +612,8 @@ fn scan(path: str, single: str, front: str, mut told: Map<str, Told>, mut been: 
                 // Up to 0.12.0 VC-1 couldn't be shown.
                 || old.why == "its pictures are VC-1, which can't be shown yet" || old.why == "its pictures are vc1, which can't be shown yet"
                 || old.why == "its pictures are V_MS/VFW/FOURCC of a kind that can't be shown yet" || old.why == "its pictures are vc-1 of a kind that can't be shown yet"
+                // Up to 0.34.0 MPEG-4 couldn't be shown from files that have it by one of its old names.
+                || is_old_name(old.why)
                 // Up to 0.32.0 nothing was kept of what kind they are.
                 || (kinds.len() > 0 && old.video == "" && found[i].video == "" && old.why == "")
             if old.size == found[i].size && old.changed == found[i].changed && old.at == found[i].at && old.looked > 0 && !again {
@@ -814,6 +823,7 @@ test "what others share in a plan" {
 }
 
 test "a file that its server refuses" {
+    assert is_old_name("its pictures are XVID of a kind that can't be shown yet") && is_old_name("it holds DX50, which can't be played yet") && !is_old_name("its pictures are DIV3 of a kind that can't be shown yet") && !is_old_name("")
     assert is_refusal("the server answered with the error 500") && !is_refusal("the server answered with the error 503") && !is_refusal("the server doesn't answer")
     let p = sample(["A//S01E01.mkv", "B//S01E01.mkv", "C//S01E01.mkv"])
     p.way.turns = true

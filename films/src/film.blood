@@ -60,11 +60,19 @@ pub fn named(codec: str) -> str {
     }
 }
 
-/// Asks VP9 and AV1 pictures about themselves, since files say little of them.
+/// Asks VP9 and AV1 pictures about themselves, since files say little of them, and MPEG-4 from old files, which only have it there.
 pub fn learn(mut r: films.reader.Reader) needs { std.sys.Fs } {
     for i in 0..r.tracks.len() {
         if r.tracks[i].packed { continue }
         if r.tracks[i].codec == "V_AV1" { learn_av1(mut r, i); continue }
+        if r.tracks[i].codec == "V_MPEG4/ISO/ASP" {
+            if shape(r.tracks[i]).is_some() { continue }
+            let number: u64 = r.tracks[i].number
+            let p = first(mut r, number, angiogram.mpeg4.is_key)
+            // Up to the first picture.
+            r.tracks[i].setup.push_bytes(p[..std.bytes.find(p, 0, p.len(), [0, 0, 1, 0xb6])])
+            continue
+        }
         if r.tracks[i].codec != "V_VP9" { continue }
         let number: u64 = r.tracks[i].number
         let .Some((w, h, matrix, full)) = angiogram.vp9.look(first(mut r, number, angiogram.vp9.is_key)) else { r.tracks[i].packed = true; continue }

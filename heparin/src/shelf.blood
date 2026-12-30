@@ -13,7 +13,7 @@ pub struct Reel { id: u64, child: std.sys.IoChild, line: std.bytes.Bytes, full: 
 const FALLS: u64 = 600000000000
 
 /// A program that gives a recording to one viewer, which has the same `mark`. For a folder channel, `own` is that.
-pub struct Film { mark: u64, child: std.sys.IoChild, line: std.bytes.Bytes, port: u16 = 0, ended: bool = false, own: str = "", told: u64 = 0 }
+pub struct Film { mark: u64, child: std.sys.IoChild, line: std.bytes.Bytes, port: u16 = 0, ended: bool = false, own: str = "", told: u64 = 0, reads: Vec<heparin.own.Reads> = [] }
 
 /// What a viewer wants of a recording.
 pub struct Wish { id: u64, mark: u64 = 0, at: u64 = 0, raw: bool = false, size: u64 = 0, head: str = "", piece: bool = false, made: bool = false, own: str = "" }
@@ -461,6 +461,14 @@ fn Front.hear_films(mut f: Front) needs { std.sys.Process, std.sys.Fs, std.sys.C
             if line.starts_with("carries ") {
                 let told: Option<heparin.own.Carries> = try { .Some(std.json.decode<heparin.own.Carries>(line[8..].clone())?) } catch { _ => .None }
                 if told is .Some(t) { if f.find_run(f.shelf.films[i].own, false) is .Some(k) { f.runs[k].carry(t.from, t.what) } }
+            }
+            if line.starts_with("reads ") {
+                let told: Option<heparin.own.Reads> = try { .Some(std.json.decode<heparin.own.Reads>(line[6..].clone())?) } catch { _ => .None }
+                if told is .Some(t) {
+                    // It's told some seconds before it's shown, so what was on until then still counts.
+                    if f.shelf.films[i].reads.len() >= 4 { let _ = f.shelf.films[i].reads.remove(0) ?? heparin.own.Reads {} }
+                    f.shelf.films[i].reads.push(t)
+                }
             }
             if line.starts_with("trouble ") {
                 if f.shelf.films[i].told == 0 || f.now > f.shelf.films[i].told + 60000 * MS { f.log.add(true, name, "Plex stopped giving ${heparin.log.clean(line[8..].clone(), 300)}. It's tried again every few seconds"); f.shelf.films[i].told = f.now }

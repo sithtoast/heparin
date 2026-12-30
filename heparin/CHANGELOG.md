@@ -2,6 +2,12 @@
 
 What's new in each version of Heparin and its app, newest first. Both have the same number.
 
+## 0.35.0 (2026-12-29)
+
+- New: **My channels** has a list, **Plex connections**. For your own Plex server and each one that's shared with you and in use, it says whether it answers, and what's playing from it on which channel. The servers are only asked when you open the page or press **Check again**.
+- Fixed: MKV files made from old Xvid and DivX films can be shown. Before, it said “its pictures are XVID of a kind that can't be shown yet”. Such files have an old name for MPEG-4, and their times in another order. Files that were left out for it are looked at again.
+- Fixed: while a channel waits for a film from a friend's server and shows “In a moment”, it sent its picture a little too slowly. Players could stop for a moment, or the channel began anew.
+
 ## 0.34.0 (2026-12-29)
 
 - New: on your own channels, a badge says where the film or episode comes from: `Folder`, `Plex`, or `Shared by` and who that is. It's next to the badges for video and sound, on the Watch page, in the panel that **Info** or the `i` key brings up in full screen, and on Apple TV. The app doesn't have to be updated for it.

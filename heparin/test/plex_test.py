@@ -228,9 +228,14 @@ try:
             n1 = len(shared); time.sleep(17); quiet = len(shared); time.sleep(5); check(len(shared) == quiet, "nothing is fetched when nobody watches", shared[n1:][-3:])
         if part == "away":
             # Whoever comes in the middle sees a card until it's there.
-            v = Viewer(s, s.ids()["Only"], 50, f"{D}/4.ts"); time.sleep(8); seen = args(); badges = json.loads(s.get("/api/state/" + s.ids()["Only"][9:-3])[1])["carries"]; v.join(); x = seen_of(f"{D}/4.ts", 47); big = os.path.getsize(f"{D}/4.ts")
+            v = Viewer(s, s.ids()["Only"], 50, f"{D}/4.ts"); time.sleep(8); seen = args(); badges = json.loads(s.get("/api/state/" + s.ids()["Only"][9:-3])[1])["carries"]; playing = {x["id"]: x for x in json.loads(s.get("/api/connections")[1])["servers"]}; v.join(); x = seen_of(f"{D}/4.ts", 47); big = os.path.getsize(f"{D}/4.ts")
             check(x == ([1920], 0, [], []) and any("/parts/40/" in a for a in shared) and "instead of the shared" not in log() and big > 2.5e7, "it plays, also from the middle and again and again", (x, big, [l for l in log().splitlines() if "instead" in l]))
             check(badges and badges[-1]["what"][-1] == "Shared by anna", "a badge says who shares it", badges)
+            links = lambda: {x["id"]: x for x in json.loads(s.get("/api/connections")[1])["servers"]}; check(playing["ffff2222"]["plays"] == [{"channel": "Only", "title": "Ran (1985)"}] and playing["ffff2222"]["by"] == "anna" and playing[""]["plays"] == [], "the list of connections says what plays from whom", playing)
+            check(wait(lambda: links()["ffff2222"]["plays"] == [], 25), "and no longer once nobody watches")
+            for mode in ("", "off"):
+                friend["mode"] = mode; n = len(shared); time.sleep(6); check(len(shared) == n, "nobody is asked for that all the time", shared[n:]); do("check"); wait(lambda: links()["ffff2222"]["answer"], 15); x = links(); check(bool(x["ffff2222"]["answer"]["why"]) == (mode == "off") and x[""]["answer"]["why"] == "", "it says whether they answer", x)
+            friend["mode"] = ""
             # Its server is away.
             friend["mode"] = "off"; v = Viewer(s, s.ids()["One"], 45, f"{D}/2.ts"); w = Viewer(s, s.ids()["Only"], 30, f"{D}/3.ts"); v.join(); w.join(); more = [l for l in log().splitlines() if "instead of the shared" in l]
             x = seen_of(f"{D}/2.ts", 42); y = seen_of(f"{D}/3.ts", 27); check(x == ([1920], 0, [], []) and y == x and any("One:" in l and "503" in l or "One:" in l and "taking" not in l for l in more), "without its server something of the user's own is on, or a card", (x, y, more))
@@ -256,6 +261,8 @@ try:
         # All kinds at once, over the change from one film to the next.
         n = s.ids(); v = [Viewer(s, n[k], 20, f"{D}/{j}.ts") for j, k in enumerate(["Sitcoms", "Space", "Long one"])]
         check(wait(lambda: all((c := json.loads(s.get("/api/state/" + n[k][9:-3])[1])["carries"]) and c[-1]["what"][-1] == "Plex" for k in ("Sitcoms", "Space", "Long one")), 12), "a badge says that it's from Plex")
+        links = lambda: json.loads(s.get("/api/connections")[1]); do("check"); check(wait(lambda: links()["servers"][0]["answer"] and not links()["busy"], 10), "its server is asked whether it's there"); x = links()
+        check(len(x["servers"]) == 1 and x["servers"][0]["id"] == "" and x["servers"][0]["answer"]["why"] == "" and sorted(p["channel"] for p in x["servers"][0]["plays"]) == ["Long one", "Sitcoms", "Space"] and all(p["title"] for p in x["servers"][0]["plays"]) and TOKEN not in json.dumps(x) and P not in json.dumps(x), "the list of connections says what plays from it", x)
         job = json.dumps({"folder": f"{D}/tv-data", "id": ids[2], "port": s.port, "ahead_ms": 1000, "plex": {"base": P, "token": TOKEN}})
         peek = subprocess.Popen([HEPARIN, "_peek"], stdin=subprocess.PIPE, stdout=subprocess.PIPE); peek.stdin.write(job.encode()); peek.stdin.close(); some = peek.stdout.read(8 + 312 * 176 * 3 // 2)
         check(len(some) == 82376 and len(set(some[8:8 + 312 * 176])) > 20, "the guide gets its small picture"); peek.stdout.close(); peek.wait(10)

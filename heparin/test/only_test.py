@@ -23,6 +23,11 @@ with ThreadPoolExecutor(4) as p: list(p.map(film, FILES.items()))
 # Plex has the same ones in another place, as numbers.
 # FFmpeg can't make VC-1, so the test of the films does, as copies of Blu-rays have it.
 VC1 = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../films/test/vc1_test.py"))
+def xvid(path):
+    """A film as Xvid left it in old files, which only name it by four letters."""
+    x = VC1.replace("vc1_test", "xvid_test"); code = open(x).read(); m = {"__file__": x, "__name__": "xvid"}; exec(compile(code[:code.index("def one(")], x, "exec"), m); shutil.rmtree(m["D"], ignore_errors=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25", "-frames:v", "500", "-c:v", "mpeg4", "-bf", "2", "-q:v", "5", "-f", "m4v", path + ".m4v"], check=True)
+    parts = m["pictures"](open(path + ".m4v", "rb").read()); os.remove(path + ".m4v"); m["COUNT"] = len(parts); m["mkv"](path, parts, range(len(parts)), b"XVID", b"")
 def vc1(path):
     code = open(VC1).read(); m = {"__file__": VC1, "__name__": "vc1"}; exec(compile(code[:code.index("def one(")], VC1, "exec"), m); shutil.rmtree(m["D"], ignore_errors=True)
     p, k = m["packets"](open(os.path.join(os.path.dirname(VC1), "../../angiogram/test/vc1/whole8.vc1"), "rb").read()); m["mkv"](path, p, k, True, False)
@@ -104,6 +109,8 @@ try:
     os.makedirs(D + "/disc"); vc1(D + "/disc/Disc.mkv"); shutil.copy(F + "/New.mkv", D + "/disc/New.mkv"); settings(folders=[{**one, "path": D + "/disc", "kinds": ["VC-1"]}]); r = shows(0, ["Disc.mkv"])
     check(r[0] and r[1]["apart"] == 1, "a file in VC-1 is known as that", r[1:])
     v_ = Viewer(s, s.ids()["Test"], 5, D + "/v.ts"); v_.join(); check(os.path.getsize(D + "/v.ts") > 20000, "and shown", os.path.getsize(D + "/v.ts"))
+    os.makedirs(D + "/old"); xvid(D + "/old/Old one.mkv"); settings(folders=[{**one, "path": D + "/old", "kinds": ["MPEG-4"]}]); r = shows(0, ["Old one.mkv"]); check(r[0], "a file from an old Xvid film is known as MPEG-4", r[1:])
+    v_ = Viewer(s, s.ids()["Test"], 8, D + "/v.ts"); time.sleep(6); x = json.loads(s.get("/api/state/" + got()["own"][0])[1])["carries"]; v_.join(); check(x and x[-1]["what"] == ["480p", "MPEG-4", "Folder"] and os.path.getsize(D + "/v.ts") > 20000, "and shown, too", x)
 
     # A plan from before says nothing about kinds, and a damaged file can't.
     settings(folders=[one]); shows(0, names("")); path = f"{D}/tv-data/{got()['own'][0]}.json"; s.p.terminate(); s.p.wait(20)

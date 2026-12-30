@@ -375,10 +375,15 @@ priv fn track(d: [u8]) -> Track {
     if t.codec == "V_MS/VFW/FOURCC" && t.setup.len() >= 40 {
         // As old Windows files have it: 40 bytes about the pictures, with four letters for the codec, and then what that needs.
         let name = korotkoff.tags.clean(std.text.from_utf8_lossy(t.setup[16..20]))
-        t.codec = if name == "WVC1" { "V_VC1" } else { name }
+        t.codec = if name == "WVC1" { "V_VC1" } else if is_old_mpeg4(name) { "V_MPEG4/ISO/ASP" } else { name }
         t.setup = t.setup[40..].to_vec()
     }
     t
+}
+
+/// Whether four letters in a file of the old kind are for MPEG-4, as everyone who made such films had their own. DivX 3 (`DIV3`) isn't.
+pub fn is_old_mpeg4(name: str) -> bool {
+    match std.text.ascii_lower_str(name) { "xvid" | "divx" | "dx50" | "fmp4" | "mp4v" | "mp4s" | "m4s2" | "3iv2" | "rmp4" | "sedg" | "wv1f" => true, _ => false }
 }
 
 /// What was done to every packet.

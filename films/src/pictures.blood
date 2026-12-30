@@ -57,6 +57,33 @@ pub struct Pictures {
     /// The time in the file of the last packet, and of the last one whose picture wasn't between others.
     priv last: i64 = 0,
     priv turn: i64 = 0,
+    /// Reads the headers of MPEG-4, to know which pictures are empty.
+    priv mpeg4: Vec<angiogram.mpeg4.Decoder> = [],
+    /// Pictures of MPEG-4 that came in one packet with the one before them. They take the times of the packets after it.
+    priv packed: Vec<Vec<u8>> = [],
+    /// When the last packet came, and how long after the one before it.
+    priv came: i64 = 0,
+    priv gap: i64 = 0,
+}
+
+/// Takes a packet of MPEG-4 apart if it has more than one picture. What's in front of a picture stays with it.
+priv fn apart(d: [u8]) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    let from: u64 = 0
+    let at = std.bytes.find(d, 0, d.len(), [0, 0, 1, 0xb6])
+    while at < d.len() {
+        let next = std.bytes.find(d, at + 4, d.len(), [0, 0, 1, 0xb6])
+        out.push(d[from..next].to_vec())
+        from = next
+        at = next
+    }
+    out
+}
+
+/// Whether the picture in a packet of MPEG-4 is between two others, and is shown before the one that came last.
+priv fn is_between(d: [u8]) -> bool {
+    let at = std.bytes.find(d, 0, d.len(), [0, 0, 1, 0xb6])
+    at + 4 < d.len() && d[at + 4] >> 6 == 2
 }
 
 priv fn first<T>(mut v: Vec<T>) -> Option<T> { try { .Some(v.remove(0)?) } catch { std.NotFound {} => .None } }
@@ -105,7 +132,7 @@ pub fn open(path: str) -> Pictures needs { std.sys.Fs, angiogram.Chip } fails { 
             if p.h265.is_wide() || angiogram.h265.needs_shades(curve, matrix) { p.kind = .H265 }
         },
         "V_MPEG2" => { p.heads.push_bytes(t.setup); p.codec = .Mpeg2 },
-        "V_MPEG4/ISO/ASP" => { p.heads.push_bytes(t.setup); p.codec = .Mpeg4 },
+        "V_MPEG4/ISO/ASP" => { p.heads.push_bytes(t.setup); p.codec = .Mpeg4; let d: angiogram.mpeg4.Decoder = angiogram.mpeg4.decoder(); d.header(t.setup); p.mpeg4 = [d] },
         "V_VC1" => { p.heads.push_bytes(t.setup); p.codec = .Vc1 },
         "V_VP8" => { p.codec = .Vp8; p.kind = .Either },
         "V_VP9" => { p.codec = .Vp9; p.kind = .Either },
@@ -132,7 +159,17 @@ pub fn Pictures.close(move p: Pictures) needs { angiogram.Chip } {
 /// The next packet, or nothing at the end.
 priv fn Pictures.read(mut p: Pictures) -> Option<Packet> needs { std.sys.Fs } {
     let data: Vec<u8> = []
-    let .Some(at) = p.reader.next(p.track, mut data) else { return .None }
+    let .Some(at) = p.reader.next(p.track, mut data) else { return if first(mut p.packed) is .Some(d) { .Some(Packet { data: d, at: p.came + p.gap }) } else { .None } }
+    if p.codec == .Mpeg4 {
+        // DivX can put a picture and the one that's shown before it in one packet. Later an empty one makes up for it.
+        let parts = apart(data)
+        if parts.len() > 1 || !p.packed.is_empty() {
+            for d in parts { if p.mpeg4[0].count_in(d) > 0 && p.packed.len() < 8 { p.packed.push(d.clone()) } }
+            if first(mut p.packed) is .Some(d) { data = d }
+        }
+        if at > p.came { p.gap = at - p.came }
+        p.came = at
+    }
     .Some(Packet { data, at })
 }
 
@@ -166,14 +203,15 @@ pub fn Pictures.seek(mut p: Pictures, to: i64) needs { std.sys.Fs, angiogram.Chi
     let at = std.num.max(to, 0).to_u64()
     let step: u64 = 2_000_000_000
     loop {
+        p.packed.clear()
         p.reader.seek(p.track, at)
         let first: Option<Packet> = .None
         loop {
             let .Some(q) = p.read() else { break }
             if p.is_key(q.data) { first = .Some(q); break }
         }
-        // With VC-1, it can be shown some pictures later than the file says.
-        let slack: i64 = if p.codec == .Vc1 { 1_000_000_000 } else { 0 }
+        // With VC-1 and MPEG-4, it can be shown some pictures later than the file says.
+        let slack: i64 = if p.codec == .Vc1 || p.codec == .Mpeg4 { 1_000_000_000 } else { 0 }
         let good = if first is .Some(q) { q.at + slack <= to } else { false }
         if at == 0 || good {
             if first is .Some(q) { p.ahead.push(q) } else { p.over = true }
@@ -234,16 +272,18 @@ priv fn pair(u: [u8], v: [u8], mut out: [u8]) {
     for i in 0..n { out[i * 2] = u[i]; out[i * 2 + 1] = v[i] }
 }
 
-/// When the picture in a packet of VC-1 is shown. Many files only have the times in the order that packets are decoded in,
+priv fn Pictures.is_between(p: Pictures, d: [u8]) -> bool { if p.codec == .Vc1 { angiogram.vc1.is_between(d, p.heads) } else { is_between(d) } }
+
+/// When the picture in a packet of VC-1 or MPEG-4 is shown. Many files only have the times in the order that packets are decoded in,
 /// so those that are shown later than they come need the time of a packet further on.
 priv fn Pictures.shown_at(mut p: Pictures, q: Packet) -> i64 {
     let before = p.last
     p.last = q.at
-    if angiogram.vc1.is_between(q.data, p.heads) { return if q.at < p.turn { q.at } else { before } }
+    if p.is_between(q.data) { return if q.at < p.turn { q.at } else { before } }
     p.turn = q.at
     let at = q.at
     for a in p.ahead {
-        if !angiogram.vc1.is_between(a.data, p.heads) { break }
+        if !p.is_between(a.data) { break }
         // Here the file has the times that they're shown at.
         if a.at < q.at { return q.at }
         at = a.at
@@ -253,7 +293,7 @@ priv fn Pictures.shown_at(mut p: Pictures, q: Packet) -> i64 {
 
 priv fn Pictures.step_chip(mut p: Pictures, next: Option<Packet>) needs { angiogram.Chip } {
     if next is .Some(q) {
-        let at = ticks(if p.codec == .Vc1 { p.shown_at(q) } else { q.at })
+        let at = ticks(if p.codec == .Vc1 || p.codec == .Mpeg4 { p.shown_at(q) } else { q.at })
         // Nothing that comes later is shown before this.
         let safe = ticks(q.at)
         for a in p.ahead { safe = std.num.min(safe, ticks(a.at)) }

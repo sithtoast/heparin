@@ -236,6 +236,8 @@ Under **Where to look**, press **Sign in with Plex** and say yes on Plex's own p
 - **Looking into the files** goes on while the channel is on already, as Plex says how long each one is. What turns out not to work is left out then. **My channels** says why, and how many. When Plex is slow or away, that's never held against a file.
 - **When Plex is away** for a few seconds, nobody notices, as the next part of a film is fetched ahead. After that the channel says so, and the film comes back where it would be by then.
 
+**Plex connections**, on the same page, lists your own server and those of others that you use: whether each answers, and what's playing from it on which channel. They're asked when the page opens and with **Check again**, and not in between. It's only about what Heparin plays, not about others who watch from those servers.
+
 `src/plex.blood` signs in and reads the files.
 
 #### Shared libraries

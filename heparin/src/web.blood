@@ -418,6 +418,14 @@ pub const MINE: str = r##"<!DOCTYPE html>
       <div id="folders"></div>
       </div>
     </section>
+    <section class="win" id="links" aria-labelledby="linkshead" hidden>
+      <div class="wbar"><h2 id="linkshead">Plex connections</h2></div>
+      <div class="wbody">
+      <p>The Plex servers that your channels use, and what's playing from each right now.</p>
+      <ul class="lenders" id="linklist" aria-labelledby="linkshead" aria-live="polite"></ul>
+      <div class="buttons"><button type="button" id="relink">Check again</button></div>
+      </div>
+    </section>
     <section class="win" aria-labelledby="ideashead">
       <div class="wbar"><h2 id="ideashead">Suggestions</h2></div>
       <div class="wbody">
@@ -3114,7 +3122,7 @@ async function load() {
   const at = /^#channel=(\d+)$/.exec(location.hash), card = at && folders().find(c => c.number === +at[1]);
   if (card) { history.replaceState(null, "", "/mine"); card.open(true); card.scrollIntoView({ block: "start" }); }
   $("sources").open = !kept.library.length && !kept.plex && !kept.shared.length;
-  follow(); ideas(true);
+  follow(); ideas(true); links(true);
   // Someone may have loaded this page again while signing in.
   if (!signing) try { const s = await get("/api/plex"); signing = s; heard(); if (s.busy) $("sources").open = true; } catch { /* Then it isn't shown. */ }
 }
@@ -3153,6 +3161,26 @@ async function seek() {
   $("seek").disabled = true;
   try { const r = await fetch("/api/ideas", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); if (!r.ok) throw new Error(); } catch { $("sought").textContent = "That didn't work. Try again."; $("seek").disabled = false; return; }
   ideas();
+}
+
+/** The Plex servers in use. They're only asked when the page opens or someone presses the button; what's playing the program knows by itself. */
+async function links(ask) {
+  clearTimeout(links.timer);
+  let wait = 5000;
+  try {
+    if (ask) await fetch("/api/plex", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ what: "check" }) });
+    if (!document.hidden || ask) { const s = await get("/api/connections"); if (s.busy) wait = 500; if (text(s) !== links.was) { links.was = text(s); drawLinks(s); } }
+  } catch { /* It's tried again. */ }
+  links.timer = setTimeout(links, wait);
+}
+function drawLinks(s) {
+  $("links").hidden = !s.servers.length; $("relink").disabled = s.busy;
+  $("linklist").replaceChildren(...s.servers.map(x => {
+    const a = x.answer, plays = x.plays.map(p => p.title ? `Playing ${p.title} on ${p.channel}.` : `Getting something ready for ${p.channel}.`);
+    return make("li", {}, make("strong", { text: x.id ? `${x.name}${x.by ? `, shared by ${x.by}` : ""}` : "Your own Plex server" }),
+      make("p", { class: a && a.why && "wrong", text: a ? a.why ? `It doesn't work right now: ${a.why}.` : `It answers, in ${a.ms < 1000 ? `${a.ms} ms` : `${(a.ms / 1000).toFixed(1)} s`}.` : s.busy ? "Asking it\u2026" : "Not asked yet." }),
+      ...(plays.length ? plays : ["Nothing is playing from it."]).map(t => make("p", { text: t })));
+  }));
 }
 
 /** How signing in to Plex goes. The program does it, and this page only shows it. */
@@ -3221,6 +3249,7 @@ async function heard() {
     const got = await get("/api/settings");
     mark = got.mark; kept = { ...kept, plex: got.settings.plex, plex_token: got.settings.plex_token, shared: got.settings.shared };
     $("plex").value = kept.plex; $("plex_token").value = kept.plex_token;
+    links(true);
   } catch { return; }
   changed(); drawPlex(); ideas();
   if (kept.plex || kept.shared.length) $("sources").open = true;
@@ -3243,6 +3272,7 @@ $("week").addEventListener("click", () => { view = "week"; draw(); });
 $("replaced").addEventListener("click", () => { view = "replaced"; draw(); });
 $("moreideas").addEventListener("click", () => { shownIdeas += 24; drawIdeas(); });
 $("seek").addEventListener("click", seek);
+$("relink").addEventListener("click", () => links(true));
 $("signin").addEventListener("click", () => { page = window.open("", "_blank"); if (page) page.opener = null; plexDo({ what: "sign" }); });
 $("signstop").addEventListener("click", () => plexDo({ what: "stop" }));
 $("forget").addEventListener("click", () => plexDo({ what: "forget" }));

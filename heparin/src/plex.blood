@@ -102,6 +102,12 @@ pub fn source(path: str, shared: Vec<Key>) -> str {
     for k in shared { if k.who != "" && path.starts_with("$START/${k.server}/") { return "Shared by ${heparin.log.clean(k.who, 24).trim()}" } }
     "Shared"
 }
+/// Which server a file is read from: nothing for a folder, `plex` for the user's own, or else what stands for a library of a friend.
+pub fn server_of(path: str) -> str {
+    if !is_far(path) { return "" }
+    if apart(path) is .Some((server, _)) { if server != "" { return server.clone() } }
+    "plex"
+}
 /// Where a file is, by what the server calls it.
 pub fn part_of(server: str, at: str) -> str { if server == "" { "$START$at" } else { "$START/$server$at" } }
 
@@ -201,8 +207,8 @@ pub fn Door.pictures(d: Door, all: Vec<(str, str)>) needs { std.sys.Process } {
 fn header(name: str, value: str) -> str { "header = \"$name: $value\"\n" }
 
 /// Asks the server for something in JSON.
-pub fn Door.ask(d: Door, path: str) -> str needs { std.sys.Process } fails { Refused } {
-    let s = try { fetch("${d.base}$path", "compressed\n${header("X-Plex-Token", d.token)}${header("X-Plex-Client-Identifier", "heparin")}${header("Accept", "application/json")}", 5, 120, 300000000)? } catch { Refused { why } => fail Refused { why: "Plex can't be reached: $why" } }
+pub fn Door.ask(d: Door, path: str, patience: u64 = 120) -> str needs { std.sys.Process } fails { Refused } {
+    let s = try { fetch("${d.base}$path", "compressed\n${header("X-Plex-Token", d.token)}${header("X-Plex-Client-Identifier", "heparin")}${header("Accept", "application/json")}", 5, patience, 300000000)? } catch { Refused { why } => fail Refused { why: "Plex can't be reached: $why" } }
     match s.status {
         200 => try { s.body.to_str()? } catch { _ => fail Refused { why: "Plex gave an answer that Heparin can't read" } },
         401 | 403 => fail Refused { why: "Plex doesn't accept the token" },
@@ -702,6 +708,21 @@ pub fn libraries(server: Server) needs { std.sys.Process, std.sys.Stdio } {
     tell(News { servers: [s], done: true })
 }
 
+/// A server to ask whether it's there, and what came of that. The user's own has no `id`.
+@derive(std.Json)
+pub struct Asked { id: str = "", base: str = "", token: str = "" }
+@derive(std.Json)
+pub struct Answer { id: str = "", base: str = "", why: str = "", ms: u64 = 0 }
+
+/// Asks each of them once, in the smallest way that also shows whether they still let this program in.
+pub fn check(all: Vec<Asked>) needs { std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    for a in all {
+        let begun = std.sys.Clock.now()
+        let why = try { let _ = Door { base: a.base.clone(), token: a.token.clone() }.ask("/library/sections", 10)?; "" } catch { Refused { why } => why }
+        std.sys.Stdio.write_out("${std.json.encode(Answer { id: a.id.clone(), base: a.base.clone(), why, ms: (std.sys.Clock.now() - begun) / 1000000 })}\n") ?? ()
+    }
+}
+
 /// Signs in, for as long as the user takes to say yes on Plex's page, and finds the user's servers. `home` is Plex.
 pub fn sign(known: Known, home: str, version: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Random } {
     let me = own_name(known.folder)
@@ -779,6 +800,7 @@ test "paths on Plex" {
 test "where a film comes from" {
     let all: Vec<Key> = [Key { server: "ffff2222-1", door: Door {}, who: "anna" }, Key { server: "ffff2222-12", door: Door {}, who: "ben" }, Key { server: "a-1", door: Door {} }]
     assert source("/films/a.mkv", all) == "Folder" && source(part_of("", "/library/parts/1/2/file.mkv"), all) == "Plex" && source(part_of("ffff2222-1", "/library/parts/1/2/file.mkv"), all) == "Shared by anna"
+    assert server_of("/films/a.mkv") == "" && server_of(part_of("", "/library/parts/1/2/file.mkv")) == "plex" && server_of(part_of("ffff2222-1", "/library/parts/1/2/file.mkv")) == "ffff2222-1"
     assert source(part_of("ffff2222-12", "/library/parts/1"), all) == "Shared by ben" && source(part_of("a-1", "/library/parts/1"), all) == "Shared" && source(part_of("b-1", "/library/parts/1"), all) == "Shared"
     let old: Vec<Friend> = [Friend { id: "ffff", name: "x", base: "http://a", token: "t", libraries: [Shelf { key: "1" }] }]
     let new = old.clone()

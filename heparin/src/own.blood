@@ -26,6 +26,8 @@ const EARLY: i64 = 60
 /// The same if it's a part of the one that's on, as only so much of one file is kept.
 const EARLY_SAME: i64 = 12
 const WAIT: u64 = 12000
+/// How long a round of that takes, in ms. It has three pictures: a new one, and two that stay for `STAYS` each.
+const ROUND: u64 = 480
 const IDLE: i64 = 600
 
 @derive(std.Json)
@@ -75,11 +77,17 @@ struct Out {
     coming: Vec<heparin.folders.Airing> = [],
     /// The kinds of picture and sound of what's shown now, as last told.
     carries: Vec<str> = [],
+    /// Where that's read from, as last told.
+    reads: Reads = Reads {},
 }
 
 /// What kinds of picture and sound a channel has from a second on.
 @derive(std.Json)
 pub struct Carries { from: i64, what: Vec<str> }
+
+/// Which server a channel reads from, from a second on, and what. Without a title, it's still being got ready.
+@derive(std.Json, Eq)
+pub struct Reads { from: i64 = 0, server: str = "", title: str = "" }
 
 /// What a film is made of, in the short words that `relay.kind` has for channels, too.
 fn labels(p: films.pictures.Pictures, v: films.voice.Voice, source: str) -> Vec<str> {
@@ -93,7 +101,11 @@ fn labels(p: films.pictures.Pictures, v: films.voice.Voice, source: str) -> Vec<
 }
 
 /// Tells the program that started this one what's shown from `at` on.
-fn Out.tell(mut o: Out, at: i64, what: Vec<str>) needs { std.sys.Stdio } {
+fn Out.tell(mut o: Out, at: i64, what: Vec<str>, server: str = "", title: str = "") needs { std.sys.Stdio } {
+    if server != o.reads.server || title != o.reads.title {
+        o.reads = Reads { from: (o.wall + at / 90) / 1000, server: server.clone(), title: title.clone() }
+        std.sys.Stdio.write_out("reads ${std.json.encode(o.reads)}\n") ?? ()
+    }
     if what == o.carries { return }
     o.carries = what.clone()
     std.sys.Stdio.write_out("carries ${std.json.encode(Carries { from: (o.wall + at / 90) / 1000, what: what.clone() })}\n") ?? ()
@@ -169,15 +181,16 @@ fn Out.expect(mut o: Out, path: str, from: i64, name: str, lines: [str], mut enc
     let shown = false
     heparin.plex.Far.prepare(path, from)
     while !o.over {
-        // The card goes out only as fast as it's shown, so that the film can begin as soon as it's there.
-        let step = std.sys.Clock.now() + 700 * MS
+        // The card goes out only as fast as it's shown, so that the film can begin as soon as it's there. Each round gives a little more
+        // than it takes, or players would run dry.
+        let step = std.sys.Clock.now() + ROUND * MS
         while std.sys.Clock.now() < step { if heparin.plex.Far.ready(path) is .Some(why) { return why }; std.sys.Clock.sleep(std.time.millis(10)) }
         if std.sys.Clock.now() > until { let why = heparin.plex.Far.answer(path); return if why == "" { "it takes too long" } else { why } }
         if !shown { o.pixels = card(name, lines) }
         let at = std.num.max(o.at + CLOSE, 0)
-        o.tell(at, [])
+        o.tell(at, [], heparin.plex.server_of(path))
         o.give(at, mut silent, !shown, mut encoder, mut maker, to)?
-        o.stay(at + 63000, mut silent, mut encoder, mut maker, to)?
+        o.stay(at + STAYS * 2 + CLOSE * 2, mut silent, mut encoder, mut maker, to)?
         shown = true
     }
     ""
@@ -235,7 +248,7 @@ fn Out.film(mut o: Out, a: heparin.folders.Airing, path: str, mut encoder: angio
         if at >= stop { break }
         if at < o.at + CLOSE { continue }
         o.stay(at, mut voice, mut encoder, mut maker, to)?
-        if !any { o.tell(at, labels(p, voice[0], if a.kind == "extra" { "" } else { heparin.plex.source(path, o.shared) })); o.tell_missed(at) }
+        if !any { o.tell(at, labels(p, voice[0], if a.kind == "extra" { "" } else { heparin.plex.source(path, o.shared) }), heparin.plex.server_of(path), if a.episode == "" { a.title.clone() } else { "${a.title}, ${a.episode}" }); o.tell_missed(at) }
         fit.show(s, mut o.pixels)
         if o.logo.len() > 0 && a.kind != "extra" { o.logo[0].on(mut o.pixels, WIDE, HIGH, WIDE - EDGE - o.logo[0].w, HIGH - EDGE - o.logo[0].h) }
         o.give(at, mut voice, !any, mut encoder, mut maker, to)?
