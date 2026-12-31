@@ -19,14 +19,15 @@ In `package.blood`, with `.Fs` as the permission to read files:
 Dep { name: "cannula", source: .Git { url: "https://github.com/sithtoast/cannula", tag: "v0.1.0" }, caps: [.Fs] }
 ```
 
-Then:
+`blood pkg lock` fetches it, and has to run once before the first build. Then:
 
 ```blood
 let f = cannula.open("film.mkv")?
-for t in f.tracks { std.sys.Stdio.println("${t.number}: ${t.codec}") }
+for t in f.tracks { std.sys.Stdio.write_out("${t.number}: ${t.codec}\n")? }
 
 let packet: Vec<u8> = []
-while f.next(f.tracks[0].number, mut packet) is .Some(at) { /* `at` is in billionths of a second */ }
+// `at` is in billionths of a second.
+while f.next(f.tracks[0].number, mut packet) is .Some(at) { std.sys.Stdio.write_out("$at: ${packet.len()} bytes\n")? }
 ```
 
 - `open` goes by what's in the file, not by its name. The film says how long it is (`length`), what it's called (`title`, `artist`), and what `tracks` it has.
