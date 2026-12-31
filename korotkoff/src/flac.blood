@@ -24,6 +24,12 @@ pub struct Decoder {
     pub pos: u64 = 0,
     /// How many damaged frames were left out.
     pub bad: u64 = 0,
+    /// The sum (MD5) of all sound that the file says it has.
+    priv want: Option<[u8; 16]> = .None,
+    /// That of the sound so far, while it's asked for, and room to make bytes of samples.
+    priv sum: Option<korotkoff.md5.Sum> = .None,
+    priv raw: Vec<u8> = [],
+    priv ended: bool = false,
 }
 
 /// What a frame's header says.
@@ -70,6 +76,7 @@ pub fn open(d: [u8]) -> Decoder fails { korotkoff.pcm.Error } {
     let info: korotkoff.pcm.Info = korotkoff.pcm.Info { kind: "FLAC", format: korotkoff.pcm.Format { rate: 0, channels: 0 } }
     let block: u64 = 0
     let points: Vec<(u64, u64)> = []
+    let want: Option<[u8; 16]> = .None
     let audio: u64 = loop (at: u64 = 4) {
         if at + 4 > d.len() { fail korotkoff.pcm.Error { why: "it's cut off before the sound starts" } }
         let kind: u8 = d[at] & 127
@@ -85,6 +92,11 @@ pub fn open(d: [u8]) -> Decoder fails { korotkoff.pcm.Error } {
             info.format.channels = ((packed >> 41) & 7).to_u32() + 1
             info.bits = ((packed >> 36) & 31).to_u32() + 1
             info.frames = packed & 0xf_ffff_ffff
+            // All zeros mean that whoever made it didn't say.
+            let sum: [u8; 16] = [0; 16]
+            let some: u8 = 0
+            for i in 0..16u64 { sum[i] = body[18 + i]; some |= sum[i] }
+            want = if some != 0 { .Some(sum) } else { .None }
         }
         if kind == 3 {
             for k in 0..len / 18 {
@@ -103,7 +115,7 @@ pub fn open(d: [u8]) -> Decoder fails { korotkoff.pcm.Error } {
     if info.frames > 0 { info.kbps = ((d.len() - audio).to_f64() * 8.0 / info.seconds() / 1000.0).to_u32() }
     let work: Vec<Vec<i32>> = []
     for _ in 0..info.format.channels { work.push([]) }
-    Decoder { info, audio, at: audio, block, points, work, coef: std.Vec.filled(32, 0i32) }
+    Decoder { info, audio, at: audio, block, points, work, coef: std.Vec.filled(32, 0i32), want }
 }
 
 /// Reads the frame header at byte `at`, if there's a sound one that fits this file.
@@ -179,7 +191,7 @@ pub fn Decoder.next_exact(mut f: Decoder, d: [u8], mut out: Vec<i32>) -> u64 {
 /// Decodes the next frame into `work`. Answers what it is, and how much of its start to leave out.
 priv fn Decoder.step(mut f: Decoder, d: [u8]) -> Option<(Head, u64)> {
     loop {
-        let .Some(found) = find(f, d, f.at, d.len()) else { f.at = d.len(); return .None }
+        let .Some(found) = find(f, d, f.at, d.len()) else { f.at = d.len(); f.ended = true; return .None }
         let (h, at) = found
         if at != f.at { f.bad += 1 }
         let end: u64 = f.frame(d, h, at)
@@ -194,8 +206,41 @@ priv fn Decoder.step(mut f: Decoder, d: [u8]) -> Option<(Head, u64)> {
         let skip: u64 = if h.pos < f.from { f.from - h.pos } else { 0 }
         f.pos = h.pos + h.block
         f.from = f.pos
+        f.add(h, skip)
         return .Some((h, skip))
     }
+}
+
+/// Sums up the sound from now on, to see at the end whether it's what the file was made from. Each frame has a checksum of its own,
+/// so this is for what those can't show, such as frames that are missing. It takes some time, so it's only done when asked for.
+/// Call it before the first sound, or after a jump to 0. Answers false if the file has no sum, or if it's too late.
+pub fn Decoder.sum_up(mut f: Decoder) -> bool {
+    if f.want.is_none() || f.at != f.audio || f.from != 0 { return false }
+    f.sum = .Some(korotkoff.md5.Sum.new())
+    true
+}
+
+/// Whether all sound was what the file was made from. That's only known at the end, after `sum_up`, and if there was no jump since.
+pub fn Decoder.sum_fits(f: Decoder) -> Option<bool> {
+    if !f.ended { return .None }
+    let .Some(want) = f.want else { return .None }
+    let .Some(sum) = f.sum else { return .None }
+    .Some(sum.done() == want)
+}
+
+priv fn Decoder.add(mut f: Decoder, h: Head, skip: u64) {
+    let .Some(sum) = move std.mem.replace(mut f.sum, .None) else { return }
+    f.raw.clear()
+    let each: u32 = (h.bits + 7) / 8
+    for i in skip..h.block { for c in 0..h.channels.to_u64() { push_sample(mut f.raw, f.work[c][i], each) } }
+    sum.feed(f.raw)
+    f.sum = .Some(sum)
+}
+
+/// A sample as FLAC's sum wants it: in whole bytes, with the lowest first.
+priv fn push_sample(mut out: Vec<u8>, x: i32, each: u32) {
+    let v: u32 = x.to_u32()
+    match each { 1 => out.push((v & 255).to_u8()), 2 => out.push_u16_le((v & 0xffff).to_u16()), 3 => out.push_u24_le(v & 0xff_ffff), _ => out.push_u32_le(v) }
 }
 
 priv fn Decoder.give(f: Decoder, h: Head, skip: u64, mut out: Vec<f32>) {
@@ -468,6 +513,8 @@ pub fn Decoder.seek(mut f: Decoder, d: [u8], frame: u64) {
     f.at = low
     f.from = frame
     f.pos = frame
+    f.ended = false
+    f.sum = .None
 }
 
 /// Decodes one frame that came by itself, as in a film, and adds its sound to `out`. Answers how much that is.

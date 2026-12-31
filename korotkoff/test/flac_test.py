@@ -42,7 +42,7 @@ def one(job):
         if bits == 8: want = bytes(b ^ 128 for b in want)
         for k in "12":
             o = run(DECODE, f"{f}.{k}.flac", f + ".wav"); w = open(f + ".wav", "rb").read()[44:][:len(want)] if not o.returncode else b""
-            if w != want or b" 0 damaged" not in o.stdout: bad.append(f"{name}: decoded from file {k} it's different, {o.stdout} {o.stderr[:200]}")
+            if w != want or b" 0 damaged, its sum (MD5) fits" not in o.stdout: bad.append(f"{name}: decoded from file {k} it's different, {o.stdout} {o.stderr[:200]}")
         if bits in (16, 24, 32):
             o = run("ffmpeg", "-v", "warning", "-xerror", "-i", f + ".2.flac", "-f", f"s{bits}le", "-c:a", f"pcm_s{bits}le", "-")
             if o.stdout != raw: bad.append(f"{name}: FFmpeg {o.stderr[:200]}")

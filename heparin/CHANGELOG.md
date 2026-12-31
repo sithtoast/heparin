@@ -2,6 +2,10 @@
 
 What's new in each version of Heparin and its app, newest first. Both have the same number.
 
+## 0.37.2 (2026-12-30)
+
+- Korotkoff can check a FLAC file's sound against the sum in it. Heparin doesn't use that yet, so nothing changes for you.
+
 ## 0.37.1 (2026-12-30)
 
 - Films of yours with FLAC sound of 32 bits play. Until now that was refused.

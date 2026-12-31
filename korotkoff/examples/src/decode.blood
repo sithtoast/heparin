@@ -71,12 +71,14 @@ fn run(from: str, to: str) needs { std.sys.Fs, std.sys.Stdio } fails { korotkoff
     let d: Vec<u8> = std.sys.Fs.read(from)?
     let sound: Vec<f32> = []
     let all: Vec<(u64, u64)> = packets(d)
+    let says: str = ""
     let (info, bad, out) = if !all.is_empty() {
         let (info, bad) = aac(d, all, mut sound)?
         let out = floats(sound, info.format)?
         (info, bad, out)
     } else {
         let s = korotkoff.open(d)?
+        let _ = s.sum_up()
         let out = if s.is_exact() {
             let exact: Vec<i32> = []
             while s.next_exact(mut exact)? > 0 {}
@@ -85,10 +87,11 @@ fn run(from: str, to: str) needs { std.sys.Fs, std.sys.Stdio } fails { korotkoff
             while s.next(mut sound) > 0 {}
             floats(sound, s.info.format)?
         }
+        says = match s.sum_fits() { .Some(true) => ", its sum (MD5) fits", .Some(false) => ", its sum (MD5) doesn't fit", .None => "" }
         (s.info.clone(), s.bad(), out)
     }
     std.sys.Fs.write_atomic(to, out)?
-    std.sys.Stdio.write_out("${info.kind}, ${info.format.rate} Hz, ${info.format.channels} channels, $bad damaged\n")?
+    std.sys.Stdio.write_out("${info.kind}, ${info.format.rate} Hz, ${info.format.channels} channels, $bad damaged$says\n")?
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {

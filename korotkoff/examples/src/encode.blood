@@ -40,9 +40,12 @@ fn run(from: str, to: str, bits: u32) needs { std.sys.Fs, std.sys.Stdio } fails 
     let d: Vec<u8> = std.sys.Fs.read(from)?
     let tags = korotkoff.tags.read(d)
     let s = korotkoff.open(d)?
+    let _ = s.sum_up()
     let out = if to.ends_with(".flac") { flac(mut s, tags)? } else { aac(mut s, bits)? }
     std.sys.Fs.write_atomic(to, out)?
     std.sys.Stdio.write_out("${s.info.format.rate} Hz, ${s.info.format.channels} channels, ${out.len()} bytes\n")?
+    // The new file gets a sum of its own, which would hide this.
+    if s.sum_fits() is .Some(false) { std.sys.Stdio.eprintln("its sound doesn't fit its sum (MD5): something in it is damaged or missing") }
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {

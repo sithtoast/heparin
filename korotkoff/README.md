@@ -34,6 +34,7 @@ while s.next(mut sound) > 0 {}
 - Sound comes as `f32` with the channels in turn, mostly from -1 to 1. `next` adds a piece to what's there and says how many frames that was, 0 at the end.
 - `seek` goes to a frame, and is exact.
 - `next_exact` gives the whole numbers that are in a file, as `i32` and `s.info.bits` wide. FLAC has them, and WAV without floats, which `is_exact` says. An `f32` holds up to 24 bits exactly, so this matters for 32, and for whoever wants to be sure.
+- `sum_up` and `sum_fits` tell whether a FLAC file's sound is what the file was made from. Most of them have a sum (MD5) of all their sound. Call `sum_up` before the first `next`, which answers false if there's no sum. Once `next` has answered 0, `sum_fits` has the answer. Damaged frames are found without this, but not those that are missing.
 
 `blood build korotkoff.examples.decode.main -o build/decode` makes a program that turns such files into WAV: `build/decode song.mp3 song.wav`. It takes AAC as radio stations send it (`.aac`) as well, to show how packets are decoded. Lossless files become WAV files of whole numbers, and the others floats.
 
@@ -133,7 +134,6 @@ Files are about as small as with `flac -8`, from 2% smaller to 0.3% larger over 
 - MP1, MP2 in "free format", and the extra channels that MPEG-2 can add to MP2: it plays the two that are for everyone.
 - Encode anything but FLAC, and AAC (Low Complexity) with one or two channels.
 - Tags of MP4 and M4A files, and those that some programs put at the end of MP3 files (APE).
-- Say whether a FLAC file's sound fits its sum (MD5). Each packet's own checksum is looked at.
 
 ## Tests
 

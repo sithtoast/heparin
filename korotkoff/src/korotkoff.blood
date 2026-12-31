@@ -81,6 +81,20 @@ pub fn Song.next_exact(mut s: Song, mut out: Vec<i32>) -> u64 fails { korotkoff.
     n
 }
 
+/// Sums up the sound from now on, to see at the end whether it's what the file was made from. Only FLAC files say that.
+/// Call it before the first sound, or after a jump to 0. Answers false if there's no sum in the file, or if it's too late.
+pub fn Song.sum_up(mut s: Song) -> bool {
+    let can: bool = false
+    match move std.mem.replace(mut s.d, .Away) {
+        .Flac { d } => { can = d.sum_up(); s.d = .Flac { d } },
+        other => s.d = other,
+    }
+    can
+}
+
+/// Whether all sound was what the file was made from. That's only known once `next` has answered 0, after `sum_up`, and if there was no jump since.
+pub fn Song.sum_fits(s: Song) -> Option<bool> { match s.d { .Flac { d } => d.sum_fits(), _ => .None } }
+
 /// Moves to `frame`, or to the end if that's sooner.
 pub fn Song.seek(mut s: Song, frame: u64) {
     match move std.mem.replace(mut s.d, .Away) {

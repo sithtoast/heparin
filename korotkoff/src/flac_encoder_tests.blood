@@ -24,10 +24,11 @@ test "FLAC of any depth comes back just the same" {
                 let x: Vec<i32> = sound(bits, channels, 5000 + bits.to_u64(), kind)
                 let file: Vec<u8> = korotkoff.flac.file(x, korotkoff.pcm.Format { rate: 44100, channels: channels.to_u32() }, bits, korotkoff.tags.Tags {})?
                 let s = korotkoff.open(file)?
+                assert s.sum_up()
                 assert s.info.bits == bits && s.info.frames == 5000 + bits.to_u64() && s.is_exact()
                 let out: Vec<i32> = []
                 while s.next_exact(mut out)? > 0 {}
-                assert s.bad() == 0 && out == x
+                assert s.bad() == 0 && out == x && s.sum_fits() == .Some(true)
             }
         }
     }
@@ -93,4 +94,41 @@ test "only files with whole numbers give them" {
     assert !s.is_exact() && refused
     let floats: Vec<f32> = []
     assert s.next(mut floats) == 1 && floats[0] == 1.0
+}
+
+priv fn all(mut s: korotkoff.Song) -> u64 {
+    let (n, out): (u64, Vec<f32>) = (0, [])
+    loop { let k: u64 = s.next(mut out); if k == 0 { return n }; n += k; out.clear() }
+}
+
+test "the sum tells what the checksums of frames can't" {
+    let x: Vec<i32> = sound(16, 2, 20000, 1)
+    let e = korotkoff.flac.encoder(44100, 2, 16)?
+    let packets: Vec<std.bytes.Bytes> = []
+    e.feed(x, mut packets)
+    e.finish(mut packets)
+    let head: Vec<u8> = e.start(korotkoff.tags.Tags {})?
+    // Without the third packet, and with all of them.
+    for leave in [2u64, 99] {
+        let file: Vec<u8> = head.clone()
+        for i in 0..packets.len() { if i != leave { file.push_bytes(packets[i]) } }
+        let s = korotkoff.open(file)?
+        assert s.sum_up() && s.sum_fits().is_none()
+        let n: u64 = all(mut s)
+        assert s.bad() == 0 && n == (if leave == 2 { 20000 - korotkoff.flac.BLOCK } else { 20000 }) && s.sum_fits() == .Some(leave != 2)
+        // After a jump it's not known, and it's too late to ask. From the start it works again.
+        s.seek(9000)
+        assert !s.sum_up() && all(mut s) > 0 && s.sum_fits().is_none()
+        s.seek(0)
+        assert s.sum_up() && all(mut s) == n && s.sum_fits() == .Some(leave != 2)
+        // It isn't known if nobody asks.
+        s.seek(0)
+        assert all(mut s) == n && s.sum_fits().is_none()
+    }
+    // A file that doesn't say, which has zeros there.
+    let file: Vec<u8> = head.clone()
+    for i in 26..42u64 { file[i] = 0 }
+    for p in packets { file.push_bytes(p) }
+    let s = korotkoff.open(file)?
+    assert !s.sum_up() && all(mut s) == 20000 && s.sum_fits().is_none()
 }
