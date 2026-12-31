@@ -1,5 +1,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
+/** Plex is said to manage about so many channels from one tuner. */
+const MOST_FOR_PLEX = 480;
 
 /** Makes an element. Text always goes in as text, never as HTML: names come from the provider. */
 function make(tag, about = {}, ...inside) {

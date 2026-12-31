@@ -480,6 +480,7 @@ button:not(.on) > .icon .on, button.on > .icon .off { display: none; }
 .guide.lacks { color: var(--warn); }
 .off .guide.lacks { color: var(--soft); }
 .tag { font-size: var(--small); color: var(--soft); white-space: nowrap; }
+#plexcount.wrong { color: var(--warn); font-weight: 600; }
 .none { padding: 18px 16px; color: var(--soft); }
 dialog { width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0; color: var(--text); }
 dialog::backdrop { background: rgb(0 0 0 / .5); }
@@ -525,7 +526,8 @@ fieldset p { color: var(--soft); font-size: var(--note); overflow-wrap: anywhere
   .manage input.number { width: 56px; }
   .manage .channel button { padding: 0 9px; }
 }
-@media (max-width: 480px) { .manage .logo { display: none; } }
+/* Without room for it, Plex's channels are chosen with the buttons above the list. */
+@media (max-width: 480px) { .manage .logo, .manage .channel button.plex { display: none; } }
 
 /* Settings */
 .settings { display: grid; gap: var(--gap); grid-template-columns: minmax(0, 1fr); }
@@ -575,6 +577,10 @@ fieldset p { color: var(--soft); font-size: var(--note); overflow-wrap: anywhere
 .settings #about { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 0; }
 .settings #about dt { font-weight: 700; }
 .settings #about dd { margin: 0; overflow-wrap: anywhere; font: var(--read); }
+.tuned { margin: 8px 0 0; display: grid; gap: 2px; }
+.tuned dt { font-weight: 700; }
+.tuned dd { margin: 0 0 8px; overflow-wrap: anywhere; }
+.tuned code { display: block; }
 @media (max-width: 480px) { .settings #about { grid-template-columns: minmax(0, 1fr); gap: 0; } .settings #about dd { margin-bottom: 8px; } }
 .save { position: sticky; bottom: 0; display: flex; gap: 8px; align-items: center; padding: 10px 12px max(10px, env(safe-area-inset-bottom)); }
 .save p { flex: 1; }

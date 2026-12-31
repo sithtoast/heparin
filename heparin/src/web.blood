@@ -122,7 +122,7 @@ pub const MANAGE: str = r##"<!DOCTYPE html>
     </div>
     <section class="win all">
     <div class="wbar"><h1>Channels</h1></div>
-    <div class="head"><p class="counts" id="counts"></p><span class="row"><button id="fromlist">Numbers from a list</button><button id="rename">Change names</button><button id="refresh">Read again</button></span></div>
+    <div class="head"><p class="counts"><span id="counts"></span><span id="plexcount" role="status"></span></p><span class="row"><button id="fromlist">Numbers from a list</button><button id="rename">Change names</button><button id="refresh">Read again</button></span></div>
     <div class="bar">
       <input id="search" type="search" placeholder="Search channels" aria-label="Search channels" autocomplete="off">
       <select id="group" aria-label="Group"></select>
@@ -139,6 +139,8 @@ pub const MANAGE: str = r##"<!DOCTYPE html>
       <span class="row" id="actions" hidden>
         <button id="hide">Hide</button>
         <button id="show">Show</button>
+        <button id="toplex" data-plex hidden>For Plex</button>
+        <button id="notplex" data-plex hidden>Not for Plex</button>
         <label>Number from <input id="from" type="number" min="1" value="1"></label>
         <button id="count">Number them</button>
       </span>
@@ -348,6 +350,18 @@ pub const SETTINGS: str = r##"<!DOCTYPE html>
       <label class="check"><input type="checkbox" id="manage"> Let them change channels and recordings</label>
       <p id="settingshelp">That covers the Channels and Recordings pages. Settings stay on this computer.</p>
       <button type="button" id="leave" hidden>Sign out in this browser</button>
+      </div>
+    </section>
+    <section class="win">
+      <div class="wbar"><h2>Live TV in Plex</h2></div>
+      <div class="wbody">
+      <label class="check"><input type="checkbox" id="tuner" aria-describedby="tunerhelp tunershows"> Act as a TV tuner for Plex</label>
+      <p id="tunerhelp">Plex takes live TV only from a tuner on the network, so Heparin acts like one. Watching and recording with it needs a Plex Pass. Heparin does both by itself, without Plex, whether this is on or off.</p>
+      <p id="tunershows">Everyone who can already watch here can then also open the list and the guide of the channels that you choose for Plex, and how many can be on at once. That needs no password, as Plex can't put one in. Settings, the log and your provider's addresses stay closed. Who may watch these channels in Plex is up to Plex, also away from home.</p>
+      <div id="tuned" hidden>
+        <p id="tunedcount" role="status"></p>
+        <dl class="tuned" id="tunedwhere"></dl>
+      </div>
       </div>
     </section>
     <details class="win">
@@ -1194,6 +1208,8 @@ function replacedSaid(s) {
 
 pub const COMMON_JS: str = r##""use strict";
 const $ = id => document.getElementById(id);
+/** Plex is said to manage about so many channels from one tuner. */
+const MOST_FOR_PLEX = 480;
 
 /** Makes an element. Text always goes in as text, never as HTML: names come from the provider. */
 function make(tag, about = {}, ...inside) {
@@ -2190,7 +2206,7 @@ document.addEventListener("keydown", e => {
 pub const MANAGE_JS: str = r##""use strict";
 let channels = [], byId = new Map(), soon = {}, stations = null, shown = [], names = [], hiddenGroups = new Set(), version = 0;
 const chosen = new Set();
-let setUp = true, sources = new Map();
+let setUp = true, tuner = false, sources = new Map();
 let last = -1, dragged = null;
 
 // The channels that a provider's list didn't have, until they're hidden or numbered by hand. This browser keeps them.
@@ -2227,6 +2243,7 @@ const list = new Rows($("list"), 56, c => {
     make("span", { class: "words" }, make("span", { class: "name", text: c.name }), make("span", { class: "on", text: [c.group, c.from && sources.get(c.from), c.was && `was ${c.was}`].filter(Boolean).join(" \u00b7 ") })),
     make("span", { class: "guide" + (c.guide ? "" : " lacks"), text: c.guide ? (on ? on[2] : c.hidden ? "" : "In the guide, nothing listed now") : "No guide" }),
     c.backups && make("span", { class: "tag", text: c.backups.length === 1 ? "1 backup" : `${c.backups.length} backups` }),
+    tuner && make("button", { class: "plex", "data-part": "plex", text: "Plex", title: c.plex ? "Plex gets it. Press to take it away" : "Press to give it to Plex", disabled: c.hidden, "aria-pressed": String(!!c.plex), "aria-label": `Plex gets ${c.name}`, onclick: () => change("/api/edit", { ids: [c.id], plex: !c.plex }) }),
     make("button", { "data-part": "hide", text: c.hidden ? "Show" : "Hide", "aria-label": `${c.hidden ? "Show" : "Hide"} ${c.name}`, onclick: () => change("/api/edit", { ids: [c.id], hidden: !c.hidden }) }),
     make("button", { "data-part": "edit", text: "Edit", "aria-label": `Edit ${c.name}`, onclick: () => open(c) }));
   row.firstChild.checked = chosen.has(c.id);
@@ -2260,7 +2277,7 @@ function tell() {
 function sift() {
   offer();
   const q = plain($("search").value.trim()), g = $("group").value, w = $("which").value, p = $("source").hidden ? "all" : $("source").value;
-  shown = channels.filter(c => (!g || c.group === g) && (p === "all" || (!c.id.startsWith("own-") && c.id !== "heparin-guide" && (c.from || "") === p)) && (w === "all" || (w === "hidden") === !!c.hidden) && (w !== "noguide" || !c.guide) && (w !== "missing" || missing.has(c.id)) && (!q || c.plain.includes(q) || c.number === q));
+  shown = channels.filter(c => (!g || c.group === g) && (p === "all" || (!c.id.startsWith("own-") && c.id !== "heparin-guide" && (c.from || "") === p)) && (w === "all" || (w === "hidden") === !!c.hidden) && (w !== "plex" || c.plex) && (w !== "notplex" || !c.plex) && (w !== "noguide" || !c.guide) && (w !== "missing" || missing.has(c.id)) && (!q || c.plain.includes(q) || c.number === q));
   // What can't be seen shouldn't be changed along with the rest.
   const there = new Set(shown.map(c => c.id));
   for (const id of chosen) if (!there.has(id)) chosen.delete(id);
@@ -2302,6 +2319,14 @@ async function load() {
   $("nback").hidden = !got.numbers_before; $("rback").hidden = !got.names_before;
   const notes = got.report.notes || [];
   $("notes").hidden = !notes.length; $("notes").replaceChildren(...notes.map(n => make("li", { text: n })));
+  tuner = got.tuner; for (const e of document.querySelectorAll("[data-plex]")) e.hidden = !tuner;
+  for (const [value, text] of [["plex", "For Plex"], ["notplex", "Shown, not for Plex"]]) {
+    const there = $("which").querySelector(`[value=${value}]`);
+    if (tuner && !there) $("which").append(make("option", { value, text })); else if (!tuner && there) there.remove();
+  }
+  const n = on.filter(c => c.plex).length;
+  $("plexcount").hidden = !tuner; $("plexcount").classList.toggle("wrong", n > MOST_FOR_PLEX);
+  $("plexcount").textContent = `, ${n ? n.toLocaleString() : "none"} for Plex` + (n > MOST_FOR_PLEX ? `. Plex is said to manage only about ${MOST_FOR_PLEX}` : "");
   showGroups(); sift();
   if (got.reading) { clearTimeout(load.timer); load.timer = setTimeout(async () => { await load(); shows(); }, 1500); }
   else { clearTimeout(shows.timer); shows.timer = setTimeout(shows, 3000); }
@@ -2558,6 +2583,12 @@ $("source").addEventListener("change", sift);
 $("every").addEventListener("change", e => { chosen.clear(); if (e.target.checked) for (const c of shown) chosen.add(c.id); list.again(); tell(); });
 $("hide").addEventListener("click", () => together("/api/edit", { ids: ids(), hidden: true }, `${many(chosen.size)} hidden`));
 $("show").addEventListener("click", () => together("/api/edit", { ids: ids(), hidden: false }, `${many(chosen.size)} shown`));
+$("toplex").addEventListener("click", () => {
+  const some = shown.filter(c => chosen.has(c.id) && !c.hidden).map(c => c.id);
+  if (!some.length) toast("Plex can only have channels that are shown. Show them first.", true);
+  else together("/api/edit", { ids: some, plex: true }, `Plex gets ${some.length === 1 ? "one more channel" : `these ${many(some.length)}`}`);
+});
+$("notplex").addEventListener("click", () => together("/api/edit", { ids: ids(), plex: false }, `Plex doesn\u2019t get ${chosen.size === 1 ? "it" : "them"} any more`));
 $("count").addEventListener("click", () => {
   const some = shown.filter(c => chosen.has(c.id) && !c.hidden).map(c => c.id), from = parseInt($("from").value, 10);
   if (!some.length) toast("Hidden channels have no numbers. Show them first.", true);
@@ -2587,7 +2618,7 @@ setInterval(() => { if (!document.hidden && !$("edit").open) shows(); }, 60000);
 
 pub const SETTINGS_JS: str = r##""use strict";
 const numbers = { streams: "streams", cushion: "cushion", rewind: "rewind", mbit: "mbit", refresh_hours: "hours", port: "port", keep_free: "keep_free", before: "before", after: "after" };
-const checks = { convert: "convert", player_icons: "player_icons", network: "network", manage_from_network: "manage", stay_awake: "stay_awake", guide_channel: "guide_channel", guide_picture: "guide_picture" };
+const checks = { convert: "convert", player_icons: "player_icons", network: "network", manage_from_network: "manage", tuner: "tuner", stay_awake: "stay_awake", guide_channel: "guide_channel", guide_picture: "guide_picture" };
 const lists = { guides: "guides", groups: "groups" };
 let kept = null, mark = "";
 
@@ -2691,8 +2722,20 @@ async function load() {
   $("settingshelp").textContent = got.locked ? "That covers the Channels and Recordings pages. For Settings, they need the password." : "That covers the Channels and Recordings pages. Settings stay on this computer.";
   $("where").hidden = !(got.addresses || []).length;
   $("where").replaceChildren(document.createTextNode("In a browser on a phone, tablet or TV, open "), ...(got.addresses || []).flatMap((a, i) => [i ? document.createTextNode(" or ") : null, make("code", { text: a })]).filter(Boolean), document.createTextNode(". Other players take the playlist from the Channels page."));
-  kept = got.settings; fill(kept); say("");
+  kept = got.settings; fill(kept); tuned(got); say("");
   if (!kept.playlist && !kept.more_playlists.length && !kept.folders.length) { $("result").textContent = `Put in your playlist to get your channels${got.converts ? ", or make channels of your own films under My channels" : ""}.`; $("playlist").focus(); } else follow();
+}
+
+/** What to put into Plex, once the tuner is on. */
+function tuned(got) {
+  $("tuned").hidden = !got.settings.tuner;
+  if (!got.settings.tuner) return;
+  // One that begins with 169.254 is only for a cable between two devices.
+  const n = got.tuned, some = (got.addresses || []).filter(a => !a.startsWith("http://169.254.")), all = some.length ? some : [`http://127.0.0.1:${got.settings.port}`], codes = f => all.map(a => make("code", { text: f(a) }));
+  $("tunedcount").classList.toggle("wrong", !n || n > MOST_FOR_PLEX);
+  $("tunedcount").replaceChildren(document.createTextNode(!n ? "No channel is chosen for Plex yet. " : `Plex gets ${n.toLocaleString()} ${n === 1 ? "channel" : "channels"}, and can have ${got.tuners} on at once. ` + (n > MOST_FOR_PLEX ? `It's said to manage only about ${MOST_FOR_PLEX}, so choose fewer if some are missing. ` : "")), make("a", { href: "/channels", text: "Choose channels for Plex" }));
+  $("tunedwhere").replaceChildren(make("dt", { text: all.length > 1 ? "The tuner, at one of these addresses" : "Address of the tuner" }), make("dd", {}, ...codes(a => a.replace(/^https?:\/\//, ""))), make("dt", { text: all.length > 1 ? "Its guide, at the same one" : "Address of its guide" }), make("dd", {}, ...codes(a => `${a}/tuner.xml`)));
+  if (got.near && !got.settings.network) $("tunedwhere").append(make("dt", { text: "Only for this computer" }), make("dd", { text: "Other devices can\u2019t watch, so Plex has to run on this one." }));
 }
 
 /** Says what came of reading the playlist, and while it's at it. */
@@ -4201,6 +4244,7 @@ button:not(.on) > .icon .on, button.on > .icon .off { display: none; }
 .guide.lacks { color: var(--warn); }
 .off .guide.lacks { color: var(--soft); }
 .tag { font-size: var(--small); color: var(--soft); white-space: nowrap; }
+#plexcount.wrong { color: var(--warn); font-weight: 600; }
 .none { padding: 18px 16px; color: var(--soft); }
 dialog { width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0; color: var(--text); }
 dialog::backdrop { background: rgb(0 0 0 / .5); }
@@ -4246,7 +4290,8 @@ fieldset p { color: var(--soft); font-size: var(--note); overflow-wrap: anywhere
   .manage input.number { width: 56px; }
   .manage .channel button { padding: 0 9px; }
 }
-@media (max-width: 480px) { .manage .logo { display: none; } }
+/* Without room for it, Plex's channels are chosen with the buttons above the list. */
+@media (max-width: 480px) { .manage .logo, .manage .channel button.plex { display: none; } }
 
 /* Settings */
 .settings { display: grid; gap: var(--gap); grid-template-columns: minmax(0, 1fr); }
@@ -4296,6 +4341,10 @@ fieldset p { color: var(--soft); font-size: var(--note); overflow-wrap: anywhere
 .settings #about { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 0; }
 .settings #about dt { font-weight: 700; }
 .settings #about dd { margin: 0; overflow-wrap: anywhere; font: var(--read); }
+.tuned { margin: 8px 0 0; display: grid; gap: 2px; }
+.tuned dt { font-weight: 700; }
+.tuned dd { margin: 0 0 8px; overflow-wrap: anywhere; }
+.tuned code { display: block; }
 @media (max-width: 480px) { .settings #about { grid-template-columns: minmax(0, 1fr); gap: 0; } .settings #about dd { margin-bottom: 8px; } }
 .save { position: sticky; bottom: 0; display: flex; gap: 8px; align-items: center; padding: 10px 12px max(10px, env(safe-area-inset-bottom)); }
 .save p { flex: 1; }

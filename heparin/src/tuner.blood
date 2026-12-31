@@ -1,0 +1,218 @@
+/// What this program says when it acts like a tuner of the HDHomeRun kind on the network, as Plex takes live TV from nothing else.
+/// How those answer is at http://info.hdhomerun.com/info/http_api.
+namespace heparin.tuner
+
+/// How many tuners it says it has when no provider sets a limit.
+pub const MANY: u64 = 10
+/// Plex is said to manage about so many channels from one tuner.
+pub const MOST: u64 = 480
+/// Entries for times without listings are so long at most, in seconds, and begin at round times. So they stay the same when the guide
+/// is made again.
+const PART: i64 = 14400
+/// How far ahead there's something for every channel, in seconds, after the guide should have been made again.
+const AHEAD: i64 = 259200
+/// A gap between two shows that's shorter than this stays one.
+const GAP: i64 = 300
+
+const HEX: str = "0123456789ABCDEF"
+const TABLE: [u64; 16] = [10, 5, 15, 6, 7, 12, 1, 11, 9, 2, 8, 13, 4, 3, 14, 0]
+
+fn digit(b: u8) -> u64 { for i in 0..16 { if HEX.byte(i) == b { return i } }; 99 }
+
+/// The last digit of a device's id goes by the seven before it, as programs that look for tuners check that.
+fn last_digit(seven: str) -> u64 {
+    let sum: u64 = 0
+    for i in 0..7 { let d = digit(seven.byte(i)); sum = sum ^ (if i % 2 == 0 { TABLE[d & 15] } else { d }) }
+    sum
+}
+
+pub fn is_device(id: str) -> bool {
+    if id.len() != 8 { return false }
+    for i in 0..8 { if digit(id.byte(i)) > 15 { return false } }
+    last_digit(id) == digit(id.byte(7))
+}
+
+/// An id made of something that nobody else has. It begins with E, as those of real tuners begin with 1.
+pub fn device(seed: str) -> str {
+    let m = heparin.lineup.mark(seed)
+    let out = std.bytes.Bytes.new()
+    out.push_str("E")
+    for i in 0..6 { let b = m.byte(i); out.push_byte(if b >= 97 { b - 32 } else { b }) }
+    let seven = out.to_str() ?? "E000000"
+    "$seven${HEX[last_digit(seven)..last_digit(seven) + 1]}"
+}
+
+/// What's kept about the tuner.
+@derive(std.Json)
+pub struct Kept { id: str = "" }
+
+/// How many channels Plex may have on at once: as many as all providers together allow.
+pub fn count(s: heparin.Settings) -> u64 {
+    let n: u64 = 0
+    for p in s.playlists() { if p.streams == 0 { return MANY }; n += p.streams }
+    if n == 0 { MANY } else { n }
+}
+
+/// The names of the maker and the model are those that Plex knows, as with other programs that do this.
+pub fn discover(id: str, base: str, count: u64) -> str {
+    "{\"FriendlyName\":\"Heparin\",\"Manufacturer\":\"Silicondust\",\"ModelNumber\":\"HDTC-2US\",\"FirmwareName\":\"hdhomeruntc_atsc\",\"FirmwareVersion\":\"20190621\",\"DeviceID\":\"$id\",\"DeviceAuth\":\"heparin\",\"BaseURL\":${std.json.encode(base)},\"LineupURL\":${std.json.encode("$base/lineup.json")},\"TunerCount\":$count}\n"
+}
+
+/// It never has to look for channels, but Plex wants to hear that it could.
+pub const STATUS: str = "{\"ScanInProgress\":0,\"ScanPossible\":1,\"Source\":\"Cable\",\"SourceList\":[\"Cable\"]}\n"
+
+pub fn described(id: str, base: str) -> str {
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<root xmlns=\"urn:schemas-upnp-org:device-1-0\">\n<specVersion><major>1</major><minor>0</minor></specVersion>\n<URLBase>${heparin.guide.written(base)}</URLBase>\n<device>\n<deviceType>urn:schemas-upnp-org:device:MediaServer:1</deviceType>\n<friendlyName>Heparin</friendlyName>\n<manufacturer>Silicondust</manufacturer>\n<modelName>HDTC-2US</modelName>\n<modelNumber>HDTC-2US</modelNumber>\n<serialNumber>$id</serialNumber>\n<UDN>uuid:68657061-7269-6e00-8000-0000${heparin.m3u.lower(id)}</UDN>\n</device>\n</root>\n"
+}
+
+/// The channels that Plex gets, in the order of their numbers.
+pub fn lineup(channels: [heparin.lineup.Channel], base: str) -> str {
+    let out: Vec<str> = []
+    for c in channels { out.push("{\"GuideNumber\":\"${c.number}\",\"GuideName\":${std.json.encode(c.name)},\"URL\":${std.json.encode("$base/tuner/${c.id}.ts")}}") }
+    "[${std.text.join(out, ",\n")}]\n"
+}
+
+pub const UNKNOWN: str = "801 Unknown Channel"
+
+/// The number that such a tuner has for a reason.
+pub fn fault(why: str) -> str {
+    if why.contains("streams are in use") { "805 All Tuners In Use" } else if why.contains("can't be started") { "806 Tune Failed" } else if why.contains("is gone") { UNKNOWN.clone() } else { "807 No Video Data" }
+}
+
+/// Puts that number into a refusal which begins with `HTTP/1.1 503`, as the one that a channel's own program writes. Says why it was refused,
+/// or nothing if it's something else.
+pub fn marked(mut out: std.bytes.Bytes) -> str {
+    let first = "HTTP/1.1 503 Service Unavailable\r\n"
+    let text = out.to_str() ?? ""
+    if !text.starts_with(first) { return "" }
+    let why = text[text.find("\r\n\r\n") ?? text.len()..].trim()
+    out.clear()
+    out.push_str("${first}X-HDHomeRun-Error: ${fault(why)}\r\n${text[first.len()..]}")
+    if why == "" { "it doesn't say why" } else { why }
+}
+
+/// The guide for Plex. In it, a channel goes by its number, as in the lineup: that's how Plex puts the two together.
+pub struct Book {
+    channels: Vec<heparin.lineup.Channel> = [],
+    /// Which of them have what a guide calls so. Two can have the same.
+    named: Map<str, Vec<u64>>,
+    /// When something is listed, for each channel.
+    spans: Vec<Vec<(i64, i64)>> = [],
+    /// What isn't in the file yet.
+    out: std.bytes.Bytes,
+    from: i64,
+    until: i64,
+}
+
+/// `every` is the time between two readings of the guide, in seconds.
+pub fn book(channels: Vec<heparin.lineup.Channel>, now: i64, every: i64) -> Book {
+    let b = Book { channels: channels.clone(), named: Map.new<str, Vec<u64>>(), out: std.bytes.Bytes.new(), from: now - now % PART, until: now - now % PART + PART + every + AHEAD }
+    b.out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<tv generator-info-name=\"heparin\">\n")
+    for i in 0..channels.len() {
+        let c = channels[i].clone()
+        b.spans.push([])
+        b.out.push_str("<channel id=\"${c.number}\"><display-name>${heparin.guide.written(c.name)}</display-name><display-name>${c.number}</display-name>")
+        if c.logo.starts_with("http://") || c.logo.starts_with("https://") { b.out.push_str("<icon src=\"${heparin.guide.written(c.logo)}\"/>") }
+        b.out.push_str("</channel>\n")
+        if c.guide == "" { continue }
+        let all = b.named.remove(c.guide) ?? []
+        all.push(i)
+        b.named.insert(c.guide.clone(), move all)
+    }
+    b
+}
+
+/// Adds a programme to each channel that has this guide.
+pub fn Book.take(mut b: Book, guide: str, d: [u8], from: i64, to: i64) {
+    if to <= b.from || to <= from { return }
+    let these: Vec<u64> = []
+    if b.named.get_view(guide) is .Some(v) { for k in 0..v.len() { these.push(v[k]) } }
+    for i in these {
+        b.out.push_bytes(heparin.guide.with_attribute(d, "channel", b.channels[i].number).view_of())
+        b.out.push_byte(10)
+        b.spans[i].push((from, to))
+    }
+}
+
+/// What's not covered between `from` and `until`, cut at round times.
+fn gaps(spans: Vec<(i64, i64)>, from: i64, until: i64) -> Vec<(i64, i64)> {
+    let all = spans.clone()
+    all.sort_by { a, b => a.0.cmp(b.0) }
+    all.push((until, until))
+    let out: Vec<(i64, i64)> = []
+    let at = from
+    for (a, b) in all {
+        let end = std.num.min(a, until)
+        // The first piece can begin in the past: a show that begins soon leaves less than all of it.
+        if end - at >= GAP { while at < end { let next = std.num.min(at - at % PART + PART, end); out.push((at, next)); at = next } }
+        at = std.num.max(at, b)
+    }
+    out
+}
+
+/// Fills the times without listings, as Plex may leave out a channel that has none, and ends the guide. Says how many channels had nothing
+/// listed at all.
+pub fn Book.end(mut b: Book) -> u64 {
+    let empty: u64 = 0
+    for i in 0..b.channels.len() {
+        let c = b.channels[i].clone()
+        if b.spans[i].len() == 0 { empty += 1 }
+        for (from, to) in gaps(b.spans[i], b.from, b.until) {
+            b.out.push_str("<programme start=\"${heparin.refresh.stamp(from)}\" stop=\"${heparin.refresh.stamp(to)}\" channel=\"${c.number}\"><title>${heparin.guide.written(c.name)}</title><desc>The guide says nothing about this time.</desc></programme>\n")
+        }
+    }
+    b.out.push_str("</tv>\n")
+    empty
+}
+
+test "the id of a device" {
+    // Reckoned by hand, as SiliconDust's own library does it: 14 and 0, then 10 and 0 for each of the other three.
+    assert is_device("E0000004") && !is_device("E0000005")
+    // Changing any one digit makes it wrong.
+    for seed in ["a", "b", "/config 1", ""] {
+        let id = device(seed)
+        assert is_device(id) && id.starts_with("E") && device(seed) == id
+        for i in 0..8 { let other = "${id[..i]}${HEX[(digit(id.byte(i)) + 1) % 16..(digit(id.byte(i)) + 1) % 16 + 1]}${id[i + 1..]}"; assert !is_device(other) }
+    }
+    assert device("a") != device("b") && !is_device("") && !is_device("e0000004") && !is_device("10AFFFFFF")
+}
+
+test "as many tuners as the providers allow" {
+    assert count(heparin.Settings { playlist: "/a", streams: 3 }) == 3 && count(heparin.Settings { playlist: "/a" }) == MANY && count(heparin.Settings {}) == MANY
+    let two = heparin.Settings { playlist: "/a", streams: 3, more_playlists: [heparin.Playlist { playlist: "/b", streams: 2 }] }
+    assert count(two) == 5
+    two.more_playlists[0].streams = 0
+    assert count(two) == MANY
+}
+
+test "why there's no channel" {
+    assert fault("all 2 streams are in use with Two") == "805 All Tuners In Use" && fault("the channel can't be started") == "806 Tune Failed" && fault("the channel is gone") == UNKNOWN && fault("the provider refused it (404)") == "807 No Video Data"
+    let b = std.bytes.Bytes.new()
+    b.push_str("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 5\r\n\r\ngone\n")
+    assert marked(mut b) == "gone" && (b.to_str() ?? "") == "HTTP/1.1 503 Service Unavailable\r\nX-HDHomeRun-Error: 807 No Video Data\r\nContent-Length: 5\r\n\r\ngone\n"
+    b.clear()
+    b.push_str("HTTP/1.1 200 OK\r\n\r\n")
+    assert marked(mut b) == "" && b.len() == 19
+}
+
+test "times without listings" {
+    assert gaps([], 0, PART * 2) == [(0i64, PART), (PART, PART * 2)]
+    // Out of order, over one another, a small gap, and one that ends after the end.
+    assert gaps([(7200i64, 9000i64), (0, 3600), (1800, 7000), (9000, PART * 3)], 0, PART * 2) == []
+    assert gaps([(3600i64, 7200i64)], 0, PART + 600) == [(0i64, 3600i64), (7200, PART), (PART, PART + 600)]
+}
+
+test "a guide by numbers" {
+    let one = heparin.lineup.Channel { id: "a", number: "5", name: "A & B", guide: "x", url: "", logo: "http://l/1.png?a=1&b=2" }
+    let two = heparin.lineup.Channel { id: "b", number: "5.1", name: "B", guide: "x", url: "" }
+    let three = heparin.lineup.Channel { id: "c", number: "6", name: "C", url: "", logo: "/logo/own-1.png" }
+    let b = book([one, two, three], PART * 10 + 7, 3600)
+    b.take("x", std.bytes.of_str("<programme channel=\"x\" start=\"1\"><title>T</title></programme>"), PART * 10, PART * 100)
+    b.take("x", std.bytes.of_str("<programme channel=\"x\" start=\"0\"><title>Old</title></programme>"), PART, PART * 2)
+    b.take("y", std.bytes.of_str("<programme channel=\"y\" start=\"1\"><title>Y</title></programme>"), PART * 10, PART * 100)
+    assert b.end() == 1
+    let text = b.out.to_str() ?? ""
+    assert text.contains("<channel id=\"5\"><display-name>A &amp; B</display-name><display-name>5</display-name><icon src=\"http://l/1.png?a=1&amp;b=2\"/></channel>")
+    assert text.contains("<programme channel=\"5\" start=\"1\"><title>T</title></programme>\n<programme channel=\"5.1\" start=\"1\">") && !text.contains("Old") && !text.contains("<title>Y<") && !text.contains("/logo/")
+    assert text.contains("channel=\"6\"><title>C</title>") && !text.contains("<title>B</title>") && text.ends_with("</tv>\n")
+}

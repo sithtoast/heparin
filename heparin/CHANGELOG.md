@@ -2,6 +2,13 @@
 
 What's new in each version of Heparin and its app, newest first. Both have the same number.
 
+## 0.38.0 (2026-12-31)
+
+- New: Heparin can act as a TV tuner, so that Plex can show and record your channels. It's off until you switch it on under **Settings > Live TV in Plex**, which also says what that opens to others at home. [The manual](README.md#live-tv-in-plex) says how to add it in Plex. **It hasn't been tried with a real Plex yet.**
+- New on the Channels page, once that's on: a **Plex** button for each channel, and **For Plex** for many at once. Your own channels and the guide channel can be chosen, too.
+- Plex gets a guide of its own with just those channels. Times without listings are filled, as Plex may leave out a channel that has none.
+- Nothing changes without Plex: Heparin watches and records by itself, as before.
+
 ## 0.37.3 (2026-12-31)
 
 - New: the container is on GitHub's registry, as `ghcr.io/sithtoast/heparin`, so Unraid can look for new versions and install them. If you made yours from a file, put that name with `:latest` in **Repository** once.

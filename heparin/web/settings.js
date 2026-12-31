@@ -1,6 +1,6 @@
 "use strict";
 const numbers = { streams: "streams", cushion: "cushion", rewind: "rewind", mbit: "mbit", refresh_hours: "hours", port: "port", keep_free: "keep_free", before: "before", after: "after" };
-const checks = { convert: "convert", player_icons: "player_icons", network: "network", manage_from_network: "manage", stay_awake: "stay_awake", guide_channel: "guide_channel", guide_picture: "guide_picture" };
+const checks = { convert: "convert", player_icons: "player_icons", network: "network", manage_from_network: "manage", tuner: "tuner", stay_awake: "stay_awake", guide_channel: "guide_channel", guide_picture: "guide_picture" };
 const lists = { guides: "guides", groups: "groups" };
 let kept = null, mark = "";
 
@@ -104,8 +104,20 @@ async function load() {
   $("settingshelp").textContent = got.locked ? "That covers the Channels and Recordings pages. For Settings, they need the password." : "That covers the Channels and Recordings pages. Settings stay on this computer.";
   $("where").hidden = !(got.addresses || []).length;
   $("where").replaceChildren(document.createTextNode("In a browser on a phone, tablet or TV, open "), ...(got.addresses || []).flatMap((a, i) => [i ? document.createTextNode(" or ") : null, make("code", { text: a })]).filter(Boolean), document.createTextNode(". Other players take the playlist from the Channels page."));
-  kept = got.settings; fill(kept); say("");
+  kept = got.settings; fill(kept); tuned(got); say("");
   if (!kept.playlist && !kept.more_playlists.length && !kept.folders.length) { $("result").textContent = `Put in your playlist to get your channels${got.converts ? ", or make channels of your own films under My channels" : ""}.`; $("playlist").focus(); } else follow();
+}
+
+/** What to put into Plex, once the tuner is on. */
+function tuned(got) {
+  $("tuned").hidden = !got.settings.tuner;
+  if (!got.settings.tuner) return;
+  // One that begins with 169.254 is only for a cable between two devices.
+  const n = got.tuned, some = (got.addresses || []).filter(a => !a.startsWith("http://169.254.")), all = some.length ? some : [`http://127.0.0.1:${got.settings.port}`], codes = f => all.map(a => make("code", { text: f(a) }));
+  $("tunedcount").classList.toggle("wrong", !n || n > MOST_FOR_PLEX);
+  $("tunedcount").replaceChildren(document.createTextNode(!n ? "No channel is chosen for Plex yet. " : `Plex gets ${n.toLocaleString()} ${n === 1 ? "channel" : "channels"}, and can have ${got.tuners} on at once. ` + (n > MOST_FOR_PLEX ? `It's said to manage only about ${MOST_FOR_PLEX}, so choose fewer if some are missing. ` : "")), make("a", { href: "/channels", text: "Choose channels for Plex" }));
+  $("tunedwhere").replaceChildren(make("dt", { text: all.length > 1 ? "The tuner, at one of these addresses" : "Address of the tuner" }), make("dd", {}, ...codes(a => a.replace(/^https?:\/\//, ""))), make("dt", { text: all.length > 1 ? "Its guide, at the same one" : "Address of its guide" }), make("dd", {}, ...codes(a => `${a}/tuner.xml`)));
+  if (got.near && !got.settings.network) $("tunedwhere").append(make("dt", { text: "Only for this computer" }), make("dd", { text: "Other devices can\u2019t watch, so Plex has to run on this one." }));
 }
 
 /** Says what came of reading the playlist, and while it's at it. */

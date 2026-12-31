@@ -1,0 +1,104 @@
+/// Lets Plex in, which takes live TV only from a tuner on the network. What it's told is in `heparin.tuner`. Nothing of this answers
+/// unless it's switched on in the settings. Plex can't put in a password, so everyone who may watch gets these addresses, and there's
+/// nothing in them that the playlist for players doesn't have: names, numbers, and where the channels are here.
+namespace heparin.front
+
+/// The same line about the tuner is in the log once in this time, in milliseconds, as Plex asks again and again.
+const TOLD_AGAIN: u64 = 3600000
+/// And so many different ones.
+const MOST_TOLD: u64 = 60
+/// How long Plex waits for a stream to be free, as it may only just be letting go of the last one.
+const TUNER_ROOM: u64 = 3000
+
+/// Whether that's one of the tuner's addresses.
+fn is_tuner(path: str) -> bool { path == "/discover.json" || path == "/lineup.json" || path == "/lineup_status.json" || path == "/lineup.post" || path == "/device.xml" || path == "/tuner.xml" || path.starts_with("/tuner/") }
+
+/// Puts something about whoever asks for the tuner in the log, but not again and again.
+fn Front.tell_once(mut f: Front, c: Client, bad: bool, name: str, what: str) {
+    let line = "$name\n$what\n${c.agent}\n${c.own}"
+    if f.told_once.lookup(line) is .Some(at) { if f.now < at + TOLD_AGAIN * MS { return } }
+    if f.told_once.len() >= MOST_TOLD {
+        for k in f.told_once.keys_view().to_vec() { if f.now >= (f.told_once.lookup(k) ?? 0) + TOLD_AGAIN * MS { f.told_once.remove(k) } }
+        if f.told_once.len() >= MOST_TOLD { return }
+    }
+    f.told_once.insert(line, f.now)
+    f.log.add(bad, name, what)
+}
+
+/// The id of this tuner. It's made once and kept, as Plex knows the tuner by it.
+fn Front.device(mut f: Front) -> str needs { std.sys.Fs, std.sys.Random } {
+    if f.device != "" { return f.device.clone() }
+    let path = "${f.folder}/tuner.json"
+    f.device = try { std.json.decode<heparin.tuner.Kept>(std.sys.Fs.read_text(path)?)?.id.clone() } catch { _ => "" }
+    if heparin.tuner.is_device(f.device) { return f.device.clone() }
+    f.device = heparin.tuner.device("${std.enc.hex_str(std.sys.Random.bytes(32) ?? [])} ${f.folder} ${f.now}")
+    let kept = try { std.sys.Fs.write_atomic(path, std.bytes.of_str(std.json.encode(heparin.tuner.Kept { id: f.device.clone() })))?; true } catch { std.sys.IoError { .. } => false }
+    f.log.add(!kept, "", if kept { "the tuner for Plex has the id ${f.device} from now on" } else { "the id of the tuner for Plex can't be kept in ${f.folder}, so Plex will take it for another one after the next start" })
+    f.device.clone()
+}
+
+/// Refuses a channel to a tuner's user, with the number that such a tuner gives as the reason.
+fn no_tuner(mut c: Client, code: str, fault: str, why: str) {
+    c.stage = .Answer
+    c.out.push_str("HTTP/1.1 $code\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${why.len() + 1}\r\nX-HDHomeRun-Error: $fault\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n$why\n")
+}
+
+/// Answers whoever takes this program for a tuner.
+fn Front.tune(mut f: Front, mut c: Client, path: str, here: str, head_only: bool, now: u64) needs { std.sys.Fs, std.sys.Random } {
+    if !f.settings.tuner {
+        f.tell_once(c, true, "", "${where(c)} asked for the tuner for Plex, which is switched off in the settings: ${c.agent}")
+        answer(mut c, "404 Not Found", "text/plain", "the tuner for Plex is switched off in the settings\n", head_only)
+        return
+    }
+    if path.starts_with("/tuner/") {
+        let id = if path.ends_with(".ts") { path[7..path.len() - 3].clone() } else { "" }
+        let why = "there's no such channel"
+        let name = ""
+        if f.places.lookup(id) is .Some(i) {
+            name = f.rows[i].now.name.clone()
+            why = if f.rows[i].hidden { "it's hidden" } else if !f.rows[i].plex { "it isn't one of the channels for Plex" } else { "" }
+        }
+        if why != "" {
+            f.tell_once(c, true, name, "refused to ${where(c)} by the tuner: $why. ${c.agent}")
+            no_tuner(mut c, "404 Not Found", heparin.tuner.UNKNOWN, why)
+            return
+        }
+        if head_only {
+            c.stage = .Answer
+            c.out.push_str("HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")
+            return
+        }
+        c.channel = id
+        c.tuner = true
+        c.stage = .Waiting
+        c.since = now
+        return
+    }
+    if path == "/lineup.post" {
+        // It asks to look for channels. They're always all there.
+        answer(mut c, "200 OK", "text/plain", "", head_only)
+        return
+    }
+    if path == "/tuner.xml" {
+        if f.give_file(mut c, "tuner.xml", "application/xml", head_only) { f.tell_once(c, false, "", "${where(c)} took the guide for Plex: ${c.agent}") } else {
+            f.tell_once(c, true, "", "${where(c)} asked for the guide for Plex, which isn't there yet: ${c.agent}")
+            refuse(mut c, "the guide isn't there yet")
+        }
+        return
+    }
+    if path == "/lineup.json" {
+        let all = heparin.edits.for_plex(f.rows)
+        f.tell_once(c, all.len() == 0 || all.len() > heparin.tuner.MOST, "", "${where(c)} asked for the channels for Plex and got ${if all.len() == 0 { "none, as none is chosen on the Channels page" } else if all.len() > heparin.tuner.MOST { "${all.len()}, which may be more than it can take: about ${heparin.tuner.MOST} are said to work" } else { "${all.len()}" }}. ${c.agent}")
+        answer(mut c, "200 OK", "application/json", heparin.tuner.lineup(all, here), head_only)
+        return
+    }
+    let id = f.device()
+    let tuners = heparin.tuner.count(f.settings)
+    f.tell_once(c, false, "", "${where(c)} asked for the tuner for Plex, $id with $tuners at once: ${c.agent}")
+    if path == "/device.xml" { answer(mut c, "200 OK", "application/xml", heparin.tuner.described(id, here), head_only) } else { answer(mut c, "200 OK", "application/json", if path == "/discover.json" { heparin.tuner.discover(id, here, tuners) } else { heparin.tuner.STATUS.clone() }, head_only) }
+}
+
+test "the tuner's addresses" {
+    for p in ["/discover.json", "/lineup.json", "/lineup_status.json", "/lineup.post", "/device.xml", "/tuner.xml", "/tuner/1a.ts"] { assert is_tuner(p) }
+    for p in ["/", "/guide.xml", "/tuner", "/channel/1a.ts", "/api/settings", "/discover.json/"] { assert !is_tuner(p) }
+}

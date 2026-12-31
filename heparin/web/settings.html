@@ -131,6 +131,18 @@
       <button type="button" id="leave" hidden>Sign out in this browser</button>
       </div>
     </section>
+    <section class="win">
+      <div class="wbar"><h2>Live TV in Plex</h2></div>
+      <div class="wbody">
+      <label class="check"><input type="checkbox" id="tuner" aria-describedby="tunerhelp tunershows"> Act as a TV tuner for Plex</label>
+      <p id="tunerhelp">Plex takes live TV only from a tuner on the network, so Heparin acts like one. Watching and recording with it needs a Plex Pass. Heparin does both by itself, without Plex, whether this is on or off.</p>
+      <p id="tunershows">Everyone who can already watch here can then also open the list and the guide of the channels that you choose for Plex, and how many can be on at once. That needs no password, as Plex can't put one in. Settings, the log and your provider's addresses stay closed. Who may watch these channels in Plex is up to Plex, also away from home.</p>
+      <div id="tuned" hidden>
+        <p id="tunedcount" role="status"></p>
+        <dl class="tuned" id="tunedwhere"></dl>
+      </div>
+      </div>
+    </section>
     <details class="win">
       <summary class="wbar"><h2>More</h2></summary>
       <div class="wbody">

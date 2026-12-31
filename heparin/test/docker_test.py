@@ -70,6 +70,11 @@ try:
     lines = ask("/playlist.m3u")[1]; ids = {c["name"]: c["id"] for c in json.loads(ask("/api/channels")[1])["channels"]}; one, two, three = [ids[f"Channel {n}, HD"] for n in (1, 2, 3)]
     check(f"http://127.0.0.1:{port}/channel/{one}.ts" in lines and "guide" not in "".join(ids).lower(), "the playlist for players has the outside address, and no guide channel")
 
+    check(ask("/discover.json")[0] == 404, "the tuner for Plex is off")
+    g = json.loads(ask("/api/settings", key=key)[1]); ask("/api/settings", {"mark": g["mark"], "settings": {**g["settings"], "tuner": True, "streams": 4}}, key); ask("/api/edit", {"ids": [one, three], "plex": True}, key); d = json.loads(ask("/discover.json")[1])
+    check(d["TunerCount"] == 4 and d["BaseURL"] == f"http://127.0.0.1:{port}" and [c["GuideName"] for c in json.loads(ask("/lineup.json")[1])] == ["Channel 1, HD", "Channel 3, HD"] and wait(lambda: ask("/tuner.xml")[1].count("<channel ") == 2), "switched on, Plex gets there without the password", d)
+    tuned = watch(f"/tuner/{one}.ts", 8); check(tuned[1] == ["aac", "h264,336"], "and gets a channel", tuned)
+
     import threading; seen = {}
     def look(name, path, s): seen[name] = watch(path, s)
     jobs = [threading.Thread(target=look, args=a) for a in (("ts", f"/channel/{one}.ts", 12), ("mp4", f"/watch/{one}.mp4", 12), ("mpeg2", f"/channel/{two}.ts", 12), ("ac3", f"/channel/{three}.ts", 12))]
@@ -92,6 +97,7 @@ try:
     t = time.time(); docker("stop", "-t", "10", NAME); took = time.time() - t; code = docker("inspect", "-f", "{{.State.ExitCode}}", NAME); check(took < 6 and code != "137", "it stops when it's asked to", f"{took:.1f} s, code {code}")
     docker("start", NAME); wait(lambda: ask("/")[0] == 200)
     check(ask("/api/settings", key=key)[0] == 403 and len(signed()) == 64, "after a new start the password is needed again")
+    check(json.loads(ask("/discover.json")[1])["DeviceID"] == d["DeviceID"], "the tuner is still the same")
     check(wait(lambda: json.loads(ask("/status")[1])["channels"] == 5) and len(json.loads(ask("/api/recordings", key=signed())[1])["tapes"]) >= 1, "channels and recordings are still there")
 finally:
     if bad: print(docker("logs", NAME, ok=False)[-2500:])

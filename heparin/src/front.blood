@@ -74,6 +74,8 @@ pub struct Client {
     records: bool = false,
     /// It's this program itself, which keeps the last hour.
     keeps: bool = false,
+    /// It takes this program for a tuner, as Plex does.
+    tuner: bool = false,
     /// It wants the list of what's kept, or only what goes before it.
     live: bool = false,
     head_only: bool = false,
@@ -237,6 +239,9 @@ pub linear struct Front {
     /// What keeps the last hour of channels, and how many times that was started.
     keepers: Vec<Keeper>,
     keepings: u64 = 0,
+    /// The id of the tuner for Plex once someone asked for it, and what was said about it in the log, and when.
+    device: str = "",
+    told_once: Map<str, u64>,
     /// What was last written down about which channels are on.
     told: str = "",
     /// What tells apps at home where this is: one or none.
@@ -390,7 +395,10 @@ fn give(mut c: Client, code: str, body: str, line: str) {
     c.out.push_str("HTTP/1.1 $code\r\nContent-Type: application/json\r\nContent-Length: ${body.len()}\r\nCache-Control: no-store\r\n${line}Connection: close\r\n\r\n$body")
 }
 
-fn refuse(mut c: Client, why: str) { answer(mut c, "503 Service Unavailable", "text/plain; charset=utf-8", "$why\n", false) }
+fn refuse(mut c: Client, why: str) {
+    if c.tuner { return no_tuner(mut c, "503 Service Unavailable", heparin.tuner.fault(why), why) }
+    answer(mut c, "503 Service Unavailable", "text/plain; charset=utf-8", "$why\n", false)
+}
 
 /// Where players reach this program, going by what they asked for.
 pub fn base(host: str, port: u64) -> str {
@@ -488,6 +496,8 @@ fn Front.note(mut f: Front, c: Client, body: str) -> str {
     ""
 }
 
+fn Front.name_of(f: Front, id: str) -> str { if f.places.lookup(id) is .Some(i) { f.rows[i].now.name.clone() } else { "" } }
+
 fn where(c: Client) -> str { if c.own { "this computer" } else { "another device" } }
 
 /// How long something took, in words.
@@ -554,7 +564,7 @@ fn Front.enter(mut f: Front, mut c: Client, body: str, cookies: str) needs { std
 fn Front.list(f: Front, c: Client, all: bool, here: str) -> str needs { std.sys.Fs } {
     let out = std.bytes.Bytes.with_capacity(f.rows.len() * 200 + 200)
     let may = f.may_change(c)
-    out.push_str("{\"version\":${f.version},\"may_change\":$may,\"may_set\":${c.trusted},\"locked\":${f.door.has_lock()},\"rewind\":${f.settings.rewind},\"set_up\":${f.settings.playlists().len() > 0 || f.settings.folders.len() > 0},\"reading\":${f.job.len() > 0 && !f.quick},\"channels\":[")
+    out.push_str("{\"version\":${f.version},\"may_change\":$may,\"may_set\":${c.trusted},\"locked\":${f.door.has_lock()},\"rewind\":${f.settings.rewind},\"tuner\":${f.settings.tuner},\"set_up\":${f.settings.playlists().len() > 0 || f.settings.folders.len() > 0},\"reading\":${f.job.len() > 0 && !f.quick},\"channels\":[")
     let first = true
     let edits = Map.new<str, u64>()
     if all { for i in 0..f.edits.channels.len() { edits.insert(f.edits.channels[i].id.clone(), i) } }
@@ -567,6 +577,7 @@ fn Front.list(f: Front, c: Client, all: bool, here: str) -> str needs { std.sys.
             let was = f.base.channels[f.rows[i].from].clone()
             if n.from != "" { out.push_str(",\"from\":${std.json.encode(n.from)}") }
             if f.rows[i].hidden { out.push_str(",\"hidden\":true") }
+            if f.rows[i].plex { out.push_str(",\"plex\":true") }
             if f.rows[i].backups.len() > 0 { out.push_str(",\"backups\":${std.json.encode(f.rows[i].backups)}") }
             if edits.lookup(n.id) is .Some(k) {
                 if f.edits.channels[k].guide.is_some() { out.push_str(",\"guide_set\":true") }
@@ -699,7 +710,7 @@ fn Front.setup(f: Front, c: Client, here: str) -> str needs { std.sys.Fs, std.sy
     let own: Vec<str> = []
     let s = try { heparin.read_settings(f.path)? } catch { heparin.Wrong { why: w } => { why = w; f.settings.clone() } }
     for x in s.folders { own.push(heparin.folders.id(x)) }
-    "{\"version\":${std.json.encode(f.version_text)},\"converts\":${f.start.converts},\"chip\":${std.json.encode(f.start.chip)},\"video\":${std.json.encode(f.chip)},\"made\":${heparin.MADE},\"contained\":${f.start.port > 0},\"on_mac\":${std.os.target() is .MacOs},\"near\":${c.own},\"locked\":${f.door.has_lock()},\"vault\":${std.json.encode(f.start.recordings)},\"own\":${std.json.encode(own)},\"file\":${std.json.encode(std.sys.Fs.resolve(f.path) ?? f.path.clone())},\"mark\":\"${heparin.lineup.mark(text)}\",\"wrong\":${std.json.encode(why)},\"addresses\":${std.json.encode(at)},\"settings\":${std.json.encode(s)}}\n"
+    "{\"version\":${std.json.encode(f.version_text)},\"converts\":${f.start.converts},\"chip\":${std.json.encode(f.start.chip)},\"video\":${std.json.encode(f.chip)},\"made\":${heparin.MADE},\"contained\":${f.start.port > 0},\"on_mac\":${std.os.target() is .MacOs},\"near\":${c.own},\"locked\":${f.door.has_lock()},\"vault\":${std.json.encode(f.start.recordings)},\"own\":${std.json.encode(own)},\"file\":${std.json.encode(std.sys.Fs.resolve(f.path) ?? f.path.clone())},\"mark\":\"${heparin.lineup.mark(text)}\",\"wrong\":${std.json.encode(why)},\"tuned\":${heparin.edits.for_plex(f.rows).len()},\"tuners\":${heparin.tuner.count(f.settings)},\"addresses\":${std.json.encode(at)},\"settings\":${std.json.encode(s)}}\n"
 }
 
 @derive(std.Json)
@@ -851,6 +862,7 @@ fn Front.set(mut f: Front, body: str, own: bool, now: u64) -> str needs { std.sy
     f.shelf.plan_at = 0
     f.shelf.df_at = 0
     if old.port != f.settings.port || old.network != f.settings.network { f.was = .Some((old.port, old.network)) }
+    if old.tuner != f.settings.tuner { f.log.add(false, "", if f.settings.tuner { "the tuner for Plex is switched on" } else { "the tuner for Plex is switched off" }) }
     if old.reading() != f.settings.reading() {
         // What's being read now is no longer wanted.
         if f.take_job() is .Some(c) { std.sys.IoChild.abort(move c) }
@@ -858,7 +870,7 @@ fn Front.set(mut f: Front, body: str, own: bool, now: u64) -> str needs { std.sy
         f.next_refresh = 0
     } else {
         f.next_refresh = std.num.min(f.next_refresh, now + f.settings.refresh_hours * 3600000 * MS)
-        if old.guide_channel != f.settings.guide_channel || std.json.encode(old.shared) != std.json.encode(f.settings.shared) || std.json.encode(old.folders) != std.json.encode(f.settings.folders) {
+        if old.guide_channel != f.settings.guide_channel || old.tuner != f.settings.tuner || std.json.encode(old.shared) != std.json.encode(f.settings.shared) || std.json.encode(old.folders) != std.json.encode(f.settings.folders) {
             // One that's at it still goes by the old settings.
             if f.quick { if f.take_job() is .Some(c) { std.sys.IoChild.abort(move c) } }
             f.load()
@@ -1249,14 +1261,17 @@ fn Front.reply(mut f: Front, mut c: Client, now: u64) needs { std.sys.Random, st
         if why == "" { answer(mut c, "200 OK", "application/json", "{\"version\":${f.version}}\n", false) } else { answer(mut c, "400 Bad Request", "text/plain; charset=utf-8", why, false) }
         return
     }
-    if words[0] != "GET" && !head_only { answer(mut c, "405 Method Not Allowed", "text/plain", "", true); return }
+    let post = words[0] == "POST" && f.settings.tuner && (words[1] == "/lineup.post" || words[1].starts_with("/lineup.post?"))
+    if words[0] != "GET" && !head_only && !post { answer(mut c, "405 Method Not Allowed", "text/plain", "", true); return }
     let stop = words[1].find("?") ?? words[1].len()
     let path = words[1][..stop].clone()
     let query = if stop < words[1].len() { words[1][stop + 1..].clone() } else { "" }
     let here = base(host, f.settings.port)
     c.agent = heparin.log.clean(relay.header(text, "user-agent") ?? "no name", 150)
 
-    if path == "/" {
+    if is_tuner(path) {
+        f.tune(mut c, path, here, head_only, now)
+    } else if path == "/" {
         page(mut c, "text/html", dressed(heparin.web.WATCH, f.settings.theme, f.settings.player_icons), head_only)
     } else if path == "/channels" {
         page(mut c, "text/html", dressed(heparin.web.MANAGE, f.settings.theme), head_only)
@@ -1431,7 +1446,7 @@ fn Front.drop_up(mut f: Front, mut poll: std.sys.Poller, mut c: Client) needs { 
 fn Front.drop(mut f: Front, mut poll: std.sys.Poller, fd: i32, move c: Client) needs { std.sys.Net, std.sys.Poll, std.sys.Fs } {
     if c.stage == .Streaming && !c.inner && !c.records && !c.keeps && c.wish.is_none() && c.began > 0 {
         let name = if f.places.lookup(c.channel) is .Some(i) { f.rows[i].now.name.clone() } else { "" }
-        f.log.add(false, name, "${if c.web { "the Watch page" } else { "a player" }} on ${where(c)} stops after ${span((f.now - c.began) / MS)} and ${c.passed / 1000000} MB")
+        f.log.add(false, name, "${if c.web { "the Watch page" } else { "a player" }} on ${where(c)}${if c.tuner { ", by way of the tuner," } else { "" }} stops after ${span((f.now - c.began) / MS)} and ${c.passed / 1000000} MB")
     }
     f.drop_up(mut poll, mut c)
     if c.file >= 0 { std.sys.Fs.close(std.os.from_raw(c.file)) ?? () }
@@ -1478,10 +1493,16 @@ fn Front.send(mut f: Front, mut poll: std.sys.Poller, fd: i32, mut c: Client) ->
             }
             if sent >= TURN { return true }
             match relay.read_some(c.up, mut c.out) {
-                .Moved(n) => { c.passed += n },
+                .Moved(n) => {
+                    // The channel's program says itself when it has nothing to send.
+                    let why = if c.tuner && c.passed == 0 { heparin.tuner.marked(mut c.out) } else { "" }
+                    if why != "" { f.log.add(true, f.name_of(c.channel), "refused to ${where(c)} by the tuner: $why") }
+                    c.passed += n
+                },
                 .Blocked => return true,
                 .Ended => {
                     if c.passed > 0 { return false }
+                    if c.tuner { f.log.add(true, f.name_of(c.channel), "refused to ${where(c)} by the tuner: the channel stopped") }
                     f.drop_up(mut poll, mut c)
                     refuse(mut c, if c.wish.is_some() { "the recording can't be read" } else { "the channel stopped" })
                 },
@@ -1529,7 +1550,7 @@ fn Front.upstream(mut f: Front, mut poll: std.sys.Poller, up: i32, fd: i32) need
             c.began = f.now
             if !c.inner && !c.records && !c.keeps && c.wish.is_none() {
                 let name = if f.places.lookup(c.channel) is .Some(i) { f.rows[i].now.name.clone() } else { "" }
-                f.log.add(false, name, "${if c.web { "the Watch page" } else { "a player" }} on ${where(c)} starts watching: ${c.agent}")
+                f.log.add(false, name, "${if c.web { "the Watch page" } else { "a player" }} on ${where(c)}${if c.tuner { ", by way of the tuner," } else { "" }} starts watching: ${c.agent}")
             }
         } else { f.retry(mut poll, mut c) }
     }
@@ -1658,6 +1679,8 @@ fn Front.connect(mut f: Front, mut poll: std.sys.Poller, now: u64) needs { std.s
         let why = if f.find_run(id, false) is .None { f.begin(id, false, now) } else { "" }
         if why == "" && web && f.find_run(id, true) is .None { why = f.begin(id, true, now) }
         let port: u16 = if f.find_run(id, web) is .Some(i) { f.runs[i].port } else { 0 }
+        // Plex may be changing channels, and just about to let go of the last one.
+        if why.contains("streams are in use") && (if f.clients.get_view(fd) is .Some(c) { c.tuner && now < c.since + TUNER_ROOM * MS } else { false }) { continue }
         let live = if f.clients.get_view(fd) is .Some(c) { c.live } else { false }
         let keeps = if f.clients.get_view(fd) is .Some(c) { c.keeps } else { false }
         if live {
@@ -1687,7 +1710,7 @@ fn Front.dial(mut f: Front, mut poll: std.sys.Poller, fd: i32, port: u16, why: s
     let .Some(c) = f.clients.remove(fd) else { return }
     if why != "" {
         // Recording tries again every other second, and says itself why it can't.
-        if !quiet && !c.records { f.log.add(true, name, "can't be watched: $why") }
+        if !quiet && !c.records { f.log.add(true, name, if c.tuner { "refused to ${where(c)} by the tuner: $why. ${c.agent}" } else { "can't be watched: $why" }) }
         refuse(mut c, why)
     } else {
         let made: Option<i32> = try {
@@ -1835,6 +1858,9 @@ fn Front.refresh(mut f: Front, now: u64) needs { std.sys.Process, std.sys.Stdio,
     f.renew_at = now + (if left > 0 { 0 } else { RENEW }) * MS
     for note in f.report.news { f.log.add(false, "", note) }
     f.report.news.clear()
+    if f.settings.tuner && f.report.ok && (!f.quick || f.report.tuned != old.tuned || f.report.tuned_empty != old.tuned_empty) {
+        f.log.add(f.report.tuned > heparin.tuner.MOST, "", "the guide for Plex has ${f.report.tuned} channels, ${f.report.tuned_empty} of them with nothing listed${if f.report.tuned > heparin.tuner.MOST { ". Plex may not take so many: about ${heparin.tuner.MOST} are said to work" } else { "" }}")
+    }
     if f.quick {
         // It fetched nothing, so what went wrong the last time still counts.
         f.report.notes = old.notes.clone()
@@ -1864,7 +1890,7 @@ fn Front.turn(mut f: Front, mut poll: std.sys.Poller, mut ready: Vec<std.sys.Pol
     // The queue can't tell when a program says something, so they're asked now and then.
     let most: u64 = if f.job.len() > 0 { 100 } else { 1000 }
     for i in 0..f.runs.len() { if f.runs[i].port == 0 { most = 10 } }
-    f.clients.for_each() { _, c => if c.live && c.stage == .Waiting { most = std.num.min(most, 50) } }
+    f.clients.for_each() { _, c => if (c.live || c.tuner) && c.stage == .Waiting { most = std.num.min(most, 50) } }
     for i in 0..f.shelf.films.len() { if f.shelf.films[i].port == 0 { most = 10 } }
     if f.painters.len() > 0 { most = std.num.min(most, 20) }
     if f.counter.len() > 0 { most = std.num.min(most, 50) }
@@ -1983,7 +2009,7 @@ pub fn run(path: str, asked: heparin.Settings, begun: heparin.Start) needs { std
         base: heparin.lineup.Lineup {}, edits: heparin.edits.Edits {}, rows: [], places: Map.new<str, u64>(), clients: Map.new<i32, Client>(), ups: Map.new<i32, i32>(),
         runs: [], job: [], said: std.bytes.Bytes.new(), seeker: [], sought: std.bytes.Bytes.new(), counter: [], counted: std.bytes.Bytes.new(), painters: [], artless: Map.new<str, u64>(), step: (0, ""), lent: Map.new<str, Vec<(i64, i64)>>(), signer: [], signed: std.bytes.Bytes.new(), checker: [], checked: std.bytes.Bytes.new(), plex: heparin.plex.News {}, plex_marks: ("", ""), report: heparin.refresh.Report {},
         shelf: Shelf.new(start.home), start: move start, door, keepers: [], bell: [],
-        log: heparin.log.Log { folder: heparin.folder(path) },
+        told_once: Map.new<str, u64>(), log: heparin.log.Log { folder: heparin.folder(path) },
         paces: try { std.json.decode<Paces>(std.sys.Fs.read_text("${heparin.folder(path)}/pace.json")?)? } catch { _ => Paces {} },
     }
     defer Front.close(move f)

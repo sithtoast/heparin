@@ -90,6 +90,8 @@ pub struct Settings {
     manage_from_network: bool = false,
     /// How many channels the provider allows at once, or 0 if there's no limit.
     streams: u64 = 0,
+    /// Acts like a tuner on the network, so that Plex can have some of the channels.
+    tuner: bool = false,
     /// How many seconds of stream hide an outage. Players are that far behind live.
     cushion: u64 = 4,
     /// Keeps this many minutes of a channel that someone watches on a page or a phone, to pause it and go back in it. With 0
@@ -286,7 +288,7 @@ pub fn settings_text(s: Settings) -> str {
         "\"playlist\": ${std.json.encode(s.playlist)}", "\"guides\": ${rows(s.guides)}", "\"groups\": ${rows(s.groups)}",
         "\"more_playlists\": ${listed(lists)}",
         "\"streams\": ${s.streams}", "\"cushion\": ${s.cushion}", "\"rewind\": ${s.rewind}", "\"convert\": ${s.convert}", "\"mbit\": ${s.mbit}",
-        "\"port\": ${s.port}", "\"network\": ${s.network}", "\"manage_from_network\": ${s.manage_from_network}", "\"refresh_hours\": ${s.refresh_hours}",
+        "\"port\": ${s.port}", "\"network\": ${s.network}", "\"manage_from_network\": ${s.manage_from_network}", "\"tuner\": ${s.tuner}", "\"refresh_hours\": ${s.refresh_hours}",
         "\"recordings\": ${std.json.encode(s.recordings)}", "\"before\": ${s.before}", "\"after\": ${s.after}", "\"keep_free\": ${s.keep_free}", "\"stay_awake\": ${s.stay_awake}",
         "\"guide_channel\": ${s.guide_channel}", "\"guide_picture\": ${s.guide_picture}", "\"guide_music\": ${std.json.encode(s.guide_music)}", "\"look\": ${std.json.encode(s.look)}", "\"guide_look\": ${std.json.encode(s.guide_look)}", "\"theme\": ${std.json.encode(s.theme)}", "\"player_icons\": ${s.player_icons}", "\"folders\": ${listed(folders)}",
         "\"library\": ${rows(s.library)}", "\"plex\": ${std.json.encode(s.plex)}", "\"plex_token\": ${std.json.encode(s.plex_token)}", "\"shared\": ${listed(shared)}", "\"tags\": ${listed(tags)}",
@@ -360,15 +362,15 @@ test "without converting" {
 
 test "settings" {
     let s = std.json.decode<Settings>("{\"playlist\": \"http://a/b\", \"streams\": 2}")?
-    assert s.port == 8090 && s.network && s.streams == 2 && s.cushion == 4 && s.look == "amiga" && s.guides.len() == 0
+    assert s.port == 8090 && s.network && s.streams == 2 && !s.tuner && s.cushion == 4 && s.look == "amiga" && s.guides.len() == 0
     assert folder("/a/tv.json") == "/a/tv-data"
 }
 
 test "settings come back as they were written" {
-    let s = Settings { playlist: "http://a/b?c=\"d\"\\", guides: ["/x y.xml", "http://é"], more_playlists: [Playlist { name: "Two \"2\"", playlist: "/a b.m3u", guides: ["/g.xml.gz"], groups: ["é"], streams: 4, tag: "2" }], port: 81, network: false, streams: 3, convert: true, mbit: 5, manage_from_network: true, refresh_hours: 9, cushion: 0, rewind: 7, recordings: "~/My \"TV\"", before: 0, after: 9, keep_free: 0, stay_awake: false, guide_channel: false, guide_music: "/M \"1\"", look: "satellite", guide_look: "hotdog", theme: "recorder", player_icons: true, folders: [Folder { path: "/a \"b\"", name: "Films", shuffle: true, number: 901 }], library: ["~/TV"], plex: "http://a:32400", plex_token: "a-B_9", shared: [heparin.plex.Friend { id: "ff11", name: "Attic \"2\"", by: "é", base: "https://b:1", token: "t", libraries: [heparin.plex.Shelf { key: "1", title: "TV", show: true }] }], tags: [Tagged { path: "/a/b", add: ["x \"y\""], not: ["Kids"] }] }
+    let s = Settings { playlist: "http://a/b?c=\"d\"\\", guides: ["/x y.xml", "http://é"], more_playlists: [Playlist { name: "Two \"2\"", playlist: "/a b.m3u", guides: ["/g.xml.gz"], groups: ["é"], streams: 4, tag: "2" }], port: 81, network: false, streams: 3, convert: true, mbit: 5, manage_from_network: true, tuner: true, refresh_hours: 9, cushion: 0, rewind: 7, recordings: "~/My \"TV\"", before: 0, after: 9, keep_free: 0, stay_awake: false, guide_channel: false, guide_music: "/M \"1\"", look: "satellite", guide_look: "hotdog", theme: "recorder", player_icons: true, folders: [Folder { path: "/a \"b\"", name: "Films", shuffle: true, number: 901 }], library: ["~/TV"], plex: "http://a:32400", plex_token: "a-B_9", shared: [heparin.plex.Friend { id: "ff11", name: "Attic \"2\"", by: "é", base: "https://b:1", token: "t", libraries: [heparin.plex.Shelf { key: "1", title: "TV", show: true }] }], tags: [Tagged { path: "/a/b", add: ["x \"y\""], not: ["Kids"] }] }
     let text = settings_text(s)
     assert std.json.encode(std.json.decode<Settings>(text)?) == std.json.encode(s)
-    assert text.lines().len() == 46
+    assert text.lines().len() == 47
     assert wrong(s) == "" && wrong(Settings { port: 0 }) != "" && wrong(Settings { port: 70000 }) != "" && wrong(Settings { refresh_hours: 0 }) != "" && wrong(Settings { cushion: 61 }) != "" && wrong(Settings { rewind: 721 }) != "" && wrong(Settings { recordings: "films" }) != "" && wrong(Settings { after: 181 }) != "" && wrong(Settings { guide_music: "songs" }) != "" && wrong(Settings { look: "Amiga" }) != "" && wrong(Settings { guide_look: "clean" }) != "" && wrong(Settings { theme: "pink" }) != "" && wrong(Settings { theme: "clean" }) == "" && wrong(Settings { look: "clean", guide_look: "web" }) == "" && wrong(Settings { library: ["TV"] }) != "" && wrong(Settings { plex: "a:1" }) != "" && wrong(Settings { plex_token: "a\"\nurl" }) != ""
 }
 

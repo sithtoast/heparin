@@ -38,6 +38,7 @@ The buttons are below the picture, or over it in full screen and on a phone. Bel
 - give channels the numbers of a provider's list, from a PDF or pasted text, see [below](#numbers-from-a-list)
 - change a phrase in many names at once, see [below](#many-names-at-once)
 - choose what a channel gets from the guide
+- choose the channels for [Plex](#live-tv-in-plex), if its tuner is on
 - give a channel up to 5 backups, which take over when it fails
 
 **Settings** changes everything in the table below, and says what came of reading the playlist. It only works on this computer, also with `manage_from_network`, as the provider's address often has your password in it. For the same reason, the page covers the addresses of playlists and guides until you press **Show**. In `tv.json` they're written out, and only your user on this computer can read that file. Changes count at once, also another port. Only a channel that's already playing keeps its old `cushion`, `convert` and `mbit` until it's next started.
@@ -87,6 +88,7 @@ They're in `tv.json`, or whichever file you start Heparin with. If it isn't ther
 | `port` | Normally 8090 |
 | `network` | `false` lets only this computer in |
 | `manage_from_network` | `true` lets everyone at home change channels and recordings, not only this computer |
+| `tuner` | `true` lets Heparin act as a TV tuner for [Plex](#live-tv-in-plex). Normally off |
 | `refresh_hours` | How often to read the playlist and guides again. Normally 6 |
 | `rewind` | Minutes to go back in live TV. Normally 60, at most 720. 0 turns it off |
 | `recordings` | The folder for recordings. Normally `~/Movies/TV recordings` |
@@ -108,7 +110,7 @@ They're in `tv.json`, or whichever file you start Heparin with. If it isn't ther
 
 What it read is kept in a folder next to the settings, so it starts without the provider too. That folder and the settings can hold your password, so only you can open the folder, and the settings once the page has saved them. Players never get to see the provider's addresses.
 
-There's no password for players: with `network`, everyone at home can watch.
+There's no password for players: with `network`, everyone at home can watch. That goes for the [tuner for Plex](#live-tv-in-plex), too, if it's on.
 
 What the one who starts it says goes in variables, and not in that file:
 
@@ -299,6 +301,32 @@ On Apple TV, what's on is shown over the picture for some seconds when it begins
 
 On Apple TV, going past the edge of the guide with the remote leads to earlier or later. The Apple TV version has only been compiled, not run yet. Recordings in MPEG-2 don't play in the app, as Apple's player doesn't know it. The Watch page's player converts them, and `convert` avoids it for new ones.
 
+## Live TV in Plex
+
+Plex takes live TV only from a TV tuner on the network. Heparin can act like one, an HDHomeRun, so that Plex shows your channels and records them. **It hasn't been tried with a real Plex yet**, only with a made-up one in `test/tuner_test.py`.
+
+You don't need this for anything else. Heparin plays and [records](#recording) by itself, without Plex, and live TV in Plex needs a Plex Pass.
+
+1. Switch on **Settings > Live TV in Plex > Act as a TV tuner for Plex**, and save. The page then shows two addresses: the tuner's, such as `192.168.1.20:8090`, and its guide's, such as `http://192.168.1.20:8090/tuner.xml`.
+2. On the **Channels** page, press **Plex** next to each channel that Plex should get. For many at once, choose a group or search, then **Select all** and **For Plex**. On a phone there's only room for the second way. Your own channels and the guide channel can be chosen, too. Hidden channels can't.
+3. In Plex, open **Settings > Live TV & DVR** and set up a tuner. It won't find Heparin by itself, so choose to enter the address by hand, and put in the tuner's.
+4. When Plex asks for your country and postal code, choose to use an XMLTV guide instead, and put in the guide's address. The words may be a little different in your version of Plex.
+
+Good to know:
+
+- **How many at once**: as many as `streams` allows, for all playlists together. Without a limit, Heparin says 10. A channel that's on in Plex counts like any other, so when Plex has all streams, the Watch page and recordings have to wait, and the other way round. Plex then says that no tuner is free. For Plex, your own channels take a tuner as well, though your provider doesn't notice them.
+- **How many channels**: Plex is said to manage about 480 from one tuner. With more there's a warning, but they're all handed out.
+- **The guide for Plex** has just these channels, under their numbers. Times without listings are filled with the channel's name, as Plex may leave out a channel that has none.
+- **After you choose other channels or change numbers**, Plex has to look for the channels again, in its settings for the tuner. It fetches the guide by itself now and then, or when you tell it to.
+- **If a channel takes too long to begin** for Plex, a smaller `cushion` helps.
+- **The guide channel** has the number 0. If Plex doesn't take that, give it another one on the Channels page.
+- **Films that others share with you** aren't recorded by Heparin. It can't tell when Plex records them from one of your channels, so please mind that yourself.
+- **In containers**, use the server's address for both, not a container's name. On Unraid, a Plex container with an address of its own (`br0`) only gets there when **Host access to custom networks** is on in the Docker settings.
+
+**What switching it on opens**: `/discover.json`, `/device.xml`, `/lineup.json`, `/lineup_status.json`, `/lineup.post`, `/tuner.xml`, and the channels you chose at `/tuner/`. Plex can't put in a password, so there's none, also when `HEPARIN_PASSWORD` is set. Everyone who can already watch gets there: the whole network at home with `network`, or else only this computer. They see the names, numbers and shows of those channels, and how many can be on at once, which is no more than `/playlist.m3u` and `/guide.xml` tell them anyway. Settings, the log and your provider's addresses stay closed. But who may watch these channels in Plex is up to Plex, also away from home. Switched off, none of it answers.
+
+The log says who asked for the tuner, what they started, and why something was refused. The tuner's id is in `tuner.json` in the folder next to the settings. It stays the same, as Plex would otherwise take it for another tuner. `src/tuner.blood` and `src/antenna.blood` do all this.
+
 ## What it does with the lists
 
 - Films and episodes in the playlist are left out.
@@ -324,7 +352,8 @@ Some channels send several seconds at once, and then nothing for as long. The pr
 
 - Convert video on Linux without an NVIDIA chip, as [in a container](#in-a-container-on-linux).
 - Take channels that come as HLS (`.m3u8`). Such channels are in the playlist, but answer with an error.
-- Be watched away from home.
+- Be found by Plex by itself. The address of the [tuner](#live-tv-in-plex) has to be typed in.
+- Be watched away from home by itself.
 - Skip ads.
 - Show pictures of DivX 3 or WMV3 from files. Such files are left out of channels.
 - Wake a Mac that's asleep.
@@ -372,6 +401,7 @@ Without a story of its own, an episode gets that of its show. Other players get 
 | `library_test.py` | Suggestions from folders, `.nfo` files and a made-up Plex server, pictures, tags of your own, shows that take turns, and channels of single films |
 | `plex_test.py [play, drop, share, away, slow, refused, tight or narrow]` | Signing in with a made-up plex.tv, films from a made-up server, where the token must not be, and a server that drops out. Then what someone else shares: only what's chosen, one at a time, never recorded, and what happens when it's slow, away, somewhere else, or can't send a file. Also that a slow server is never blamed on a film, and big films over a connection that's just fast enough or too slow |
 | `about_test.py` | What's told about shows, by a guide, `.nfo` files and a made-up Plex server, that it gets to the pages, other players and nobody else, the setting for its look, and the pages' themes |
+| `tuner_test.py` | The tuner for Plex, with a made-up Plex: off at first, an id that stays, a lineup and a guide that belong together, playing, all streams in use, the password, and 600 channels |
 | `trouble_test.py` | Limits, channels that don't work, a provider that's gone, and a crash |
 | `live_test.py [keep, room, tight or taped]` | Going back in live TV, streams for phones, a full disk, making room for other channels, and recordings for phones |
 | `lists_test.py` | Several playlists: numbers, guides with the same ids, packed guides, a limit for each provider, and one that's away |

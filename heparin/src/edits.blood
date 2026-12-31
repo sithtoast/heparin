@@ -1,6 +1,13 @@
 /// What the person changed about the channels. It's kept apart from what the provider says, so it outlasts every new playlist.
 namespace heparin.edits
 
+/// The channels that Plex gets: those that were chosen for it and aren't hidden.
+pub fn for_plex(rows: [Row]) -> Vec<heparin.lineup.Channel> {
+    let out: Vec<heparin.lineup.Channel> = []
+    for i in 0..rows.len() { if rows[i].plex && !rows[i].hidden { out.push(rows[i].now.clone()) } }
+    out
+}
+
 /// Changes to one channel. What isn't changed is empty.
 @derive(std.Json)
 pub struct Edit {
@@ -15,6 +22,8 @@ pub struct Edit {
     guide: Option<str> = .None,
     /// Other channels to go on with when this one fails, in this order.
     backups: Vec<str> = [],
+    /// Plex gets it, too, if the tuner is on.
+    plex: bool = false,
 }
 
 @derive(std.Json)
@@ -29,6 +38,7 @@ pub struct Row {
     now: heparin.lineup.Channel,
     hidden: bool = false,
     backups: Vec<str> = [],
+    plex: bool = false,
     /// Where it is in the provider's list.
     from: u64,
 }
@@ -45,6 +55,7 @@ pub struct Change {
     /// Find it in the guide by its name again.
     find_guide: bool = false,
     backups: Option<Vec<str>> = .None,
+    plex: Option<bool> = .None,
 }
 
 const MOST_BACKUPS: u64 = 5
@@ -78,6 +89,7 @@ pub fn view(base: heparin.lineup.Lineup, e: Edits) -> Vec<Row> {
             if c.guide is .Some(g) { r.now.guide = g.clone() }
             number = c.number.clone()
             r.backups = c.backups.clone()
+            r.plex = c.plex
             hidden = c.hidden
         }
         r.hidden = hidden ?? groups.contains(r.now.group)
@@ -130,7 +142,7 @@ fn tidy(s: str, most: u64) -> str {
 
 /// Drops entries that change nothing.
 fn Edits.clean(mut e: Edits) {
-    e.channels.retain { c => c.hidden.is_some() || c.name != "" || c.number != "" || c.group != "" || c.logo != "" || c.guide.is_some() || c.backups.len() > 0 }
+    e.channels.retain { c => c.hidden.is_some() || c.name != "" || c.number != "" || c.group != "" || c.logo != "" || c.guide.is_some() || c.backups.len() > 0 || c.plex }
 }
 
 /// Keeps the numbers that channels got because theirs was taken, so that they don't change again.
@@ -173,6 +185,7 @@ pub fn Edits.change(mut e: Edits, base: heparin.lineup.Lineup, c: Change) -> str
         if c.guide is .Some(v) { e.channels[i].guide = .Some(tidy(v, 500)) }
         if c.find_guide { e.channels[i].guide = .None }
         if c.backups.is_some() { e.channels[i].backups = backups.clone() }
+        if c.plex is .Some(v) { e.channels[i].plex = v }
         if c.hidden is .Some(v) {
             let group = if e.channels[i].group != "" { e.channels[i].group.clone() } else { was.group.clone() }
             e.channels[i].hidden = if v == e.hidden_groups.contains(group) { .None } else { .Some(v) }
@@ -426,6 +439,17 @@ test "changing a channel, and going back" {
     assert e.change(l, Change { ids: ["a"], name: .Some(""), find_guide: true, backups: .Some([]) }) == "" && e.channels.len() == 0
     assert e.change(l, Change { ids: ["a", "b"], name: .Some("x") }) != "" && e.change(l, Change { ids: ["q"], hidden: .Some(true) }) != ""
     assert e.change(l, Change { ids: ["a"], logo: .Some("javascript:x") }) != ""
+}
+
+test "channels for Plex" {
+    let l = some()
+    let e = Edits {}
+    assert for_plex(view(l, e)).len() == 0
+    assert e.change(l, Change { ids: ["e", "b"], plex: .Some(true) }) == "" && for_plex(view(l, e)).len() == 2 && for_plex(view(l, e))[0].id == "b"
+    // It stays chosen while it's hidden, and with another number.
+    assert e.change(l, Change { ids: ["b"], hidden: .Some(true) }) == "" && for_plex(view(l, e)).len() == 1
+    assert e.change(l, Change { ids: ["b"], hidden: .Some(false) }) == "" && e.move_to(l, "b", "9") == "" && for_plex(view(l, e))[1].number == "9"
+    assert e.change(l, Change { ids: ["e", "b"], plex: .Some(false) }) == "" && for_plex(view(l, e)).len() == 0 && e.channels.len() == 1
 }
 
 test "numbers that others have" {

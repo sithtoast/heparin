@@ -40,7 +40,7 @@
     </div>
     <section class="win all">
     <div class="wbar"><h1>Channels</h1></div>
-    <div class="head"><p class="counts" id="counts"></p><span class="row"><button id="fromlist">Numbers from a list</button><button id="rename">Change names</button><button id="refresh">Read again</button></span></div>
+    <div class="head"><p class="counts"><span id="counts"></span><span id="plexcount" role="status"></span></p><span class="row"><button id="fromlist">Numbers from a list</button><button id="rename">Change names</button><button id="refresh">Read again</button></span></div>
     <div class="bar">
       <input id="search" type="search" placeholder="Search channels" aria-label="Search channels" autocomplete="off">
       <select id="group" aria-label="Group"></select>
@@ -57,6 +57,8 @@
       <span class="row" id="actions" hidden>
         <button id="hide">Hide</button>
         <button id="show">Show</button>
+        <button id="toplex" data-plex hidden>For Plex</button>
+        <button id="notplex" data-plex hidden>Not for Plex</button>
         <label>Number from <input id="from" type="number" min="1" value="1"></label>
         <button id="count">Number them</button>
       </span>

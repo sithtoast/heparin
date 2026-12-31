@@ -1,7 +1,7 @@
 "use strict";
 let channels = [], byId = new Map(), soon = {}, stations = null, shown = [], names = [], hiddenGroups = new Set(), version = 0;
 const chosen = new Set();
-let setUp = true, sources = new Map();
+let setUp = true, tuner = false, sources = new Map();
 let last = -1, dragged = null;
 
 // The channels that a provider's list didn't have, until they're hidden or numbered by hand. This browser keeps them.
@@ -38,6 +38,7 @@ const list = new Rows($("list"), 56, c => {
     make("span", { class: "words" }, make("span", { class: "name", text: c.name }), make("span", { class: "on", text: [c.group, c.from && sources.get(c.from), c.was && `was ${c.was}`].filter(Boolean).join(" \u00b7 ") })),
     make("span", { class: "guide" + (c.guide ? "" : " lacks"), text: c.guide ? (on ? on[2] : c.hidden ? "" : "In the guide, nothing listed now") : "No guide" }),
     c.backups && make("span", { class: "tag", text: c.backups.length === 1 ? "1 backup" : `${c.backups.length} backups` }),
+    tuner && make("button", { class: "plex", "data-part": "plex", text: "Plex", title: c.plex ? "Plex gets it. Press to take it away" : "Press to give it to Plex", disabled: c.hidden, "aria-pressed": String(!!c.plex), "aria-label": `Plex gets ${c.name}`, onclick: () => change("/api/edit", { ids: [c.id], plex: !c.plex }) }),
     make("button", { "data-part": "hide", text: c.hidden ? "Show" : "Hide", "aria-label": `${c.hidden ? "Show" : "Hide"} ${c.name}`, onclick: () => change("/api/edit", { ids: [c.id], hidden: !c.hidden }) }),
     make("button", { "data-part": "edit", text: "Edit", "aria-label": `Edit ${c.name}`, onclick: () => open(c) }));
   row.firstChild.checked = chosen.has(c.id);
@@ -71,7 +72,7 @@ function tell() {
 function sift() {
   offer();
   const q = plain($("search").value.trim()), g = $("group").value, w = $("which").value, p = $("source").hidden ? "all" : $("source").value;
-  shown = channels.filter(c => (!g || c.group === g) && (p === "all" || (!c.id.startsWith("own-") && c.id !== "heparin-guide" && (c.from || "") === p)) && (w === "all" || (w === "hidden") === !!c.hidden) && (w !== "noguide" || !c.guide) && (w !== "missing" || missing.has(c.id)) && (!q || c.plain.includes(q) || c.number === q));
+  shown = channels.filter(c => (!g || c.group === g) && (p === "all" || (!c.id.startsWith("own-") && c.id !== "heparin-guide" && (c.from || "") === p)) && (w === "all" || (w === "hidden") === !!c.hidden) && (w !== "plex" || c.plex) && (w !== "notplex" || !c.plex) && (w !== "noguide" || !c.guide) && (w !== "missing" || missing.has(c.id)) && (!q || c.plain.includes(q) || c.number === q));
   // What can't be seen shouldn't be changed along with the rest.
   const there = new Set(shown.map(c => c.id));
   for (const id of chosen) if (!there.has(id)) chosen.delete(id);
@@ -113,6 +114,14 @@ async function load() {
   $("nback").hidden = !got.numbers_before; $("rback").hidden = !got.names_before;
   const notes = got.report.notes || [];
   $("notes").hidden = !notes.length; $("notes").replaceChildren(...notes.map(n => make("li", { text: n })));
+  tuner = got.tuner; for (const e of document.querySelectorAll("[data-plex]")) e.hidden = !tuner;
+  for (const [value, text] of [["plex", "For Plex"], ["notplex", "Shown, not for Plex"]]) {
+    const there = $("which").querySelector(`[value=${value}]`);
+    if (tuner && !there) $("which").append(make("option", { value, text })); else if (!tuner && there) there.remove();
+  }
+  const n = on.filter(c => c.plex).length;
+  $("plexcount").hidden = !tuner; $("plexcount").classList.toggle("wrong", n > MOST_FOR_PLEX);
+  $("plexcount").textContent = `, ${n ? n.toLocaleString() : "none"} for Plex` + (n > MOST_FOR_PLEX ? `. Plex is said to manage only about ${MOST_FOR_PLEX}` : "");
   showGroups(); sift();
   if (got.reading) { clearTimeout(load.timer); load.timer = setTimeout(async () => { await load(); shows(); }, 1500); }
   else { clearTimeout(shows.timer); shows.timer = setTimeout(shows, 3000); }
@@ -369,6 +378,12 @@ $("source").addEventListener("change", sift);
 $("every").addEventListener("change", e => { chosen.clear(); if (e.target.checked) for (const c of shown) chosen.add(c.id); list.again(); tell(); });
 $("hide").addEventListener("click", () => together("/api/edit", { ids: ids(), hidden: true }, `${many(chosen.size)} hidden`));
 $("show").addEventListener("click", () => together("/api/edit", { ids: ids(), hidden: false }, `${many(chosen.size)} shown`));
+$("toplex").addEventListener("click", () => {
+  const some = shown.filter(c => chosen.has(c.id) && !c.hidden).map(c => c.id);
+  if (!some.length) toast("Plex can only have channels that are shown. Show them first.", true);
+  else together("/api/edit", { ids: some, plex: true }, `Plex gets ${some.length === 1 ? "one more channel" : `these ${many(some.length)}`}`);
+});
+$("notplex").addEventListener("click", () => together("/api/edit", { ids: ids(), plex: false }, `Plex doesn\u2019t get ${chosen.size === 1 ? "it" : "them"} any more`));
 $("count").addEventListener("click", () => {
   const some = shown.filter(c => chosen.has(c.id) && !c.hidden).map(c => c.id), from = parseInt($("from").value, 10);
   if (!some.length) toast("Hidden channels have no numbers. Show them first.", true);

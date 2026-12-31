@@ -22,6 +22,9 @@ pub struct Report {
     news: Vec<str> = [],
     /// The pictures of what the channels from folders show, which everyone who may watch can have.
     art: Vec<str> = [],
+    /// How many channels are in the guide for Plex, and how many of them have nothing listed.
+    tuned: u64 = 0,
+    tuned_empty: u64 = 0,
 }
 
 const PIECE: u64 = 1048576
@@ -186,6 +189,15 @@ fn save(path: str, data: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Process } 
     std.sys.Fs.rename(new, path)?
 }
 
+/// Adds what there is to a file, and empties it.
+fn add(path: str, mut data: std.bytes.Bytes) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = std.sys.Fs.open(path, .Append)?
+    let ok = try { std.sys.Fs.write_all(out, data.view_of())?; true } catch { std.sys.IoError { .. } => false }
+    std.sys.Fs.close(move out)?
+    if !ok { fail std.sys.io(.Other(0), path) }
+    data.clear()
+}
+
 /// The channels that were kept the last time.
 pub fn load(folder: str) -> heparin.lineup.Lineup needs { std.sys.Fs } {
     try { std.json.decode<heparin.lineup.Lineup>(std.sys.Fs.read_text("$folder/channels.json")?)? } catch { _ => heparin.lineup.Lineup {} }
@@ -197,7 +209,7 @@ pub fn changes(folder: str) -> heparin.edits.Edits needs { std.sys.Fs } {
 }
 
 /// A moment as guides write it.
-fn stamp(at: i64) -> str { std.time.format_civil(std.time.utc(std.time.Timestamp { ns: at * 1000000000 }), "%Y%m%d%H%M%S +0000") }
+pub fn stamp(at: i64) -> str { std.time.format_civil(std.time.utc(std.time.Timestamp { ns: at * 1000000000 }), "%Y%m%d%H%M%S +0000") }
 
 /// Something that's on: when it begins and ends, in seconds since 1970, and what it's called.
 /// `more` is which episode it is.
@@ -368,13 +380,19 @@ pub fn run(s: heparin.Settings, folder: str, fresh: bool, home: str) -> Report n
         let shown = l.clone()
         heparin.folders.join(mut shown, s.folders)
         if s.guide_channel { heparin.board.join(mut shown) }
-        for row in heparin.edits.view(shown, changes(folder)) {
+        let seen = heparin.edits.view(shown, changes(folder))
+        for row in seen {
             if row.hidden { r.hidden += 1; continue }
             r.channels += 1
             if row.now.guide != "" { wanted.insert(row.now.guide.clone()); r.with_guide += 1 }
         }
         let shows = Map.new<str, Vec<Show>>()
         let now = std.sys.Clock.wall().ns / 1000000000
+        // The same guide for Plex, with only its channels and their numbers. What was left of one that broke off goes.
+        let tuned = "$folder/tuner.xml.${std.sys.Process.pid()}"
+        std.sys.Fs.remove(tuned) ?? ()
+        let forplex = heparin.tuner.book(if s.tuner { heparin.edits.for_plex(seen) } else { [] }, now, s.refresh_hours.to_i64() * 3600)
+        r.tuned = forplex.channels.len()
         // What's asked for by its name, and where it comes.
         let rules = Map.new<str, Vec<u64>>()
         for rule in book(folder).rules {
@@ -418,6 +436,7 @@ pub fn run(s: heparin.Settings, folder: str, fresh: bool, home: str) -> Report n
                                 here.insert(id.clone())
                                 let from = heparin.guide.moment(heparin.guide.attribute(d, "start")) ?? 0
                                 let to = heparin.guide.moment(heparin.guide.attribute(d, "stop")) ?? from + 3600
+                                forplex.take(id, d, from, to)
                                 if to > now && from < now + heparin.plan.DAYS * 86400 {
                                     let title = heparin.guide.inside(d, "title")
                                     let sub = heparin.guide.inside(d, "sub-title")
@@ -442,6 +461,7 @@ pub fn run(s: heparin.Settings, folder: str, fresh: bool, home: str) -> Report n
                     }
                     std.sys.Fs.write_all(out, some)?
                     some.clear()
+                    if s.tuner { add(tuned, mut forplex.out)? }
                 }
                 for id in here.items_view() { done.insert(id.clone()) }
             }
@@ -452,7 +472,9 @@ pub fn run(s: heparin.Settings, folder: str, fresh: bool, home: str) -> Report n
                 let day = std.bytes.Bytes.new()
                 let list: Vec<Show> = []
                 for p in heparin.board.itself(now, 3) {
+                    let at = some.len()
                     some.push_str("<programme start=\"${stamp(p.from)}\" stop=\"${stamp(p.to)}\" channel=\"$id\"><title>${p.title}</title><desc>${p.about}</desc></programme>\n")
+                    forplex.take(id, some.view_range(at, some.len() - 1), p.from, p.to)
                     day.push_str("${if day.len() == 0 { "" } else { ",\n" }}[${p.from},${p.to},${std.json.encode(p.title)},\"\",${std.json.encode(p.about)},\"\",true]")
                     if p.from < now + SOON { list.push(Show { from: p.from, to: p.to, title: p.title.clone() }) }
                 }
@@ -476,6 +498,7 @@ pub fn run(s: heparin.Settings, folder: str, fresh: bool, home: str) -> Report n
                     let a = listed[n].clone()
                     let t = told[n].clone()
                     let about = if t.about == "" { heparin.folders.about(a, name) } else { t.about.clone() }
+                    let at = some.len()
                     some.push_str("<programme start=\"${stamp(a.from)}\" stop=\"${stamp(a.to)}\" channel=\"$id\"><title>${heparin.guide.written(a.title)}</title>")
                     if a.sub != "" { some.push_str("<sub-title>${heparin.guide.written(a.sub)}</sub-title>") }
                     some.push_str("<desc>${heparin.guide.written(about)}</desc>")
@@ -485,6 +508,7 @@ pub fn run(s: heparin.Settings, folder: str, fresh: bool, home: str) -> Report n
                     if a.episode != "" { some.push_str("<episode-num system=\"onscreen\">${a.episode}</episode-num>${heparin.guide.counted_from_none(a.episode)}") }
                     if t.rating != "" { some.push_str("<rating><value>${heparin.guide.written(t.rating)}</value></rating>") }
                     some.push_str("</programme>\n")
+                    forplex.take(id, some.view_range(at, some.len() - 1), a.from, a.to)
                     r.programmes += 1
                     if a.to <= now { continue }
                     day.push_str("${if day.len() == 0 { "" } else { ",\n" }}[${a.from},${a.to},${std.json.encode(a.title)},${std.json.encode(a.sub)},${std.json.encode(t.about)},${std.json.encode(a.episode)},true${extra(heparin.guide.Extra { day: t.day.clone(), rating: t.rating.clone(), picture: if t.art == "" { "" } else { "/art/${t.art}.jpg" }, kinds: t.kinds.clone() })}]")
@@ -496,11 +520,13 @@ pub fn run(s: heparin.Settings, folder: str, fresh: bool, home: str) -> Report n
                 std.sys.Fs.write_all(out, some)?
             }
             std.sys.Fs.write_all(out, std.bytes.of_str("</tv>\n"))?
+            if s.tuner { r.tuned_empty = forplex.end(); add(tuned, mut forplex.out)? }
             false
         } catch { std.sys.IoError { .. } => true }
         std.sys.Fs.close(move out)?
         if failed { fail std.sys.io(.Other(0), path) }
         std.sys.Fs.rename(path, "$folder/guide.xml")?
+        if s.tuner { std.sys.Fs.rename(tuned, "$folder/tuner.xml")? } else { std.sys.Fs.remove("$folder/tuner.xml") ?? () }
         save("$folder/soon.json", soon(shows, now))?
         save_shows(folder, days)?
         std.sys.write_text("$folder/coming.json", std.json.encode(coming))?
