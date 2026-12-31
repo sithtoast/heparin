@@ -6,7 +6,7 @@ Live TV and recordings from your provider's playlist, and channels made of your 
 - [`relay`](relay/README.md): keeps one channel running through outages
 - [`films`](films/README.md): gives the pictures and sound of films, whatever they're stored as
 - [`cannula`](cannula/README.md): opens film files, and takes the packets of pictures and sound out
-- [`korotkoff`](korotkoff/README.md): decodes sound. [`korotkoff_lgpl`](korotkoff-lgpl/README.md) does so for DTS and TrueHD, under another license
+- [`korotkoff`](korotkoff/README.md): decodes sound, encodes AAC and FLAC, and reads and writes tags. [`korotkoff_lgpl`](korotkoff-lgpl/README.md) does so for DTS and TrueHD, under another license
 - `angiogram`: decodes and encodes video. It's [a repository of its own](https://github.com/sithtoast/angiogram), and has to be in this folder, too
 
 It needs [Blood](https://blood-lang.org) 0.0.22 and a Mac:

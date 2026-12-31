@@ -2,6 +2,11 @@
 
 What's new in each version of Heparin and its app, newest first. Both have the same number.
 
+## 0.37.1 (2026-12-30)
+
+- Films of yours with FLAC sound of 32 bits play. Until now that was refused.
+- Sound is decoded by Korotkoff 0.5.0. Everything else sounds as before.
+
 ## 0.37.0 (2026-12-30)
 
 - What opens film files is now a package of its own, Cannula, which Bloodamp can use as well. About lists it.
