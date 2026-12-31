@@ -5,6 +5,8 @@ set -eu
 cd "$(dirname "$0")/.."
 PATH="$HOME/.blood/bin:$PATH"
 version=$(sed -n 's/^    version: "\(.*\)"$/\1/p' package.blood)
+# Which source it's made from, if it's just what was committed. `docker/publish` needs that.
+revision=; [ -n "$(git status --porcelain --untracked-files=no)" ] || revision="--label org.opencontainers.image.revision=$(git rev-parse HEAD)"
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 docker build --platform linux/amd64 --target parts --output "type=local,dest=$work/linux" docker
 ln -s usr/lib "$work/linux/lib"; ln -s usr/lib/x86_64-linux-gnu "$work/linux/lib64"
@@ -15,7 +17,16 @@ python3 web/pack.py
 # Without `generic` it needs a processor from 2013 or later (AVX2).
 (cd .. && BLOOD_CPU="${BLOOD_CPU:-generic}" BLOOD_CC="$work/cc" blood build heparin.main --target x86_64-unknown-linux-gnu -o "$work/image/heparin")
 cp docker/Dockerfile docker/start docker/my-heparin.xml "$work/image/"
-docker build --platform linux/amd64 --label "org.opencontainers.image.version=$version" -t heparin:latest "$work/image"
+# What has to go along with a built program: its licenses, and those of the packages and of Blood that are in it.
+for p in heparin cannula korotkoff korotkoff-lgpl angiogram; do
+    from=../$p; [ $p != heparin ] || from=..
+    mkdir -p "$work/image/licenses/$p"
+    for f in LICENSE THIRD-PARTY.md PATENTS-AV1.txt licenses; do [ ! -e "$from/$f" ] || cp -R "$from/$f" "$work/image/licenses/$p/"; done
+done
+mkdir "$work/image/licenses/blood"
+for f in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do cp "$HOME/.blood/default/$f" "$work/image/licenses/blood/"; done
+# Without `--provenance=false`, notes about this Mac and its folders would be in the image.
+docker build --platform linux/amd64 --provenance=false --sbom=false --label "org.opencontainers.image.version=$version" $revision -t heparin:latest "$work/image"
 mkdir -p build
 # Only this one name: Unraid looks at the first name of each image, and would otherwise look for `latest` on Docker Hub.
 docker save heparin:latest | gzip > "build/heparin-$version-docker.tar.gz"

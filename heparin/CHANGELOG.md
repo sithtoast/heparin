@@ -2,6 +2,12 @@
 
 What's new in each version of Heparin and its app, newest first. Both have the same number.
 
+## 0.37.3 (2026-12-31)
+
+- New: the container is on GitHub's registry, as `ghcr.io/sithtoast/heparin`, so Unraid can look for new versions and install them. If you made yours from a file, put that name with `:latest` in **Repository** once.
+- The licenses of all that's in the container are in it, too, and notes about the computer that built it no longer are.
+- The README is new, with pictures and measured speed. The manual no longer says that Plex takes playlists, as it doesn't.
+
 ## 0.37.2 (2026-12-30)
 
 - Korotkoff can check a FLAC file's sound against the sum in it. Heparin doesn't use that yet, so nothing changes for you.

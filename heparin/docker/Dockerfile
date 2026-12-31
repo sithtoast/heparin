@@ -16,6 +16,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 COPY heparin start /usr/local/bin/
 # So that Unraid's template can be taken from here.
 COPY my-heparin.xml /
+COPY licenses /usr/share/doc/heparin
+# GitHub's registry shows these, and knows by the first which repository the image belongs to.
+LABEL org.opencontainers.image.source="https://github.com/sithtoast/heparin" org.opencontainers.image.title="Heparin" \
+    org.opencontainers.image.description="Live TV and recordings from your provider's playlist, and channels made of your own films" \
+    org.opencontainers.image.licenses="GPL-3.0-or-later"
 # With NVIDIA's runtime (`--runtime=nvidia`), the chip gets in, and what its driver needs to convert video. Without it, these do nothing.
 ENV NVIDIA_VISIBLE_DEVICES=all NVIDIA_DRIVER_CAPABILITIES=compute,video,utility
 # PUID and PGID are Unraid's `nobody` and `users`.

@@ -1,0 +1,19 @@
+#!/bin/sh
+# Uploads the image that `docker/build` made to GitHub's registry, as its version and as `latest`, where Unraid finds it.
+# It needs Docker, signed in to ghcr.io. With `--dry-run` it only says what's missing.
+set -eu
+cd "$(dirname "$0")/.."
+image=ghcr.io/sithtoast/heparin
+github=https://github.com/sithtoast/heparin.git
+no() { echo "publish: $1" >&2; exit 1; }
+version=$(sed -n 's/^    version: "\(.*\)"$/\1/p' package.blood)
+# The licenses want the source to be there, too, and it should be what the image was made from.
+[ -z "$(git status --porcelain --untracked-files=no)" ] || no "there are changes that aren't committed"
+[ "$(git rev-parse HEAD)" = "$(git rev-parse -q --verify "v$version^{commit}")" ] || no "v$version isn't the commit that's checked out"
+git ls-remote --tags "$github" "refs/tags/v$version^{}" "refs/tags/v$version" | grep -q "^$(git rev-parse HEAD)" || no "v$version isn't on GitHub yet"
+label() { docker image inspect heparin:latest --format "{{index .Config.Labels \"$1\"}}"; }
+[ "$(label org.opencontainers.image.version)" = "$version" ] || no "heparin:latest isn't $version; run docker/build first"
+[ "$(label org.opencontainers.image.revision)" = "$(git rev-parse HEAD)" ] || no "heparin:latest was built from other source; run docker/build again"
+! docker manifest inspect "$image:$version" >/dev/null 2>&1 || no "$image:$version is there already"
+[ "${1:-}" != --dry-run ] || { echo "$image:$version can be uploaded"; exit 0; }
+for name in "$image:$version" "$image:latest"; do docker tag heparin:latest "$name"; docker push "$name"; docker rmi "$name" >/dev/null; done

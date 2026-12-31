@@ -134,38 +134,44 @@ Without one:
 
 Heparin looks for the chip when it starts. The log and **Settings > About** say which one it found, what it can do and which driver it has, or why it can't be used, such as when `--runtime=nvidia` is missing. With or without one, the app doesn't find a container by itself, and needs its address, such as `192.168.1.20:8090`.
 
-To build it on a Mac with Docker Desktop and `brew install lld`:
-
-```sh
-heparin/docker/build   # makes heparin/build/heparin-VERSION-docker.tar.gz
-```
-
-Nothing is uploaded: the image is in that file. It works on any processor with 64 bits. If the server's is from 2013 or later, `BLOOD_CPU=haswell` before the command makes converting take less of it.
-
 On Unraid:
 
-1. Copy the file to the server, for example to `appdata`.
-2. In Unraid's terminal, load it, and the first time also take the template out of it ([`docker/my-heparin.xml`](docker/my-heparin.xml)):
+1. In Unraid's terminal, fetch the template ([`docker/my-heparin.xml`](docker/my-heparin.xml)):
 
    ```sh
-   docker load -i /mnt/user/appdata/heparin-VERSION-docker.tar.gz
-   docker run --rm --entrypoint cat heparin:latest /my-heparin.xml > /boot/config/plugins/dockerMan/templates-user/my-heparin.xml
+   curl -fsSL https://raw.githubusercontent.com/sithtoast/heparin/main/heparin/docker/my-heparin.xml -o /boot/config/plugins/dockerMan/templates-user/my-heparin.xml
    ```
 
-3. **Docker > Add Container**, choose `heparin` as the template, and put in a password and the folders.
-4. For an NVIDIA chip, install the plugin **NVIDIA Driver** if it isn't there yet. Switch on **Advanced View** and add `--runtime=nvidia` to **Extra Parameters**, after what's there. The container asks for the rest itself. For channels of your own films, also choose their folder at **Your own films**: Heparin sees it as `/media` and only reads there.
-5. Apply. Open `http://` and the server's address with `:8090/settings`, and put in your playlist.
+2. **Docker > Add Container**, choose `heparin` as the template, and put in a password and the folders.
+3. For an NVIDIA chip, install the plugin **NVIDIA Driver** if it isn't there yet. Switch on **Advanced View** and add `--runtime=nvidia` to **Extra Parameters**, after what's there. The container asks for the rest itself. For channels of your own films, also choose their folder at **Your own films**: Heparin sees it as `/media` and only reads there.
+4. Apply. Open `http://` and the server's address with `:8090/settings`, and put in your playlist.
 
-For a new version, load its file, then open the container's settings with **Edit** and press **Apply**. For the chip in a container that's there already, do step 4 at the same time. A container from before 0.26 has no field for films: **Add another Path** makes one, with `/media` as the container path and read-only access. **Force update** doesn't work, as Unraid then looks for the image on Docker Hub, where it isn't. Elsewhere, the same without a template:
+For a new version, press **Check for Updates** on the Docker page, and then **apply update** next to Heparin. Settings, channels and recordings stay.
+
+A container that was made from a file, before 0.37.3, has to be told once where new versions are: open its settings with **Edit**, put `ghcr.io/sithtoast/heparin:latest` in **Repository**, and press **Apply**. For the chip in a container that's there already, do step 3 at the same time. A container from before 0.26 has no field for films: **Add another Path** makes one, with `/media` as the container path and read-only access.
+
+Instead of `latest`, a version such as `0.37.3` keeps to that one. Elsewhere, the same without a template:
 
 ```sh
 docker run -d --name heparin --restart unless-stopped -p 8090:8090 -e TZ=America/New_York -e HEPARIN_PASSWORD='...' \
-  -v /path/to/data:/config -v /path/to/recordings:/recordings heparin:latest
+  -v /path/to/data:/config -v /path/to/recordings:/recordings ghcr.io/sithtoast/heparin:latest
 ```
 
 With an NVIDIA chip and its container toolkit, add `--runtime=nvidia`, and `-v /path/to/films:/media:ro` for channels of your own films.
 
 `/config` has the settings and what goes with them, and also the last hour of live TV, around 3 GB for each channel that's watched. It runs as the user and group in `PUID` and `PGID`, normally Unraid's `nobody` (99) and `users` (100). `docker logs heparin` has what the terminal would show.
+
+The licenses of all that's in the image are in it, too, in `/usr/share/doc`.
+
+To build the image yourself, on a Mac with Docker Desktop and `brew install lld`:
+
+```sh
+heparin/docker/build   # makes heparin/build/heparin-VERSION-docker.tar.gz
+```
+
+Nothing is uploaded: the image is in that file, for `docker load -i`, and is called `heparin:latest`. With that name in **Repository**, Unraid takes it, but can't look for updates. The image works on any processor with 64 bits. If the server's is from 2013 or later, `BLOOD_CPU=haswell` before the command makes converting take less of it.
+
+`heparin/docker/publish` uploads what was built to GitHub's registry, as its version and as `latest`. It only does so if the source of just that version is on GitHub.
 
 ## The guide channel
 
@@ -285,7 +291,7 @@ When there's less than `keep_free` on the disk, only the last minute or so is ke
 
 - **In the browser**: open the address that the Settings page shows. On an iPhone or iPad, Share > Add to Home Screen gives it an icon. This has all the pages that others may use.
 - **The app** for iPhone, iPad and Apple TV is in [`apple`](apple). It plays with the system's own player, with its time bar, AirPlay and, where the device has it, the small window. It finds this computer by itself and plays channels and recordings. Its guide shows all channels by time, and can record if `manage_from_network` is on. Everything else is changed in a browser.
-- **Other players** that take a playlist: `/playlist.m3u` for Plex, VLC, Channels and the like, or `/hls.m3u` for those that play HLS, which is also the one to go back with.
+- **Other players** that take a playlist: `/playlist.m3u` for VLC, Jellyfin, Channels and the like, or `/hls.m3u` for those that play HLS, which is also the one to go back with.
 
 To put the app on your device, open `apple/Heparin.xcodeproj` in Xcode, choose your team under Signing & Capabilities, connect the device and press Run. With a free Apple account that has to be done again each week.
 
@@ -369,6 +375,7 @@ Without a story of its own, an episode gets that of its show. Other players get 
 | `trouble_test.py` | Limits, channels that don't work, a provider that's gone, and a crash |
 | `live_test.py [keep, room, tight or taped]` | Going back in live TV, streams for phones, a full disk, making room for other channels, and recordings for phones |
 | `lists_test.py` | Several playlists: numbers, guides with the same ids, packed guides, a limit for each provider, and one that's away |
+| `speed.py` | Not a test: it measures what the README says about speed |
 | `log_test.py` | What the log says about breaks, and what must not be in it |
 | `lumps_test.py` | Channels that send several seconds at once and then pause |
 | `pages_test.py` | Changes and who may make them, streams for browsers, backups, and 20,000 channels |

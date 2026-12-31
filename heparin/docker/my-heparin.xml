@@ -1,11 +1,15 @@
 <?xml version="1.0"?>
 <Container version="2">
   <Name>heparin</Name>
-  <Repository>heparin:latest</Repository>
+  <Repository>ghcr.io/sithtoast/heparin:latest</Repository>
+  <Registry>https://github.com/sithtoast/heparin/pkgs/container/heparin</Registry>
   <Network>bridge</Network>
   <Shell>sh</Shell>
   <Privileged>false</Privileged>
-  <Overview>Live TV from your playlist and guide, with recording. The image isn't on Docker Hub: load it from the file first. To convert video with an NVIDIA chip, install the NVIDIA Driver plugin and add --runtime=nvidia to the Extra Parameters.</Overview>
+  <Overview>Live TV from your playlist and guide, with recording. To convert video with an NVIDIA chip, install the NVIDIA Driver plugin and add --runtime=nvidia to the Extra Parameters.</Overview>
+  <Project>https://github.com/sithtoast/heparin</Project>
+  <Support>https://github.com/sithtoast/heparin/issues</Support>
+  <TemplateURL>https://raw.githubusercontent.com/sithtoast/heparin/main/heparin/docker/my-heparin.xml</TemplateURL>
   <Category>MediaServer:Video MediaApp:Video</Category>
   <WebUI>http://[IP]:[PORT:8090]/</WebUI>
   <ExtraParams>--stop-timeout=20</ExtraParams>
