@@ -65,10 +65,44 @@ pub fn described(id: str, base: str) -> str {
     "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<root xmlns=\"urn:schemas-upnp-org:device-1-0\">\n<specVersion><major>1</major><minor>0</minor></specVersion>\n<URLBase>${heparin.guide.written(base)}</URLBase>\n<device>\n<deviceType>urn:schemas-upnp-org:device:MediaServer:1</deviceType>\n<friendlyName>Heparin</friendlyName>\n<manufacturer>Silicondust</manufacturer>\n<modelName>HDTC-2US</modelName>\n<modelNumber>HDTC-2US</modelNumber>\n<serialNumber>$id</serialNumber>\n<UDN>uuid:68657061-7269-6e00-8000-0000${heparin.m3u.lower(id)}</UDN>\n</device>\n</root>\n"
 }
 
-/// The channels that Plex gets, in the order of their numbers.
-pub fn lineup(channels: [heparin.lineup.Channel], base: str) -> str {
+/// Whether a channel had a large picture the last time it was on.
+@derive(std.Json)
+pub struct Size { id: str, hd: bool }
+
+/// What's known about that, kept in `sizes.json`.
+@derive(std.Json)
+pub struct Sizes { list: Vec<Size> = [] }
+
+pub fn sizes(folder: str) -> Sizes needs { std.sys.Fs } { try { std.json.decode<Sizes>(std.sys.Fs.read_text("$folder/sizes.json")?)? } catch { _ => Sizes {} } }
+
+/// Whether a size such as `1080i` or `576i` is HD. Nothing if it isn't a size.
+pub fn large(label: str) -> Option<bool> {
+    if label == "4K" { return .Some(true) }
+    if label.len() < 4 || !(label.ends_with("p") || label.ends_with("i")) { return .None }
+    let n = std.num.parse_u64(label[..label.len() - 1].clone()) ?? 0
+    if n == 0 { .None } else { .Some(n >= 720) }
+}
+
+/// Whether that's neither a letter nor a digit. Small letters only.
+fn is_between(b: u8) -> bool { !(b >= 97 && b <= 122 || b >= 48 && b <= 57 || b >= 128) }
+
+/// Whether a name says that it's SD, as a word of its own.
+fn says_sd(name: str) -> bool {
+    let n = " ${heparin.m3u.lower(name)} "
+    for i in 1..n.len() - 2 { if n.byte(i) == 115 && n.byte(i + 1) == 100 && is_between(n.byte(i - 1)) && is_between(n.byte(i + 2)) { return true } }
+    false
+}
+
+/// Whether Plex is told that a channel is HD. Most are, so one that was never on counts as such unless its name says otherwise.
+pub fn Sizes.hd(s: Sizes, c: heparin.lineup.Channel) -> bool {
+    for x in s.list { if x.id == c.id { return x.hd } }
+    !says_sd(c.name)
+}
+
+/// The channels that Plex gets, in the order of their numbers. It shows those without `HD` as SD.
+pub fn lineup(channels: [heparin.lineup.Channel], base: str, known: Sizes) -> str {
     let out: Vec<str> = []
-    for c in channels { out.push("{\"GuideNumber\":\"${c.number}\",\"GuideName\":${std.json.encode(c.name)},\"URL\":${std.json.encode("$base/tuner/${c.id}.ts")}}") }
+    for c in channels { out.push("{\"GuideNumber\":\"${c.number}\",\"GuideName\":${std.json.encode(c.name)},${if known.hd(c) { "\"HD\":1," } else { "" }}\"URL\":${std.json.encode("$base/tuner/${c.id}.ts")}}") }
     "[${std.text.join(out, ",\n")}]\n"
 }
 
@@ -98,6 +132,8 @@ pub struct Book {
     named: Map<str, Vec<u64>>,
     /// When something is listed, for each channel.
     spans: Vec<Vec<(i64, i64)>> = [],
+    /// Which of them are HD. In a guide, each show says so.
+    hd: Vec<bool> = [],
     /// What isn't in the file yet.
     out: std.bytes.Bytes,
     from: i64,
@@ -105,12 +141,13 @@ pub struct Book {
 }
 
 /// `every` is the time between two readings of the guide, in seconds.
-pub fn book(channels: Vec<heparin.lineup.Channel>, now: i64, every: i64) -> Book {
+pub fn book(channels: Vec<heparin.lineup.Channel>, known: Sizes, now: i64, every: i64) -> Book {
     let b = Book { channels: channels.clone(), named: Map.new<str, Vec<u64>>(), out: std.bytes.Bytes.new(), from: now - now % PART, until: now - now % PART + PART + every + AHEAD }
     b.out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<tv generator-info-name=\"heparin\">\n")
     for i in 0..channels.len() {
         let c = channels[i].clone()
         b.spans.push([])
+        b.hd.push(known.hd(c))
         b.out.push_str("<channel id=\"${c.number}\"><display-name>${heparin.guide.written(c.name)}</display-name><display-name>${c.number}</display-name>")
         if c.logo.starts_with("http://") || c.logo.starts_with("https://") { b.out.push_str("<icon src=\"${heparin.guide.written(c.logo)}\"/>") }
         b.out.push_str("</channel>\n")
@@ -128,10 +165,24 @@ pub fn Book.take(mut b: Book, guide: str, d: [u8], from: i64, to: i64) {
     let these: Vec<u64> = []
     if b.named.get_view(guide) is .Some(v) { for k in 0..v.len() { these.push(v[k]) } }
     for i in these {
-        b.out.push_bytes(heparin.guide.with_attribute(d, "channel", b.channels[i].number).view_of())
+        let show = heparin.guide.with_attribute(d, "channel", b.channels[i].number)
+        let at = if b.hd[i] { before_video(show.view_of()) } else { 0 }
+        b.out.push_bytes(show.view_range(0, at))
+        if at > 0 { b.out.push_str(HD) }
+        b.out.push_bytes(show.view_range(at, show.len()))
         b.out.push_byte(10)
         b.spans[i].push((from, to))
     }
+}
+
+const HD: str = "<video><quality>HDTV</quality></video>"
+
+/// Where a show says what kind of video it has: the order of things in it is fixed. 0 if it says so already.
+fn before_video(d: [u8]) -> u64 {
+    if std.bytes.find(d, 0, d.len(), "<video") < d.len() { return 0 }
+    let at = d.len()
+    for x in ["<audio", "<previously-shown", "<premiere", "<last-chance", "<new", "<subtitles", "<rating", "<star-rating", "<review", "</programme"] { at = std.num.min(at, std.bytes.find(d, 0, d.len(), x)) }
+    if at == d.len() { 0 } else { at }
 }
 
 /// What's not covered between `from` and `until`, cut at round times.
@@ -158,7 +209,7 @@ pub fn Book.end(mut b: Book) -> u64 {
         let c = b.channels[i].clone()
         if b.spans[i].len() == 0 { empty += 1 }
         for (from, to) in gaps(b.spans[i], b.from, b.until) {
-            b.out.push_str("<programme start=\"${heparin.refresh.stamp(from)}\" stop=\"${heparin.refresh.stamp(to)}\" channel=\"${c.number}\"><title>${heparin.guide.written(c.name)}</title><desc>The guide says nothing about this time.</desc></programme>\n")
+            b.out.push_str("<programme start=\"${heparin.refresh.stamp(from)}\" stop=\"${heparin.refresh.stamp(to)}\" channel=\"${c.number}\"><title>${heparin.guide.written(c.name)}</title><desc>The guide says nothing about this time.</desc>${if b.hd[i] { HD } else { "" }}</programme>\n")
         }
     }
     b.out.push_str("</tv>\n")
@@ -202,17 +253,33 @@ test "times without listings" {
     assert gaps([(3600i64, 7200i64)], 0, PART + 600) == [(0i64, 3600i64), (7200, PART), (PART, PART + 600)]
 }
 
+test "what's HD" {
+    assert large("1080i") == .Some(true) && large("720p") == .Some(true) && large("4K") == .Some(true) && large("576i") == .Some(false) && large("H.264") == .None && large("AC-3") == .None && large("") == .None
+    for n in ["News SD", "SD News", "News (SD)", "news-sd"] { assert says_sd(n) }
+    for n in ["News", "WSDE", "SD1", "", "S D", "sdé"] { assert !says_sd(n) }
+    let a = heparin.lineup.Channel { id: "a", number: "1", name: "A SD", url: "" }
+    let b = heparin.lineup.Channel { id: "b", number: "2", name: "B", url: "" }
+    // What was seen counts more than the name.
+    assert !Sizes {}.hd(a) && Sizes {}.hd(b)
+    let known = Sizes { list: [Size { id: "a", hd: true }, Size { id: "b", hd: false }] }
+    assert known.hd(a) && !known.hd(b)
+    assert lineup([a, b], "http://h", known) == "[{\"GuideNumber\":\"1\",\"GuideName\":\"A SD\",\"HD\":1,\"URL\":\"http://h/tuner/a.ts\"},\n{\"GuideNumber\":\"2\",\"GuideName\":\"B\",\"URL\":\"http://h/tuner/b.ts\"}]\n"
+    let s = "<programme channel=\"x\"><title>T</title><icon src=\"i\"/><previously-shown/><rating><value>G</value></rating></programme>"
+    assert before_video(std.bytes.of_str(s)) == s.find("<previously-shown")?
+    assert before_video(std.bytes.of_str("<programme><video><quality>SDTV</quality></video></programme>")) == 0
+}
+
 test "a guide by numbers" {
     let one = heparin.lineup.Channel { id: "a", number: "5", name: "A & B", guide: "x", url: "", logo: "http://l/1.png?a=1&b=2" }
     let two = heparin.lineup.Channel { id: "b", number: "5.1", name: "B", guide: "x", url: "" }
     let three = heparin.lineup.Channel { id: "c", number: "6", name: "C", url: "", logo: "/logo/own-1.png" }
-    let b = book([one, two, three], PART * 10 + 7, 3600)
+    let b = book([one, two, three], Sizes { list: [Size { id: "b", hd: false }] }, PART * 10 + 7, 3600)
     b.take("x", std.bytes.of_str("<programme channel=\"x\" start=\"1\"><title>T</title></programme>"), PART * 10, PART * 100)
     b.take("x", std.bytes.of_str("<programme channel=\"x\" start=\"0\"><title>Old</title></programme>"), PART, PART * 2)
     b.take("y", std.bytes.of_str("<programme channel=\"y\" start=\"1\"><title>Y</title></programme>"), PART * 10, PART * 100)
     assert b.end() == 1
     let text = b.out.to_str() ?? ""
     assert text.contains("<channel id=\"5\"><display-name>A &amp; B</display-name><display-name>5</display-name><icon src=\"http://l/1.png?a=1&amp;b=2\"/></channel>")
-    assert text.contains("<programme channel=\"5\" start=\"1\"><title>T</title></programme>\n<programme channel=\"5.1\" start=\"1\">") && !text.contains("Old") && !text.contains("<title>Y<") && !text.contains("/logo/")
+    assert text.contains("<programme channel=\"5\" start=\"1\"><title>T</title>$HD</programme>\n<programme channel=\"5.1\" start=\"1\"><title>T</title></programme>") && !text.contains("Old") && !text.contains("<title>Y<") && !text.contains("/logo/")
     assert text.contains("channel=\"6\"><title>C</title>") && !text.contains("<title>B</title>") && text.ends_with("</tv>\n")
 }

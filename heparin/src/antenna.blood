@@ -89,7 +89,7 @@ fn Front.tune(mut f: Front, mut c: Client, path: str, here: str, head_only: bool
     if path == "/lineup.json" {
         let all = heparin.edits.for_plex(f.rows)
         f.tell_once(c, all.len() == 0 || all.len() > heparin.tuner.MOST, "", "${where(c)} asked for the channels for Plex and got ${if all.len() == 0 { "none, as none is chosen on the Channels page" } else if all.len() > heparin.tuner.MOST { "${all.len()}, which may be more than it can take: about ${heparin.tuner.MOST} are said to work" } else { "${all.len()}" }}. ${c.agent}")
-        answer(mut c, "200 OK", "application/json", heparin.tuner.lineup(all, here), head_only)
+        answer(mut c, "200 OK", "application/json", heparin.tuner.lineup(all, here, f.sizes), head_only)
         return
     }
     let id = f.device()

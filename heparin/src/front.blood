@@ -172,6 +172,8 @@ pub linear struct Front {
     edits: heparin.edits.Edits,
     rows: Vec<heparin.edits.Row>,
     paces: Paces,
+    /// Which channels are HD, for Plex.
+    sizes: heparin.tuner.Sizes,
     log: heparin.log.Log,
     /// The time of this turn.
     now: u64 = 0,
@@ -1753,6 +1755,21 @@ fn Front.learn(mut f: Front, id: str, status: str) needs { std.sys.Fs } {
     std.sys.write_text("${f.folder}/pace.json", std.json.encode(f.paces)) ?? ()
 }
 
+/// Keeps whether a channel is HD, as Plex wants to know that before it's on.
+fn Front.size_up(mut f: Front, id: str, what: Vec<str>) needs { std.sys.Fs } {
+    if what.len() == 0 { return }
+    let .Some(hd) = heparin.tuner.large(what[0]) else { return }
+    let was: Option<bool> = .None
+    for x in f.sizes.list { if x.id == id { was = .Some(x.hd) } }
+    if was == .Some(hd) { return }
+    let told = if f.settings.tuner && f.places.lookup(id) is .Some(i) { f.rows[i].plex && f.sizes.hd(f.rows[i].now) != hd } else { false }
+    f.sizes.list.retain { x => x.id != id }
+    f.sizes.list.push(heparin.tuner.Size { id: id.clone(), hd })
+    std.sys.write_text("${f.folder}/sizes.json", std.json.encode(f.sizes)) ?? ()
+    // The guide for Plex said something else.
+    if told { f.log.add(false, f.name_of(id), "is ${if hd { "HD" } else { "SD" }}, and Plex hears so the next time it asks"); f.rebuild_at = f.now + SETTLE * MS }
+}
+
 /// Hears what the channels say, and lets go of those that ended or that nobody watches.
 fn Front.tend(mut f: Front, now: u64) needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.sys.Clock } {
     let i: u64 = 0
@@ -1789,6 +1806,7 @@ fn Front.tend(mut f: Front, now: u64) needs { std.sys.Process, std.sys.Stdio, st
                 if !f.runs[i].web && !f.runs[i].id.starts_with("own-") {
                     let c = try { std.json.decode<Carried>(line.clone())? } catch { _ => Carried {} }
                     let at = std.sys.Clock.wall().ns / 1000000000
+                    f.size_up(f.runs[i].id.clone(), c.carries)
                     let n = f.runs[i].carries.len()
                     // In the first moments it doesn't know all of it yet.
                     if n == 1 && f.runs[i].carries[0].from + 5 > at { f.runs[i].carries[0].what = c.carries.clone() } else if c.carries.len() > 0 { f.runs[i].carry(at, c.carries) }
@@ -2010,6 +2028,7 @@ pub fn run(path: str, asked: heparin.Settings, begun: heparin.Start) needs { std
         runs: [], job: [], said: std.bytes.Bytes.new(), seeker: [], sought: std.bytes.Bytes.new(), counter: [], counted: std.bytes.Bytes.new(), painters: [], artless: Map.new<str, u64>(), step: (0, ""), lent: Map.new<str, Vec<(i64, i64)>>(), signer: [], signed: std.bytes.Bytes.new(), checker: [], checked: std.bytes.Bytes.new(), plex: heparin.plex.News {}, plex_marks: ("", ""), report: heparin.refresh.Report {},
         shelf: Shelf.new(start.home), start: move start, door, keepers: [], bell: [],
         told_once: Map.new<str, u64>(), log: heparin.log.Log { folder: heparin.folder(path) },
+        sizes: heparin.tuner.sizes(heparin.folder(path)),
         paces: try { std.json.decode<Paces>(std.sys.Fs.read_text("${heparin.folder(path)}/pace.json")?)? } catch { _ => Paces {} },
     }
     defer Front.close(move f)

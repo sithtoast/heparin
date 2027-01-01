@@ -2,6 +2,11 @@
 
 What's new in each version of Heparin and its app, newest first. Both have the same number.
 
+## 0.38.1 (2026-12-31)
+
+- Plex showed all channels from the tuner as SD, as it was never told otherwise. Heparin now says which ones are HD, in the list of channels and for each show in the guide. It goes by the picture a channel had when it was last on. One that was never on counts as HD, unless its name says SD. Have Plex look for the channels again and refresh its guide after the update. Whether that's all Plex goes by isn't known yet.
+- The tuner works with a real Plex: it found the channels, read the guide and played them. Until Plex has read the guide, it may only show a gray screen. The manual says so now, and what to do if the new tuner isn't in the list at first.
+
 ## 0.38.0 (2026-12-31)
 
 - New: Heparin can act as a TV tuner, so that Plex can show and record your channels. It's off until you switch it on under **Settings > Live TV in Plex**, which also says what that opens to others at home. [The manual](README.md#live-tv-in-plex) says how to add it in Plex. **It hasn't been tried with a real Plex yet.**

@@ -391,7 +391,7 @@ pub fn run(s: heparin.Settings, folder: str, fresh: bool, home: str) -> Report n
         // The same guide for Plex, with only its channels and their numbers. What was left of one that broke off goes.
         let tuned = "$folder/tuner.xml.${std.sys.Process.pid()}"
         std.sys.Fs.remove(tuned) ?? ()
-        let forplex = heparin.tuner.book(if s.tuner { heparin.edits.for_plex(seen) } else { [] }, now, s.refresh_hours.to_i64() * 3600)
+        let forplex = heparin.tuner.book(if s.tuner { heparin.edits.for_plex(seen) } else { [] }, heparin.tuner.sizes(folder), now, s.refresh_hours.to_i64() * 3600)
         r.tuned = forplex.channels.len()
         // What's asked for by its name, and where it comes.
         let rules = Map.new<str, Vec<u64>>()

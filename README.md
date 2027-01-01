@@ -18,7 +18,7 @@ Heparin takes your provider's playlist and TV guide, and gives every screen at h
 
 | instead of | Heparin has |
 |---|---|
-| **Threadfin** | Several playlists and guides in one. Hide, rename, sort and number channels, many at once, or [by your provider's own list](heparin/README.md#numbers-from-a-list), even from a PDF. Backups that take over when a channel fails. A [TV tuner for Plex](heparin/README.md#live-tv-in-plex), which is new and [hasn't been tried with a real Plex yet](#not-yet) |
+| **Threadfin** | Several playlists and guides in one. Hide, rename, sort and number channels, many at once, or [by your provider's own list](heparin/README.md#numbers-from-a-list), even from a PDF. Backups that take over when a channel fails. A [TV tuner for Plex](heparin/README.md#live-tv-in-plex), which is new |
 | **Channels DVR** | Live TV in the browser and in any player that takes an M3U list. Pause, go back up to 12 hours, and [record](heparin/README.md#recording) a show or all its episodes from the guide. It needs no Plex, no Plex Pass, no account and no subscription. An app for iPhone, iPad and Apple TV, to build yourself. It hasn't been tried on a real Apple TV yet |
 | **ErsatzTV** | [Channels of your own films](heparin/README.md#channels-from-folders), from folders or Plex: around the clock, with set times, marathons, blocks, logos, and old ads in between |
 
@@ -91,7 +91,7 @@ In this repository are also [`heparin`](heparin/README.md), the program with its
 
 ## not yet
 
-- **Promise that Plex likes its tuner.** Plex only takes live TV from something that acts like an HDHomeRun. [Heparin can do that](heparin/README.md#live-tv-in-plex) since 0.38.0, but so far only a made-up Plex has tried it. Plex doesn't find it by itself either: you type in the address. You don't need Plex to watch or record, though: Heparin does both by itself.
+- **Be found by Plex by itself.** Plex only takes live TV from something that acts like an HDHomeRun. [Heparin can do that](heparin/README.md#live-tv-in-plex) since 0.38.0, but you have to type in its address, and so far only one real Plex has tried it. You don't need Plex to watch or record, though: Heparin does both by itself.
 - **Convert video on Linux without an NVIDIA chip.** There, channels are passed on as they are, and there are no channels of your own films.
 - **Take channels that come as HLS** (`.m3u8`).
 - **Be watched away from home**, or skip ads.

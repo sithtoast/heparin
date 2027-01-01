@@ -111,6 +111,8 @@ try:
     names, shows = plex.guide(); check("with their names and numbers", names == {number[c]: [c, number[c]] for c in chosen}, names)
     one, two, three = (shows[number[c]] for c in chosen[:3])
     check("what's listed is in it, for each channel with that guide", [x for x in one if x[2] == "Show 1 & more"] and [t for t in one if t[2] != "One & Only"] == [t for t in shows[number["One again"]] if t[2] != "One again"] and two[[t[2] for t in two].index("Two hours")][:2] == (HOUR, HOUR + 7200))
+    def hd(): return {c["GuideName"] for c in plex.lineup if c.get("HD") == 1}, {p.get("channel") for p in ET.fromstring(plex.ask("/tuner.xml")[1]).iter("programme") if p.findtext("video/quality") == "HDTV"}
+    check("channels that were never on count as HD, in the lineup and the guide", hd() == (set(chosen), set(number.values())), hd())
     check("nothing that's long over", min(a[1] for v in shows.values() for a in v) > NOW - 14400)
     check("what isn't listed is filled", {t[2] for t in three} == {"Three"} and [t for t in one if t[2] == "One & Only"][0][0] == HOUR + 3 * 3600 and [t for t in one if t[2] == "One & Only"][-1][1] == HOUR + 5 * 3600)
     check("so no channel has a hole in the next three days", not {k: h for k, v in shows.items() if (h := holes(v, 3))}, {k: h[:3] for k, v in shows.items() if (h := holes(v, 3))})
@@ -131,12 +133,14 @@ try:
     g = plex.tune(number["Guide"], 2, D + "/g.ts"); g.join(); check("so does the guide channel", g.code == 200 and g.total > 1e5, g.why)
     a.join(); b.join(); wide, back, gaps, err, _ = look(D + "/a.ts"); check("a channel plays", a.code == 200 and wide == [336] and not back and not gaps, (wide, back, gaps, err[:2]))
     check("the log says what was started", re.search(r"- One & Only: a player on this computer, by way of the tuner, starts watching: PlexMediaServer", log()) and "by way of the tuner, stops after" in log())
+    plex.scan(); small = {"One & Only", "Two"}; was = {"My films", "Guide", "Dead", "One again", "Three"}
+    check("once it was on, a small one counts as SD", hd()[0] == was and wait(lambda: hd()[1] == {c["GuideNumber"] for c in plex.lineup if c["GuideName"] not in small}), hd()); check("and the log says so", "Two: is SD, and Plex hears so" in log())
     check("the provider was never asked for too much", tv.most <= 2 and tv.refused == 0, tv.most)
     # The old stream goes a moment after the new one is asked for.
     v = [plex.tune(number["One & Only"], 60), plex.tune(number["Two"], 60)]; wait(lambda: all(x.first for x in v)); n = plex.tune("55.1", 2); time.sleep(1); v[0].stopped = True; n.join(); check("changing channels with all streams in use works", n.code == 200 and n.total > 0, n.why or f"{n.took:.1f} s"); v[1].stopped = True; [x.join() for x in v]
     n = plex.tune(number["Dead"], 2); n.join(); check("a channel that doesn't work has another number", n.code == 503 and n.error.startswith("807") and "404" in n.why, f"{n.error}: {n.why}"); check("and the log says so", "Dead: refused to this computer by the tuner" in log())
 
-    s.p.terminate(); s.p.wait(); s.begin(); s.ready(); check("after a new start it's the same tuner, with the same channels", plex.add()["DeviceID"] == id and len(plex.scan()) == 7)
+    s.p.terminate(); s.p.wait(); s.begin(); s.ready(); check("after a new start it's the same tuner, with the same channels", plex.add()["DeviceID"] == id and len(plex.scan()) == 7 and "Two" not in hd()[0] and "Dead" in hd()[0])
     save(s, streams=1); check("the number of tuners goes along with the setting", plex.add()["TunerCount"] == 1); save(s, streams=0); check("without a limit there are ten", plex.add()["TunerCount"] == 10)
 
     home = at_home(s.port)
