@@ -319,7 +319,7 @@ Good to know:
 - **How many channels**: Plex is said to manage about 480 from one tuner. With more there's a warning, but they're all handed out.
 - **The guide for Plex** has just these channels, under their numbers. Times without listings are filled with the channel's name, as Plex may leave out a channel that has none.
 - **After you choose other channels or change numbers**, Plex has to look for the channels again, in its settings for the tuner. It fetches the guide by itself now and then, or when you tell it to.
-- **HD or SD**: Plex is told that a channel is HD if it had at least 720 lines when it was last on. One that was never on counts as HD, unless its name says SD. It's kept in `sizes.json`, next to `edits.json`.
+- **HD or SD**: Plex is told that a channel is HD if it had at least 720 lines when it was last on. One that was never on counts as HD, unless its name says SD. It's kept in `sizes.json`, next to `edits.json`. Plex shows it with each show, but only once it has read the guide again. You can tell it to do that in its settings.
 - **When you leave a channel**, Plex may hold on to it for about 3 more minutes, and with it one of your streams.
 - **If a channel takes too long to begin** for Plex, a smaller `cushion` helps.
 - **The guide channel** has the number 0. If Plex doesn't take that, give it another one on the Channels page.
